@@ -1221,4 +1221,29 @@ TEST_F(TestAclWithServer, DeleteRequest)
 
 #endif /* OC_HAS_FEATURE_RESOURCE_ACCESS_IN_RFOTM */
 
+#ifdef OC_HAS_FEATURE_DEVICE_ADD
+
+static bool
+IsAclEntryInitialized(const oc_sec_acl_t *aclEntry)
+{
+  // resource owner should be empty and the subject list should be empty
+  return oc_uuid_is_empty(aclEntry->rowneruuid) &&
+         oc_list_length(aclEntry->subjects) == 0;
+}
+
+TEST_F(TestAcl, AclNewDevice)
+{
+  // overwrite entry in the existing position
+  oc_sec_acl_t *aclEntry = oc_sec_get_acl(kDeviceID);
+  oc_sec_acl_t orgAcl{};
+  memcpy(&orgAcl, aclEntry, sizeof(oc_sec_acl_t));
+
+  oc_sec_acl_init_at_index(kDeviceID, false);
+  EXPECT_TRUE(IsAclEntryInitialized(aclEntry));
+
+  memcpy(aclEntry, &orgAcl, sizeof(oc_sec_acl_t));
+}
+
+#endif /* OC_HAS_FEATURE_DEVICE_ADD */
+
 #endif /* OC_SECURITY */
