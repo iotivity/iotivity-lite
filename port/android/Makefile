@@ -115,7 +115,7 @@ export IDD ?= 1
 export ETAG ?= 0
 export JSON_ENCODER ?= 0
 
-# use v3.6.2 as default
+# use v3.6.8 as default
 MBEDTLS_FORCE_3_5_0 ?= 0
 
 ROOT_DIR = ../..
@@ -427,7 +427,7 @@ ifeq ($(MBEDTLS_FORCE_3_5_0),1)
 MBEDTLS_TAG := v3.5.0
 MBEDTLS_PATCHES := $(sort $(wildcard ../../patches/mbedtls/3.5/*.patch) $(wildcard ../../patches/mbedtls/3.5/make/*.patch))
 else
-MBEDTLS_TAG := v3.6.2
+MBEDTLS_TAG := v3.6.8
 MBEDTLS_PATCHES := $(sort $(wildcard ../../patches/mbedtls/3.6/*.patch) $(wildcard ../../patches/mbedtls/3.6/make/*.patch))
 endif
 
