@@ -179,11 +179,18 @@ oc_tls_use_pin_obt_psk_identity(void)
 #endif /* OC_CLIENT */
 
 #ifdef OC_PKI
+#ifdef OC_CLIENT
 static bool g_auto_assert_all_roles = true;
+#endif /* OC_CLIENT */
+
 void
 oc_auto_assert_roles(bool auto_assert)
 {
+#ifdef OC_CLIENT
   g_auto_assert_all_roles = auto_assert;
+#else  /* !OC_CLIENT */
+  (void)auto_assert;
+#endif /* OC_CLIENT */
 }
 
 typedef struct oc_x509_cacrt_t
