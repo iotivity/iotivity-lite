@@ -16,7 +16,7 @@ on:
   workflow_dispatch:
 
 env:
-  NINJA_VERSION: "1.11.1"
+  NINJA_VERSION: "1.13.2"
 
 jobs:
   cmake_windows:
@@ -31,7 +31,7 @@ jobs:
             cc: "cl"
             cxx: "cl"
             build_testing: "OFF"
-            environment_script: "C:/Program Files/Microsoft Visual Studio/2022/Enterprise/VC/Auxiliary/Build/vcvars64.bat"
+            msvc: true
           - name: "MinGW-gcc"
             build_type: "Release"
             cc: "gcc"
@@ -46,7 +46,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           submodules: "true"
 
@@ -63,10 +63,19 @@ jobs:
       - name: Configure
         shell: cmake -P {0}
         run: |
-          if (NOT "${{ matrix.environment_script }}" STREQUAL "")
+          if ("${{ matrix.msvc }}" STREQUAL "true")
             message(STATUS "Set Windows environment")
             execute_process(
-              COMMAND "${{ matrix.environment_script }}" && set
+              COMMAND "C:/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe"
+                -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64
+                -property installationPath
+              OUTPUT_VARIABLE vs_install_path
+              OUTPUT_STRIP_TRAILING_WHITESPACE
+              COMMAND_ERROR_IS_FATAL ANY
+            )
+            message(STATUS "Using Visual Studio from ${vs_install_path}")
+            execute_process(
+              COMMAND "${vs_install_path}/VC/Auxiliary/Build/vcvars64.bat" && set
               OUTPUT_FILE environment_script_output.txt
               COMMAND_ERROR_IS_FATAL ANY
             )
@@ -108,7 +117,7 @@ jobs:
         run: |
           set(ENV{NINJA_STATUS} "[%f/%t %o/sec] ")
 
-          if ("${{ runner.os }}" STREQUAL "Windows" AND NOT "x${{ matrix.environment_script }}" STREQUAL "x")
+          if ("${{ runner.os }}" STREQUAL "Windows" AND "${{ matrix.msvc }}" STREQUAL "true")
             file(STRINGS environment_script_output.txt output_lines)
             foreach(line IN LISTS output_lines)
               if (line MATCHES "^([a-zA-Z0-9_-]+)=(.*)$")
@@ -129,7 +138,7 @@ jobs:
         run: |
           set(ENV{NINJA_STATUS} "[%f/%t %o/sec] ")
 
-          if ("${{ runner.os }}" STREQUAL "Windows" AND NOT "x${{ matrix.environment_script }}" STREQUAL "x")
+          if ("${{ runner.os }}" STREQUAL "Windows" AND "${{ matrix.msvc }}" STREQUAL "true")
             file(STRINGS environment_script_output.txt output_lines)
             foreach(line IN LISTS output_lines)
               if (line MATCHES "^([a-zA-Z0-9_-]+)=(.*)$")
@@ -170,7 +179,7 @@ jobs:
             mingw-w64-clang-x86_64-ninja
 
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           submodules: "true"
 

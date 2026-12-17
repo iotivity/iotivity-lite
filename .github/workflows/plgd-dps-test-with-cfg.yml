@@ -46,7 +46,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           submodules: "true"
 
@@ -57,7 +57,7 @@ jobs:
           sudo sysctl -w vm.mmap_rnd_bits=28
 
       - name: Build dps-cloudserver docker image
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@v7
         with:
           context: .
           push: false
@@ -156,7 +156,7 @@ jobs:
 
       - name: Upload coverage data
         if: ${{ inputs.coverage }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ steps.coverage.outputs.artifact }}
           path: /tmp/data/coverage/coverage-plgd-dps-*.json
