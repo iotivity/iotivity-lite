@@ -23,6 +23,7 @@
 
 #include "api/cloud/oc_cloud_access_internal.h"
 #include "api/cloud/oc_cloud_context_internal.h"
+#include "api/cloud/oc_cloud_internal.h"
 #include "oc_cloud.h"
 #include "oc_uuid.h"
 #include "security/oc_certs_internal.h"
@@ -140,6 +141,36 @@ TEST_F(TestCloudVerifyCertificate, CertificateWithoutUUID)
   SetServerID(cert_uuid_);
   uint32_t flags = 0;
   EXPECT_EQ(-1, oc_cloud_verify_certificate(peer_, &crt, 0, &flags));
+  mbedtls_x509_crt_free(&crt);
+}
+
+TEST_F(TestCloudVerifyCertificate, WildcardServerID)
+{
+  // a sid of "*" (accepted by the conf resource) identifies no cloud, so it is
+  // handled like an unset sid
+  oc_cloud_context_t *ctx = oc_cloud_get_context(kDeviceID);
+  ASSERT_NE(nullptr, ctx);
+  oc_cloud_conf_update_t data{};
+  oc_string_t server{};
+  oc_new_string(&server, "coaps+tcp://[::1]:5684",
+                OC_CHAR_ARRAY_LEN("coaps+tcp://[::1]:5684"));
+  data.ci_server = &server;
+  ASSERT_EQ(1, oc_str_to_uuid_v1("*", 1, &data.sid));
+  bool ok = cloud_set_cloudconf(ctx, &data);
+  oc_free_string(&server);
+  ASSERT_TRUE(ok);
+  const oc_uuid_t *sid = oc_cloud_get_server_id(ctx);
+  ASSERT_NE(nullptr, sid);
+  ASSERT_EQ('*', sid->id[0]);
+
+  auto kp = oc::GetECPKeyPair(MBEDTLS_ECP_DP_SECP256R1);
+  auto pem = oc::pki::GenerateRootCertificate(kp);
+  ASSERT_FALSE(pem.empty());
+  mbedtls_x509_crt crt;
+  mbedtls_x509_crt_init(&crt);
+  ASSERT_EQ(0, mbedtls_x509_crt_parse(&crt, pem.data(), pem.size()));
+  uint32_t flags = 0;
+  EXPECT_EQ(0, oc_cloud_verify_certificate(peer_, &crt, 0, &flags));
   mbedtls_x509_crt_free(&crt);
 }
 

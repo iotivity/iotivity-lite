@@ -78,8 +78,12 @@ cloud_peer_has_server_id(const oc_tls_peer_t *peer, bool handshake)
   if (ctx == NULL) {
     return true;
   }
+  // oc_tls_verify_cloud_certificate sets the wildcard UUID if the Common Name
+  // has no UUID; a wildcard server id identifies no cloud
+  oc_uuid_t wildcard = { .id = { '*' } };
   const oc_uuid_t *sid = oc_cloud_get_server_id(ctx);
-  if (sid == NULL || oc_uuid_is_empty(*sid)) {
+  if (sid == NULL || oc_uuid_is_empty(*sid) ||
+      oc_uuid_is_equal(*sid, wildcard)) {
     if (handshake) {
       OC_CLOUD_WRN("cloud server id is not set, the UUID of the cloud "
                    "certificate is not checked");
@@ -93,9 +97,6 @@ cloud_peer_has_server_id(const oc_tls_peer_t *peer, bool handshake)
     OC_CLOUD_DBG("cloud server id has changed, the connection is not reused");
     return false;
   }
-  // oc_tls_verify_cloud_certificate sets the wildcard UUID if the Common Name
-  // has no UUID
-  oc_uuid_t wildcard = { .id = { '*' } };
   if (oc_uuid_is_equal(peer->uuid, wildcard)) {
     OC_CLOUD_ERR("the Common Name of the cloud certificate has no UUID");
     return false;
