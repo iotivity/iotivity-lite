@@ -69,7 +69,11 @@ foreach(PATCH IN LISTS PATCHES_COMMON PATCHES_CMAKE)
 	execute_process(
 		COMMAND ${GIT_EXECUTABLE} apply ${PATCH}
 		WORKING_DIRECTORY ${MBEDTLS_SRC_DIR}
+		RESULT_VARIABLE PATCH_RESULT
 	)
+	if(NOT PATCH_RESULT EQUAL 0)
+		message(FATAL_ERROR "Failed to apply patch ${PATCH}")
+	endif()
 endforeach()
 
 execute_process(COMMAND ${GIT_EXECUTABLE} -C ${MBEDTLS_SRC_DIR} add -u)

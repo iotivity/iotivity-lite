@@ -77,7 +77,7 @@ ESPBAUD=115200 idf.py flash monitor
 
 For v5.4, use `--branch v5.4.5`. ESP-IDF v6 uses mbedTLS 4, which is not supported yet.
 
-For ESP32 v5.1 with mbedTLS v3.5.0:
+For ESP32 v5.1 with mbedTLS v3.5.0 (ESP-IDF v5.1 is end of life and this setup is no longer built in CI):
 
 ```bash
 cd ./iotivity-lite/port/esp32
