@@ -126,6 +126,23 @@ TEST_F(TestCloudVerifyCertificate, MismatchingServerID)
   EXPECT_EQ(0, oc_cloud_verify_certificate(peer_, &crt_, 1, &flags));
 }
 
+TEST_F(TestCloudVerifyCertificate, CertificateWithoutUUID)
+{
+  // the Common Name of a root certificate does not contain a UUID, so the
+  // peer gets the wildcard UUID, which must not match a configured server id
+  auto kp = oc::GetECPKeyPair(MBEDTLS_ECP_DP_SECP256R1);
+  auto pem = oc::pki::GenerateRootCertificate(kp);
+  ASSERT_FALSE(pem.empty());
+  mbedtls_x509_crt crt;
+  mbedtls_x509_crt_init(&crt);
+  ASSERT_EQ(0, mbedtls_x509_crt_parse(&crt, pem.data(), pem.size()));
+
+  SetServerID(cert_uuid_);
+  uint32_t flags = 0;
+  EXPECT_EQ(-1, oc_cloud_verify_certificate(peer_, &crt, 0, &flags));
+  mbedtls_x509_crt_free(&crt);
+}
+
 TEST_F(TestCloudVerifyCertificate, ServerIDNotSet)
 {
   uint32_t flags = 0;
