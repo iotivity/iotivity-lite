@@ -58,17 +58,14 @@ The last is to jump to the [common steps](#common-steps) below in the ubuntu bas
 
 ### Common steps
 
-For ESP32 v5.4 with mbedTLS v3.6.2:
+For ESP32 v5.5 (mbedTLS v3.6.8) or v5.4 (mbedTLS v3.6.7):
 
 ```bash
 cd ./iotivity-lite/port/esp32
-git clone --recursive -b release/v5.4 https://github.com/espressif/esp-idf.git
-# checkout latest commit with mbedTLS v3.6.2
-( cd esp-idf && git checkout c8bb53292d08d6449a09823cf554e62ac839cd8c )
-( cd esp-idf && git submodule update --init --recursive )
-./esp-idf/install.sh
+git clone --depth 1 --branch v5.5.7 --recursive --shallow-submodules https://github.com/espressif/esp-idf.git
+./esp-idf/install.sh esp32
 . ./esp-idf/export.sh
-cp sdkconfig.3_6_2.defaults sdkconfig.defaults
+cp sdkconfig.3_6.defaults sdkconfig.defaults
 idf.py set-target esp32
 idf.py menuconfig # this will bring up a GUI where you need to set up wifi
 ( cd esp-idf/components/mbedtls/mbedtls && patch -p1 < ../../../../../../patches/mbedtls/3.6/01-ocf-anon-psk.patch )
@@ -77,6 +74,8 @@ idf.py menuconfig # this will bring up a GUI where you need to set up wifi
 idf.py build
 ESPBAUD=115200 idf.py flash monitor
 ```
+
+For v5.4, use `--branch v5.4.5`. ESP-IDF v6 uses mbedTLS 4, which is not supported yet.
 
 For ESP32 v5.1 with mbedTLS v3.5.0:
 
