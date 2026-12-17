@@ -15,9 +15,13 @@
 # limitations under the License.
 
 import re
+import shutil
 import string
 import subprocess
 import sys
+
+# prefer the same clang-format version as tools/clang-format.cmake
+CLANG_FORMAT = shutil.which('clang-format-19') or 'clang-format'
 
 
 def format(diff):
@@ -44,7 +48,7 @@ def format(diff):
             changes[filename].extend(['-lines', str(start) + ':' + str(end)])
 
     for filename, lines in changes.items():
-        cmd = ['clang-format', filename, '-i', '-style', 'file']
+        cmd = [CLANG_FORMAT, filename, '-i', '-style', 'file']
         cmd.extend(lines)
         process = subprocess.Popen(cmd, stdout=subprocess.PIPE,
                              stderr=None, stdin=subprocess.PIPE)

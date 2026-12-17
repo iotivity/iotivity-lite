@@ -97,10 +97,17 @@ if cmake -LA . | grep CMAKE_C_COMPILER | grep clang 2>/dev/null 1>&2; then
 fi
 echo "Detected compiler: ${COMPILER}"
 
+# query the version of the compiler used by the build, not the default one on PATH
+C_COMPILER=$(sed -n 's/^CMAKE_C_COMPILER:[A-Z]*=//p' CMakeCache.txt)
+if [[ -z "${C_COMPILER}" ]]; then
+	C_COMPILER=${COMPILER}
+fi
+C_COMPILER_MAJOR_VERSION=$("${C_COMPILER}" -dumpversion | cut -d. -f1)
+
 GCOV=gcov
 if [[ "${COMPILER}" == "clang" ]]; then
-	clang --version
-	CLANG_VERSION=$(clang --version | awk 'NR==1 { split($4, v, "."); print v[1] }')
+	CLANG_VERSION=${C_COMPILER_MAJOR_VERSION}
+	echo "${C_COMPILER} version ${CLANG_VERSION}"
 	if ! which llvm-cov-${CLANG_VERSION} 2>/dev/null 1>&2; then
 		echo "llvm-cov-${CLANG_VERSION} not installed" >&2
 		exit 1
@@ -109,8 +116,8 @@ if [[ "${COMPILER}" == "clang" ]]; then
 fi
 
 if [[ "${COMPILER}" == "gcc" ]]; then
-	gcc --version
-	GCC_VERSION=$(gcc --version | awk 'NR==1 { split($4, v, "."); print v[1] }')
+	GCC_VERSION=${C_COMPILER_MAJOR_VERSION}
+	echo "${C_COMPILER} version ${GCC_VERSION}"
 	if ! which gcov-${GCC_VERSION} 2>/dev/null 1>&2; then
 		echo "gcov-${GCC_VERSION} not installed" >&2
 		exit 1

@@ -28,7 +28,7 @@ execute_process(
 # Version check
 message(STATUS ${CLANG_VERSION})
 if(NOT ${CLANG_VERSION} MATCHES "version 19\.")
-	message(FATAL_ERROR "clang-format must be version 19+")
+	message(FATAL_ERROR "clang-format must be version 19")
 endif()
 
 # Run clang format
