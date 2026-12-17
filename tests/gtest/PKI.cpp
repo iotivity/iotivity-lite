@@ -123,6 +123,14 @@ GeneratIdentityCertificate(const oc::keypair_t &kp,
 {
   oc_uuid_t uuid{};
   oc_gen_uuid(&uuid);
+  return GeneratIdentityCertificate(kp, issuer_kp, uuid);
+}
+
+std::vector<unsigned char>
+GeneratIdentityCertificate(const oc::keypair_t &kp,
+                           const oc::keypair_t &issuer_kp,
+                           const oc_uuid_t &uuid)
+{
   std::array<char, 50> subject{};
   if (!oc_certs_encode_CN_with_UUID(&uuid, subject.data(), subject.size())) {
     return {};

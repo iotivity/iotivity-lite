@@ -143,6 +143,56 @@ TEST_F(TestCloudVerifyCertificate, CertificateWithoutUUID)
   mbedtls_x509_crt_free(&crt);
 }
 
+TEST_F(TestCloudVerifyCertificate, ServerIDStartingWithWildcardByte)
+{
+  // the first byte of a valid UUID can be the value of '*' of the wildcard
+  oc_uuid_t uuid{};
+  oc_gen_uuid(&uuid);
+  uuid.id[0] = '*';
+  auto root_kp = oc::GetECPKeyPair(MBEDTLS_ECP_DP_SECP256R1);
+  auto kp = oc::GetECPKeyPair(MBEDTLS_ECP_DP_SECP256R1);
+  auto pem = oc::pki::GeneratIdentityCertificate(kp, root_kp, uuid);
+  ASSERT_FALSE(pem.empty());
+  mbedtls_x509_crt crt;
+  mbedtls_x509_crt_init(&crt);
+  ASSERT_EQ(0, mbedtls_x509_crt_parse(&crt, pem.data(), pem.size()));
+
+  std::array<char, OC_UUID_LEN> uuid_str{};
+  oc_uuid_to_str(&uuid, uuid_str.data(), uuid_str.size());
+  SetServerID(uuid_str.data());
+  uint32_t flags = 0;
+  EXPECT_EQ(0, oc_cloud_verify_certificate(peer_, &crt, 0, &flags));
+  mbedtls_x509_crt_free(&crt);
+}
+
+TEST_F(TestCloudVerifyCertificate, ReuseConnection)
+{
+  SetServerID(cert_uuid_);
+  uint32_t flags = 0;
+  ASSERT_EQ(0, oc_cloud_verify_certificate(peer_, &crt_, 0, &flags));
+
+  // not connected
+  EXPECT_FALSE(oc_cloud_tls_peer_usable(peer_));
+
+  // simulate an established client connection
+  int role = peer_->role;
+  int state = peer_->ssl_ctx.state;
+  peer_->role = MBEDTLS_SSL_IS_CLIENT;
+  peer_->ssl_ctx.state = MBEDTLS_SSL_HANDSHAKE_OVER;
+  EXPECT_TRUE(oc_cloud_tls_peer_usable(peer_));
+
+  // the cloud server id has changed since the handshake
+  oc_uuid_t sid{};
+  oc_gen_uuid(&sid);
+  std::array<char, OC_UUID_LEN> sid_str{};
+  oc_uuid_to_str(&sid, sid_str.data(), sid_str.size());
+  SetServerID(sid_str.data());
+  EXPECT_FALSE(oc_cloud_tls_peer_usable(peer_));
+
+  peer_->role = role;
+  peer_->ssl_ctx.state = state;
+}
+
 TEST_F(TestCloudVerifyCertificate, ServerIDNotSet)
 {
   uint32_t flags = 0;

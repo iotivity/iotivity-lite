@@ -25,9 +25,9 @@
 #include "oc_config.h"
 #include "oc_endpoint.h"
 
-#if defined(OC_SECURITY) && defined(OC_PKI) && defined(OC_CLIENT)
+#ifdef OC_SECURITY
 #include "security/oc_tls_internal.h"
-#endif /* OC_SECURITY && OC_PKI && OC_CLIENT */
+#endif /* OC_SECURITY */
 
 #include <stddef.h>
 #include <stdint.h>
@@ -50,6 +50,15 @@ extern "C" {
  */
 void cloud_access_deregister_query(const char *uid, const char *access_token,
                                    size_t device, oc_string_t *query);
+
+#ifdef OC_SECURITY
+/**
+ * @brief Check whether a TLS connection to the cloud can be reused: the peer
+ * is connected and, with PKI, the UUID of its certificate is still the cloud
+ * server id ("sid") of the device (if set).
+ */
+bool oc_cloud_tls_peer_usable(const oc_tls_peer_t *peer) OC_NONNULL();
+#endif /* OC_SECURITY */
 
 #if defined(OC_SECURITY) && defined(OC_PKI) && defined(OC_CLIENT)
 /**
