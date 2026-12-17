@@ -26,6 +26,9 @@
 #include "security/oc_cred_internal.h"
 #include "util/oc_macros_internal.h"
 
+#include <algorithm>
+#include <iterator>
+
 namespace oc::tls {
 
 std::optional<IdentityHint>

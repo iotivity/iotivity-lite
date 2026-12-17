@@ -1171,7 +1171,6 @@ if(BUILD_TESTING AND ((WIN32 AND NOT MSVC) OR (UNIX AND HAVE_OC_TIME_H)))
                             "FAKETIME_UPDATE_TIMESTAMP_FILE="
                             "FAKETIME_DONT_RESET="
                             "FAKETIME_NO_CACHE="
-                            "FAKETIME_CACHE_DURATION="
             )
             target_link_libraries(faketimetest PRIVATE ${FAKETIME_LIBRARY})
         endif()
