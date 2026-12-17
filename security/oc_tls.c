@@ -1930,9 +1930,10 @@ verify_manufacturer_or_identity_certificate(oc_tls_peer_t *peer,
 }
 
 #if defined(OC_CLOUD) && defined(OC_CLIENT)
-static int
-verify_cloud_certificate(oc_tls_peer_t *peer, const mbedtls_x509_crt *crt,
-                         int depth, uint32_t *flags)
+int
+oc_tls_verify_cloud_certificate(oc_tls_peer_t *peer,
+                                const mbedtls_x509_crt *crt, int depth,
+                                uint32_t *flags)
 {
   (void)*flags;
   OC_DBG("verifying cloud certificate");
@@ -2106,6 +2107,20 @@ oc_tls_peer_ssl_init(oc_tls_peer_t *peer)
 
   mbedtls_ssl_set_bio(&peer->ssl_ctx, peer, ssl_send, ssl_recv, NULL);
 
+#ifdef MBEDTLS_X509_CRT_PARSE_C
+  /* OCF identifies the peer by the UUID in the Common Name of its certificate
+   * (ISO/IEC 30118-2), also the OCF Cloud (OCF Cloud Security Specification,
+   * clause 7.2), not by a host name, so the client does not check the server
+   * name. Since mbedTLS 3.6.3 a client that verifies the server certificate
+   * must say so explicitly, otherwise the handshake fails with
+   * MBEDTLS_ERR_SSL_CERTIFICATE_VERIFICATION_WITHOUT_HOSTNAME. */
+  if (peer->role == MBEDTLS_SSL_IS_CLIENT &&
+      mbedtls_ssl_set_hostname(&peer->ssl_ctx, NULL) != 0) {
+    OC_ERR("oc_tls: error in mbedtls_ssl_set_hostname");
+    return -1;
+  }
+#endif /* MBEDTLS_X509_CRT_PARSE_C */
+
   if (peer->role == MBEDTLS_SSL_IS_SERVER &&
       mbedtls_ssl_set_client_transport_id(
         &peer->ssl_ctx, (const unsigned char *)&peer->endpoint.addr,
@@ -2148,7 +2163,7 @@ oc_tls_peer_pki_default_verification_params(void)
   };
 #if defined(OC_CLOUD) && defined(OC_CLIENT)
   if (g_ciphers == cloud_priority) {
-    params.verify_certificate = verify_cloud_certificate;
+    params.verify_certificate = oc_tls_verify_cloud_certificate;
   }
 #endif /* OC_CLOUD && OC_CLIENT */
   return params;

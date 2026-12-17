@@ -155,6 +155,20 @@ typedef struct oc_tls_pki_verification_params_t
 oc_tls_pki_verification_params_t oc_tls_peer_pki_default_verification_params(
   void);
 
+#if defined(OC_CLOUD) && defined(OC_CLIENT)
+/**
+ * @brief Verification callback for the certificate chain of an OCF Cloud.
+ *
+ * Sets the UUID of the peer from the Common Name of the end-entity certificate
+ * (or the wildcard UUID if the Common Name does not contain one).
+ *
+ * @see oc_pki_verify_certificate_cb_t
+ */
+int oc_tls_verify_cloud_certificate(oc_tls_peer_t *peer,
+                                    const mbedtls_x509_crt *crt, int depth,
+                                    uint32_t *flags) OC_NONNULL();
+#endif /* OC_CLOUD && OC_CLIENT */
+
 #endif /* OC_PKI */
 
 /**

@@ -22,7 +22,12 @@
 #define OC_CLOUD_ACCESS_INTERNAL_H
 
 #include "oc_client_state.h"
+#include "oc_config.h"
 #include "oc_endpoint.h"
+
+#if defined(OC_SECURITY) && defined(OC_PKI) && defined(OC_CLIENT)
+#include "security/oc_tls_internal.h"
+#endif /* OC_SECURITY && OC_PKI && OC_CLIENT */
 
 #include <stddef.h>
 #include <stdint.h>
@@ -45,6 +50,22 @@ extern "C" {
  */
 void cloud_access_deregister_query(const char *uid, const char *access_token,
                                    size_t device, oc_string_t *query);
+
+#if defined(OC_SECURITY) && defined(OC_PKI) && defined(OC_CLIENT)
+/**
+ * @brief Verification callback for the certificate chain of the OCF Cloud.
+ *
+ * The Device identifies the OCF Cloud by the OCF Cloud UUID in the Common Name
+ * of its end-entity certificate (OCF Cloud Security Specification, clause
+ * 7.2), so if the cloud server id ("sid") of the device is set, the UUID in
+ * the certificate must match it.
+ *
+ * @see oc_pki_verify_certificate_cb_t
+ */
+int oc_cloud_verify_certificate(oc_tls_peer_t *peer,
+                                const mbedtls_x509_crt *crt, int depth,
+                                uint32_t *flags) OC_NONNULL();
+#endif /* OC_SECURITY && OC_PKI && OC_CLIENT */
 #ifdef __cplusplus
 }
 #endif

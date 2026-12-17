@@ -66,6 +66,37 @@ cloud_tls_peer_connected(const oc_tls_peer_t *peer)
           peer->ssl_ctx.state == MBEDTLS_SSL_HANDSHAKE_OVER);
 }
 
+#if defined(OC_PKI) && defined(OC_CLIENT)
+int
+oc_cloud_verify_certificate(oc_tls_peer_t *peer, const mbedtls_x509_crt *crt,
+                            int depth, uint32_t *flags)
+{
+  int ret = oc_tls_verify_cloud_certificate(peer, crt, depth, flags);
+  if (ret != 0 || depth != 0) {
+    return ret;
+  }
+  const oc_cloud_context_t *ctx = oc_cloud_get_context(peer->endpoint.device);
+  if (ctx == NULL) {
+    return 0;
+  }
+  const oc_uuid_t *sid = oc_cloud_get_server_id(ctx);
+  if (sid == NULL || oc_uuid_is_empty(*sid)) {
+    OC_CLOUD_DBG("cloud server id is not set, skipping the check of the "
+                 "certificate's UUID");
+    return 0;
+  }
+  if (!oc_uuid_is_equal(*sid, peer->uuid)) {
+    char sid_str[OC_UUID_LEN] = { 0 };
+    oc_uuid_to_str(sid, sid_str, OC_ARRAY_SIZE(sid_str));
+    OC_CLOUD_ERR("UUID in the cloud certificate does not match the cloud "
+                 "server id(%s)",
+                 sid_str);
+    return -1;
+  }
+  return 0;
+}
+#endif /* OC_PKI && OC_CLIENT */
+
 static bool
 cloud_tls_add_peer(const oc_endpoint_t *endpoint, int selected_identity_cred_id)
 {
@@ -81,8 +112,24 @@ cloud_tls_add_peer(const oc_endpoint_t *endpoint, int selected_identity_cred_id)
   }
   oc_tls_select_cloud_ciphersuite();
   oc_tls_select_identity_cert_chain(selected_identity_cred_id);
-  peer = oc_tls_add_or_get_peer(endpoint, MBEDTLS_SSL_IS_CLIENT, NULL);
-  return peer != NULL;
+  if (oc_tls_get_peer(endpoint) != NULL) {
+    return true;
+  }
+  oc_tls_new_peer_params_t params = {
+    .endpoint = endpoint,
+    .role = MBEDTLS_SSL_IS_CLIENT,
+  };
+#ifdef OC_PKI
+#ifdef OC_CLIENT
+  params.verify_certificate = oc_cloud_verify_certificate;
+#else  /* !OC_CLIENT */
+  oc_tls_pki_verification_params_t pki_params =
+    oc_tls_peer_pki_default_verification_params();
+  params.user_data = pki_params.user_data;
+  params.verify_certificate = pki_params.verify_certificate;
+#endif /* OC_CLIENT */
+#endif /* OC_PKI */
+  return oc_tls_add_new_peer(params) != NULL;
 }
 
 #endif /* OC_SECURITY */
