@@ -823,8 +823,7 @@ TEST_F(TestConnectivityWithServer, oc_tcp_send_buffer2_drop)
   // timeout 2s, 2 retries -> total 6s
   oc_tcp_set_connect_retry(2, 2);
 
-  oc_endpoint_t ep =
-    oc::endpoint::FromString("coap+tcp://openconnectivity.org:3456");
+  oc_endpoint_t ep = oc::endpoint::FromString("coap+tcp://example.com:3456");
   ASSERT_EQ(OC_TCP_SOCKET_STATE_CONNECTING,
             oc_tcp_connect(&ep, on_tcp_connect_timeout, this));
 

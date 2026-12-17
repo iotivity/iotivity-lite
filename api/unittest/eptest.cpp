@@ -405,7 +405,7 @@ TEST_F(TestEndpoint, StringToEndpointTCP)
   }
 #endif /* OC_IPV4 */
   std::vector<std::string> spu3 = {
-    "coaps+tcp://openconnectivity.org:3456",
+    "coaps+tcp://example.com:3456",
     "coap+tcp://[ff02::158]",
     "coaps+tcp://[ff02::158]/a/light",
     "coaps+tcp://[fe80::12]:2439/a/light",
@@ -481,8 +481,8 @@ TEST_F(TestEndpoint, StringToEndpointTCP)
     "coaps+tcp://10.211.55.3/a/light",
 #endif /* OC_IPV4 */
 #if defined(OC_IPV4) || defined(OC_DNS_LOOKUP_IPV6)
-    "coap://openconnectivity.org/alpha",
-    "coaps://openconnectivity.org:3456/alpha",
+    "coap://example.com/alpha",
+    "coaps://example.com:3456/alpha",
 #endif /* OC_IPV4 || OC_DNS_LOOKUP_IPV6 */
   };
   for (size_t i = 0; i < spu4.size(); i++) {
@@ -496,9 +496,9 @@ TEST_F(TestEndpoint, StringToEndpointTCP)
 TEST_F(TestEndpoint, DNSStringToEndpoint)
 {
   std::vector<std::string> spu1 = {
-    "coap://openconnectivity.org",
-    "coap://openconnectivity.org/alpha",
-    "coaps://openconnectivity.org:3456/alpha",
+    "coap://example.com",
+    "coap://example.com/alpha",
+    "coaps://example.com:3456/alpha",
   };
   for (size_t i = 0; i < spu1.size(); i++) {
     oc_endpoint_t ep{};
@@ -557,12 +557,12 @@ TEST_F(TestEndpoint, DNSStringToEndpoint)
 TEST_F(TestEndpoint, EndpointStringParsePath)
 {
   std::vector<std::string> spu = { "coaps://10.211.55.3:56789/a/light",
-                                   "coap://openconnectivity.org",
-                                   "coap://openconnectivity.org/alpha",
-                                   "coaps://openconnectivity.org:3456/alpha",
+                                   "coap://example.com",
+                                   "coap://example.com/alpha",
+                                   "coaps://example.com:3456/alpha",
                                    "coaps+tcp://10.211.55.3/a/light",
                                    "coap+tcp://1.2.3.4:2568",
-                                   "coaps+tcp://openconnectivity.org:3456",
+                                   "coaps+tcp://example.com:3456",
                                    "coap+tcp://[ff02::158]",
                                    "coaps+tcp://[ff02::158]/a/light",
                                    "coaps+tcp://[fe80::12]:2439/a/light",

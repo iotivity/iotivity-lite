@@ -50,8 +50,8 @@ public:
 
 TEST_F(TestDNS, oc_dns_lookup_invalid)
 {
-  EXPECT_EQ(-1, oc_dns_lookup("openconnectivity.org", nullptr,
-                              static_cast<transport_flags>(0)));
+  EXPECT_EQ(
+    -1, oc_dns_lookup("example.com", nullptr, static_cast<transport_flags>(0)));
 
   oc_string_t addr;
   memset(&addr, 0, sizeof(oc_string_t));
