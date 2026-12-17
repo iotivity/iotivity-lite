@@ -16,6 +16,15 @@ set(IOTIVITY_SRC_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
 set(MBEDTLS_SRC_DIR "${IOTIVITY_SRC_DIR}/deps/mbedtls")
 set(IOTIVITY_PATCH_DIR "${IOTIVITY_SRC_DIR}/patches")
 
+# check out the submodule first, the steps below run git in it
+if(NOT EXISTS "${MBEDTLS_SRC_DIR}/.git")
+	execute_process(COMMAND ${GIT_EXECUTABLE} -C ${IOTIVITY_SRC_DIR} submodule update --init deps/mbedtls
+		RESULT_VARIABLE SUBMODULE_RESULT)
+	if(NOT SUBMODULE_RESULT EQUAL 0)
+		message(FATAL_ERROR "Failed to initialize the mbedTLS submodule")
+	endif()
+endif()
+
 if(EXISTS "${MBEDTLS_SRC_DIR}/.git")
 	message("cleaning mbedtls...")
 	execute_process(COMMAND ${GIT_EXECUTABLE} -C ${MBEDTLS_SRC_DIR} clean -fdx)
@@ -38,8 +47,11 @@ endif()
 # Checks out the version unless it is already checked out: a shallow submodule
 # has no tags and the fetch above may fail (e.g. offline).
 function(oc_mbedtls_checkout VERSION)
-	file(STRINGS "${MBEDTLS_SRC_DIR}/include/mbedtls/build_info.h" VERSION_MATCH
-		REGEX "#define MBEDTLS_VERSION_STRING +\"${VERSION}\"")
+	set(VERSION_MATCH "")
+	if(EXISTS "${MBEDTLS_SRC_DIR}/include/mbedtls/build_info.h")
+		file(STRINGS "${MBEDTLS_SRC_DIR}/include/mbedtls/build_info.h" VERSION_MATCH
+			REGEX "#define MBEDTLS_VERSION_STRING +\"${VERSION}\"")
+	endif()
 	if(VERSION_MATCH)
 		return()
 	endif()
