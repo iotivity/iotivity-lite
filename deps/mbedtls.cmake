@@ -1,7 +1,14 @@
 # Patch mbedtls
 set(OC_REAPPLY_MBEDTLS_PATCHES ON CACHE BOOL "")
 
-if(OC_REAPPLY_MBEDTLS_PATCHES)
+# a submodule update discards the patches, apply them again in that case
+file(STRINGS ${PROJECT_SOURCE_DIR}/deps/mbedtls/include/mbedtls/ssl_ciphersuites.h
+    OC_MBEDTLS_PATCHED REGEX "MBEDTLS_TLS_ECDH_ANON_WITH_AES_128_CBC_SHA256")
+if(NOT OC_MBEDTLS_PATCHED)
+    message(STATUS "mbedTLS is not patched, applying the patches")
+endif()
+
+if(OC_REAPPLY_MBEDTLS_PATCHES OR NOT OC_MBEDTLS_PATCHED)
     include(${PROJECT_SOURCE_DIR}/deps/mbedtls-patch.cmake)
     set(OC_REAPPLY_MBEDTLS_PATCHES OFF CACHE BOOL
         "By default, mbedTLS patches are applied upon the first CMake Configure. Set this to ON to reapply the patches on the next configure."
