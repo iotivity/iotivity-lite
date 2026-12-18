@@ -1933,7 +1933,7 @@ verify_manufacturer_or_identity_certificate(oc_tls_peer_t *peer,
 int
 oc_tls_verify_cloud_certificate(oc_tls_peer_t *peer,
                                 const mbedtls_x509_crt *crt, int depth,
-                                uint32_t *flags)
+                                uint32_t *flags) // NOSONAR: callback signature
 {
   (void)*flags;
   OC_DBG("verifying cloud certificate");

@@ -72,7 +72,7 @@ public:
     ASSERT_TRUE(oc_certs_extract_CN_for_UUID(&crt_, uuid.data(), uuid.size()));
     cert_uuid_ = uuid.data();
 
-    oc_endpoint_t ep = oc::endpoint::FromString("coaps://[ff02::43]:1338");
+    oc_endpoint_t ep = oc::endpoint::FromString("coaps://[::1]:1338");
     ep.device = kDeviceID;
     peer_ = oc_tls_add_or_get_peer(&ep, MBEDTLS_SSL_IS_SERVER, nullptr);
     ASSERT_NE(nullptr, peer_);
@@ -230,5 +230,4 @@ TEST_F(TestCloudVerifyCertificate, ServerIDNotSet)
   EXPECT_EQ(0, oc_cloud_verify_certificate(peer_, &crt_, 0, &flags));
 }
 
-#endif /* OC_SECURITY && OC_PKI && OC_CLIENT && (OC_DYNAMIC_ALLOCATION ||      \
-          OC_TEST) */
+#endif /* OC_SECURITY && OC_PKI && OC_CLIENT */

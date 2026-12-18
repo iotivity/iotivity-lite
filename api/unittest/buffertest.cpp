@@ -31,6 +31,7 @@
 #include "gtest/gtest.h"
 #include <memory>
 #include <type_traits>
+#include <utility>
 
 constexpr size_t kTestMessagesPoolSize = 1;
 OC_MEMB(oc_test_messages, oc_message_t, kTestMessagesPoolSize);
@@ -247,24 +248,23 @@ testProcessMessagesByProcess()
   oc_runtime_init();
   oc_ri_init();
 
-  using oc_event_uptr = std::unique_ptr<Event, void (*)(Event *)>;
   oc_process_num_events_t size = oc_process_num_events();
-  std::vector<oc_event_uptr> events{};
+  std::vector<std::unique_ptr<Event>> events{};
   for (size_t i = 0; i < size; ++i) {
-    auto *event = new Event{};
-    events.push_back(oc_event_uptr(event, [](Event *evt) { delete evt; }));
-    Op(event);
+    auto event = std::make_unique<Event>();
+    Op(event.get());
+    events.push_back(std::move(event));
   }
   ASSERT_EQ(size, oc_process_nevents());
 
   // value-initialized: the reference count of a message is zero, so dropping
   // it when the queue is full does not deallocate it
-  auto *event = new Event{};
-  Op(event);
+  auto event = std::make_unique<Event>();
+  Op(event.get());
 #ifdef OC_DYNAMIC_ALLOCATION
   // with dynamic allocation the maximal number of events should simply double
   // and everything should success
-  events.push_back(oc_event_uptr(event, [](Event *evt) { delete evt; }));
+  events.push_back(std::move(event));
 
   EXPECT_EQ(size + 1, oc_process_nevents());
   EXPECT_LT(size, oc_process_num_events());
@@ -274,7 +274,10 @@ testProcessMessagesByProcess()
   EXPECT_EQ(size, oc_process_num_events());
   if constexpr (std::is_same_v<Event, oc_message_t>) {
     // not allocated from the message pool, so not deallocated by unref
-    events.push_back(oc_event_uptr(event, [](Event *evt) { delete evt; }));
+    events.push_back(std::move(event));
+  } else {
+    // ownership passes to the queue
+    (void)event.release();
   }
 #endif /* OC_DYNAMIC_ALLOCATION */
 

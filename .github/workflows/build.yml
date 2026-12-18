@@ -56,8 +56,8 @@ jobs:
           cd port/linux
           make JAVA=1 ${{ matrix.args }}
           cd ../../swig/apps/unit_test
-          wget --quiet --tries=5 --waitretry=10 --retry-on-http-error=429,500,502,503,504 --output-document=junit-4.13.jar https://repo1.maven.org/maven2/junit/junit/4.13/junit-4.13.jar
-          wget --quiet --tries=5 --waitretry=10 --retry-on-http-error=429,500,502,503,504 --output-document=hamcrest-core-1.3.jar https://repo1.maven.org/maven2/org/hamcrest/hamcrest-core/1.3/hamcrest-core-1.3.jar
+          wget --quiet --max-redirect=0 --tries=5 --waitretry=10 --retry-on-http-error=429,500,502,503,504 --output-document=junit-4.13.jar https://repo1.maven.org/maven2/junit/junit/4.13/junit-4.13.jar
+          wget --quiet --max-redirect=0 --tries=5 --waitretry=10 --retry-on-http-error=429,500,502,503,504 --output-document=hamcrest-core-1.3.jar https://repo1.maven.org/maven2/org/hamcrest/hamcrest-core/1.3/hamcrest-core-1.3.jar
           JUNIT4=./junit-4.13.jar ./build-unit-tests.sh
           JUNIT4=./junit-4.13.jar HAMCREST_CORE=./hamcrest-core-1.3.jar ./run-unit-tests.sh
 
