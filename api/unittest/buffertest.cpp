@@ -30,6 +30,7 @@
 
 #include "gtest/gtest.h"
 #include <memory>
+#include <type_traits>
 
 constexpr size_t kTestMessagesPoolSize = 1;
 OC_MEMB(oc_test_messages, oc_message_t, kTestMessagesPoolSize);
@@ -250,13 +251,15 @@ testProcessMessagesByProcess()
   oc_process_num_events_t size = oc_process_num_events();
   std::vector<oc_event_uptr> events{};
   for (size_t i = 0; i < size; ++i) {
-    auto *event = new Event;
+    auto *event = new Event{};
     events.push_back(oc_event_uptr(event, [](Event *evt) { delete evt; }));
     Op(event);
   }
   ASSERT_EQ(size, oc_process_nevents());
 
-  auto *event = new Event;
+  // value-initialized: the reference count of a message is zero, so dropping
+  // it when the queue is full does not deallocate it
+  auto *event = new Event{};
   Op(event);
 #ifdef OC_DYNAMIC_ALLOCATION
   // with dynamic allocation the maximal number of events should simply double
@@ -269,6 +272,10 @@ testProcessMessagesByProcess()
   // with static allocation the message should be thrown away and deallocated
   EXPECT_EQ(size, oc_process_nevents());
   EXPECT_EQ(size, oc_process_num_events());
+  if constexpr (std::is_same_v<Event, oc_message_t>) {
+    // not allocated from the message pool, so not deallocated by unref
+    events.push_back(oc_event_uptr(event, [](Event *evt) { delete evt; }));
+  }
 #endif /* OC_DYNAMIC_ALLOCATION */
 
   oc_message_buffer_handler_stop();
