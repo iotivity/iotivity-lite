@@ -1,7 +1,35 @@
 # Patch mbedtls
 set(OC_REAPPLY_MBEDTLS_PATCHES ON CACHE BOOL "")
 
-if(OC_REAPPLY_MBEDTLS_PATCHES)
+# a submodule update discards the patches, apply them again in that case;
+# check a change of the common patch and of the CMake configuration patch
+# (the submodule may not be checked out yet, the patch script does it), and
+# the checked out version must be the selected one
+set(OC_MBEDTLS_PATCHED OFF)
+if(BUILD_MBEDTLS_FORCE_3_5_0)
+    set(OC_MBEDTLS_EXPECTED_VERSION "3.5.0")
+else()
+    set(OC_MBEDTLS_EXPECTED_VERSION "3.6.8")
+endif()
+set(OC_MBEDTLS_BUILD_INFO_H ${PROJECT_SOURCE_DIR}/deps/mbedtls/include/mbedtls/build_info.h)
+set(OC_MBEDTLS_CIPHERSUITES_H ${PROJECT_SOURCE_DIR}/deps/mbedtls/include/mbedtls/ssl_ciphersuites.h)
+set(OC_MBEDTLS_CONFIG_H ${PROJECT_SOURCE_DIR}/deps/mbedtls/include/mbedtls/mbedtls_config.h)
+if(EXISTS ${OC_MBEDTLS_BUILD_INFO_H} AND EXISTS ${OC_MBEDTLS_CIPHERSUITES_H} AND EXISTS ${OC_MBEDTLS_CONFIG_H})
+    file(STRINGS ${OC_MBEDTLS_BUILD_INFO_H} OC_MBEDTLS_VERSION_MATCH
+        REGEX "#define MBEDTLS_VERSION_STRING +\"${OC_MBEDTLS_EXPECTED_VERSION}\"")
+    file(STRINGS ${OC_MBEDTLS_CIPHERSUITES_H} OC_MBEDTLS_PATCHED_COMMON
+        REGEX "MBEDTLS_TLS_ECDH_ANON_WITH_AES_128_CBC_SHA256")
+    file(STRINGS ${OC_MBEDTLS_CONFIG_H} OC_MBEDTLS_PATCHED_CONFIG
+        REGEX "mbedtls_oc_platform\\.h")
+    if(OC_MBEDTLS_VERSION_MATCH AND OC_MBEDTLS_PATCHED_COMMON AND OC_MBEDTLS_PATCHED_CONFIG)
+        set(OC_MBEDTLS_PATCHED ON)
+    endif()
+endif()
+if(NOT OC_MBEDTLS_PATCHED)
+    message(STATUS "mbedTLS is not patched, applying the patches")
+endif()
+
+if(OC_REAPPLY_MBEDTLS_PATCHES OR NOT OC_MBEDTLS_PATCHED)
     include(${PROJECT_SOURCE_DIR}/deps/mbedtls-patch.cmake)
     set(OC_REAPPLY_MBEDTLS_PATCHES OFF CACHE BOOL
         "By default, mbedTLS patches are applied upon the first CMake Configure. Set this to ON to reapply the patches on the next configure."

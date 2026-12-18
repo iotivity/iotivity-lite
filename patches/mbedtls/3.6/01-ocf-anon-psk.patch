@@ -1,8 +1,8 @@
 diff --git a/include/mbedtls/check_config.h b/include/mbedtls/check_config.h
-index 67a05f83b8..8445dd8c91 100644
+index aec5050b70..3fc7e762ef 100644
 --- a/include/mbedtls/check_config.h
 +++ b/include/mbedtls/check_config.h
-@@ -347,6 +347,11 @@
+@@ -350,6 +350,11 @@
  #error "MBEDTLS_KEY_EXCHANGE_ECDHE_RSA_ENABLED defined, but not all prerequisites"
  #endif
  
@@ -15,10 +15,10 @@ index 67a05f83b8..8445dd8c91 100644
      ( !defined(MBEDTLS_CAN_ECDH) ||                                       \
        !defined(MBEDTLS_PK_CAN_ECDSA_SIGN) ||                                \
 diff --git a/include/mbedtls/cipher.h b/include/mbedtls/cipher.h
-index 1dc31c9c24..eabf9248c2 100644
+index e547152155..51f220de1a 100644
 --- a/include/mbedtls/cipher.h
 +++ b/include/mbedtls/cipher.h
-@@ -725,8 +725,8 @@ static inline int mbedtls_cipher_get_iv_size(
+@@ -732,8 +732,8 @@ static inline int mbedtls_cipher_get_iv_size(
          return (int) ctx->MBEDTLS_PRIVATE(iv_size);
      }
  
@@ -30,10 +30,10 @@ index 1dc31c9c24..eabf9248c2 100644
  
  /**
 diff --git a/include/mbedtls/ssl.h b/include/mbedtls/ssl.h
-index 42fffbf860..e14ff25079 100644
+index 9578699416..7b18f9d9d9 100644
 --- a/include/mbedtls/ssl.h
 +++ b/include/mbedtls/ssl.h
-@@ -663,7 +663,8 @@ union mbedtls_ssl_premaster_secret {
+@@ -709,7 +709,8 @@ union mbedtls_ssl_premaster_secret {
  #if defined(MBEDTLS_KEY_EXCHANGE_ECDHE_RSA_ENABLED)    || \
      defined(MBEDTLS_KEY_EXCHANGE_ECDHE_ECDSA_ENABLED)  || \
      defined(MBEDTLS_KEY_EXCHANGE_ECDH_RSA_ENABLED)     || \
@@ -43,7 +43,7 @@ index 42fffbf860..e14ff25079 100644
      unsigned char _pms_ecdh[MBEDTLS_ECP_MAX_BYTES];    /* RFC 4492 5.10 */
  #endif
  #if defined(MBEDTLS_KEY_EXCHANGE_PSK_ENABLED)
-@@ -1552,6 +1553,10 @@ struct mbedtls_ssl_config {
+@@ -1610,6 +1611,10 @@ struct mbedtls_ssl_config {
      mbedtls_ssl_key_cert *MBEDTLS_PRIVATE(key_cert); /*!< own certificate/key pair(s)        */
      mbedtls_x509_crt *MBEDTLS_PRIVATE(ca_chain);     /*!< trusted CAs                        */
      mbedtls_x509_crl *MBEDTLS_PRIVATE(ca_crl);       /*!< trusted CAs CRLs                   */
@@ -54,7 +54,7 @@ index 42fffbf860..e14ff25079 100644
  #if defined(MBEDTLS_X509_TRUSTED_CERTIFICATE_CALLBACK)
      mbedtls_x509_crt_ca_cb_t MBEDTLS_PRIVATE(f_ca_cb);
      void *MBEDTLS_PRIVATE(p_ca_cb);
-@@ -3607,6 +3612,75 @@ void mbedtls_ssl_conf_ca_cb(mbedtls_ssl_config *conf,
+@@ -3906,6 +3911,75 @@ void mbedtls_ssl_conf_ca_cb(mbedtls_ssl_config *conf,
  int mbedtls_ssl_conf_own_cert(mbedtls_ssl_config *conf,
                                mbedtls_x509_crt *own_cert,
                                mbedtls_pk_context *pk_key);
@@ -162,10 +162,10 @@ index 12d446200f..f039791df3 100644
  #endif
  
 diff --git a/include/psa/crypto_values.h b/include/psa/crypto_values.h
-index 1d678dbfc2..69205c75d7 100644
+index e7155e5f03..416a67904d 100644
 --- a/include/psa/crypto_values.h
 +++ b/include/psa/crypto_values.h
-@@ -2343,7 +2343,7 @@
+@@ -2342,7 +2342,7 @@
      ((psa_key_persistence_t) ((lifetime) & 0x000000ff))
  
  #define PSA_KEY_LIFETIME_GET_LOCATION(lifetime)      \
@@ -175,7 +175,7 @@ index 1d678dbfc2..69205c75d7 100644
  /** Whether a key lifetime indicates that the key is volatile.
   *
 diff --git a/library/ctr_drbg.c b/library/ctr_drbg.c
-index b82044eb7d..9a9c68787c 100644
+index bbbfdacf3d..17713f381e 100644
 --- a/library/ctr_drbg.c
 +++ b/library/ctr_drbg.c
 @@ -206,7 +206,7 @@ static int block_cipher_df(unsigned char *output,
@@ -257,10 +257,10 @@ index 27ff72106e..6d131e2607 100644
  
          default:
 diff --git a/library/ssl_misc.h b/library/ssl_misc.h
-index 98668798a8..f5db3f7c19 100644
+index f059404beb..4d55e40000 100644
 --- a/library/ssl_misc.h
 +++ b/library/ssl_misc.h
-@@ -1720,6 +1720,8 @@ MBEDTLS_CHECK_RETURN_CRITICAL
+@@ -1903,6 +1903,8 @@ MBEDTLS_CHECK_RETURN_CRITICAL
  int mbedtls_ssl_check_cert_usage(const mbedtls_x509_crt *cert,
                                   const mbedtls_ssl_ciphersuite_t *ciphersuite,
                                   int recv_endpoint,
@@ -270,10 +270,10 @@ index 98668798a8..f5db3f7c19 100644
                                   uint32_t *flags);
  #endif /* MBEDTLS_X509_CRT_PARSE_C */
 diff --git a/library/ssl_tls.c b/library/ssl_tls.c
-index c773365bf6..6476c33222 100644
+index 5a0c829d49..a051ecf257 100644
 --- a/library/ssl_tls.c
 +++ b/library/ssl_tls.c
-@@ -1864,6 +1864,38 @@ int mbedtls_ssl_conf_own_cert(mbedtls_ssl_config *conf,
+@@ -1925,6 +1925,38 @@ int mbedtls_ssl_conf_own_cert(mbedtls_ssl_config *conf,
      return ssl_append_key_cert(&conf->key_cert, own_cert, pk_key);
  }
  
@@ -312,7 +312,7 @@ index c773365bf6..6476c33222 100644
  void mbedtls_ssl_conf_ca_chain(mbedtls_ssl_config *conf,
                                 mbedtls_x509_crt *ca_chain,
                                 mbedtls_x509_crl *ca_crl)
-@@ -5861,6 +5893,13 @@ int mbedtls_ssl_config_defaults(mbedtls_ssl_config *conf,
+@@ -6029,6 +6061,13 @@ int mbedtls_ssl_config_defaults(mbedtls_ssl_config *conf,
      mbedtls_ssl_conf_endpoint(conf, endpoint);
      mbedtls_ssl_conf_transport(conf, transport);
  
@@ -326,7 +326,7 @@ index c773365bf6..6476c33222 100644
      /*
       * Things that are common to all presets
       */
-@@ -9704,6 +9743,8 @@ int mbedtls_ssl_session_set_ticket_alpn(mbedtls_ssl_session *session,
+@@ -9945,6 +9984,8 @@ int mbedtls_ssl_session_set_ticket_alpn(mbedtls_ssl_session *session,
  int mbedtls_ssl_check_cert_usage(const mbedtls_x509_crt *cert,
                                   const mbedtls_ssl_ciphersuite_t *ciphersuite,
                                   int recv_endpoint,
@@ -335,7 +335,7 @@ index c773365bf6..6476c33222 100644
                                   mbedtls_ssl_protocol_version tls_version,
                                   uint32_t *flags)
  {
-@@ -9746,6 +9787,7 @@ int mbedtls_ssl_check_cert_usage(const mbedtls_x509_crt *cert,
+@@ -9987,6 +10028,7 @@ int mbedtls_ssl_check_cert_usage(const mbedtls_x509_crt *cert,
              case MBEDTLS_KEY_EXCHANGE_DHE_PSK:
              case MBEDTLS_KEY_EXCHANGE_ECDHE_PSK:
              case MBEDTLS_KEY_EXCHANGE_ECJPAKE:
@@ -343,7 +343,7 @@ index c773365bf6..6476c33222 100644
                  usage = 0;
          }
      } else
-@@ -9769,11 +9811,11 @@ int mbedtls_ssl_check_cert_usage(const mbedtls_x509_crt *cert,
+@@ -10010,11 +10052,11 @@ int mbedtls_ssl_check_cert_usage(const mbedtls_x509_crt *cert,
       */
  
      if (recv_endpoint == MBEDTLS_SSL_IS_CLIENT) {
@@ -359,7 +359,7 @@ index c773365bf6..6476c33222 100644
      }
  
      if (mbedtls_x509_crt_check_extended_key_usage(cert, ext_oid, ext_len) != 0) {
-@@ -9893,6 +9935,10 @@ int mbedtls_ssl_verify_certificate(mbedtls_ssl_context *ssl,
+@@ -10162,6 +10204,10 @@ int mbedtls_ssl_verify_certificate(mbedtls_ssl_context *ssl,
      if (mbedtls_ssl_check_cert_usage(chain,
                                       ciphersuite_info,
                                       ssl->conf->endpoint,
@@ -371,10 +371,10 @@ index c773365bf6..6476c33222 100644
                                       &ssl->session_negotiate->verify_result) != 0) {
          MBEDTLS_SSL_DEBUG_MSG(1, ("bad certificate (usage extensions)"));
 diff --git a/library/ssl_tls12_client.c b/library/ssl_tls12_client.c
-index 9b2da5a39d..5aa118e6bb 100644
+index 27adaa650a..3e0ef102dd 100644
 --- a/library/ssl_tls12_client.c
 +++ b/library/ssl_tls12_client.c
-@@ -1784,7 +1784,8 @@ static int ssl_parse_server_ecdh_params(mbedtls_ssl_context *ssl,
+@@ -1792,7 +1792,8 @@ static int ssl_parse_server_ecdh_params(mbedtls_ssl_context *ssl,
      defined(MBEDTLS_KEY_EXCHANGE_ECDH_RSA_ENABLED)    ||   \
      defined(MBEDTLS_KEY_EXCHANGE_ECDHE_PSK_ENABLED)   ||   \
      defined(MBEDTLS_KEY_EXCHANGE_ECDHE_ECDSA_ENABLED) ||   \
@@ -384,7 +384,7 @@ index 9b2da5a39d..5aa118e6bb 100644
  MBEDTLS_CHECK_RETURN_CRITICAL
  static int ssl_check_server_ecdh_params(const mbedtls_ssl_context *ssl)
  {
-@@ -1819,11 +1820,13 @@ static int ssl_check_server_ecdh_params(const mbedtls_ssl_context *ssl)
+@@ -1827,11 +1828,13 @@ static int ssl_check_server_ecdh_params(const mbedtls_ssl_context *ssl)
            MBEDTLS_KEY_EXCHANGE_ECDH_RSA_ENABLED    ||
            MBEDTLS_KEY_EXCHANGE_ECDHE_PSK_ENABLED   ||
            MBEDTLS_KEY_EXCHANGE_ECDHE_ECDSA_ENABLED ||
@@ -402,7 +402,7 @@ index 9b2da5a39d..5aa118e6bb 100644
  MBEDTLS_CHECK_RETURN_CRITICAL
  static int ssl_parse_server_ecdh_params(mbedtls_ssl_context *ssl,
                                          unsigned char **p,
-@@ -1858,9 +1861,10 @@ static int ssl_parse_server_ecdh_params(mbedtls_ssl_context *ssl,
+@@ -1866,9 +1869,10 @@ static int ssl_parse_server_ecdh_params(mbedtls_ssl_context *ssl,
  
      return ret;
  }
@@ -416,7 +416,7 @@ index 9b2da5a39d..5aa118e6bb 100644
  #endif /* !MBEDTLS_USE_PSA_CRYPTO */
  #if defined(MBEDTLS_KEY_EXCHANGE_SOME_PSK_ENABLED)
  MBEDTLS_CHECK_RETURN_CRITICAL
-@@ -1868,9 +1872,13 @@ static int ssl_parse_server_psk_hint(mbedtls_ssl_context *ssl,
+@@ -1876,9 +1880,13 @@ static int ssl_parse_server_psk_hint(mbedtls_ssl_context *ssl,
                                       unsigned char **p,
                                       unsigned char *end)
  {
@@ -433,7 +433,7 @@ index 9b2da5a39d..5aa118e6bb 100644
  
      /*
       * PSK parameters:
-@@ -1882,24 +1890,44 @@ static int ssl_parse_server_psk_hint(mbedtls_ssl_context *ssl,
+@@ -1890,24 +1898,44 @@ static int ssl_parse_server_psk_hint(mbedtls_ssl_context *ssl,
                                ("bad server key exchange message (psk_identity_hint length)"));
          return MBEDTLS_ERR_SSL_DECODE_ERROR;
      }
@@ -488,7 +488,7 @@ index 9b2da5a39d..5aa118e6bb 100644
  }
  #endif /* MBEDTLS_KEY_EXCHANGE_SOME_PSK_ENABLED */
  
-@@ -2214,12 +2242,14 @@ start_processing:
+@@ -2303,12 +2331,14 @@ start_processing:
      } else
  #endif /* MBEDTLS_KEY_EXCHANGE_DHE_RSA_ENABLED ||
            MBEDTLS_KEY_EXCHANGE_DHE_PSK_ENABLED */
@@ -509,7 +509,7 @@ index 9b2da5a39d..5aa118e6bb 100644
          if (ssl_parse_server_ecdh_params(ssl, &p, end) != 0) {
              MBEDTLS_SSL_DEBUG_MSG(1, ("bad server key exchange message"));
              mbedtls_ssl_send_alert_message(
-@@ -2229,9 +2259,10 @@ start_processing:
+@@ -2318,9 +2348,10 @@ start_processing:
              return MBEDTLS_ERR_SSL_ILLEGAL_PARAMETER;
          }
      } else
@@ -523,11 +523,7 @@ index 9b2da5a39d..5aa118e6bb 100644
  #if defined(MBEDTLS_KEY_EXCHANGE_ECJPAKE_ENABLED)
      if (ciphersuite_info->key_exchange == MBEDTLS_KEY_EXCHANGE_ECJPAKE) {
  #if defined(MBEDTLS_USE_PSA_CRYPTO)
-@@ -2292,28 +2323,20 @@ start_processing:
- 
- #if defined(MBEDTLS_KEY_EXCHANGE_WITH_SERVER_SIGNATURE_ENABLED)
-     if (mbedtls_ssl_ciphersuite_uses_server_signature(ciphersuite_info)) {
-+#if !defined(MBEDTLS_KEY_EXCHANGE_ECDH_ANON_ENABLED)
+@@ -2386,24 +2417,14 @@ start_processing:
          size_t sig_len, hashlen;
          unsigned char hash[MBEDTLS_MD_MAX_SIZE];
  
@@ -536,10 +532,8 @@ index 9b2da5a39d..5aa118e6bb 100644
          unsigned char *params = ssl->in_msg + mbedtls_ssl_hs_hdr_len(ssl);
          size_t params_len = (size_t) (p - params);
          void *rs_ctx = NULL;
--        uint16_t sig_alg;
  
          mbedtls_pk_context *peer_pk;
-+#endif /* !MBEDTLS_KEY_EXCHANGE_ECDH_ANON_ENABLED */
  
 -#if !defined(MBEDTLS_SSL_KEEP_PEER_CERTIFICATE)
 -        peer_pk = &ssl->handshake->peer_pubkey;
@@ -553,11 +547,10 @@ index 9b2da5a39d..5aa118e6bb 100644
 -#endif /* MBEDTLS_SSL_KEEP_PEER_CERTIFICATE */
 +        mbedtls_md_type_t md_alg = MBEDTLS_MD_NONE;
 +        mbedtls_pk_type_t pk_alg = MBEDTLS_PK_NONE;
-+        uint16_t sig_alg;
  
          /*
           * Handle the digitally-signed structure
-@@ -2332,7 +2355,24 @@ start_processing:
+@@ -2419,7 +2440,24 @@ start_processing:
                  MBEDTLS_SSL_ALERT_MSG_ILLEGAL_PARAMETER);
              return MBEDTLS_ERR_SSL_ILLEGAL_PARAMETER;
          }
@@ -567,7 +560,7 @@ index 9b2da5a39d..5aa118e6bb 100644
 +        if (ciphersuite_info->key_exchange == MBEDTLS_KEY_EXCHANGE_ECDH_ANON) {
 +            goto exit;
 +        }
-+#else /* !MBEDTLS_KEY_EXCHANGE_ECDH_ANON_ENABLED */
++#endif /* MBEDTLS_KEY_EXCHANGE_ECDH_ANON_ENABLED */
          p += 2;
 +#if !defined(MBEDTLS_SSL_KEEP_PEER_CERTIFICATE)
 +        peer_pk = &ssl->handshake->peer_pubkey;
@@ -582,15 +575,7 @@ index 9b2da5a39d..5aa118e6bb 100644
  
          if (!mbedtls_pk_can_do(peer_pk, pk_alg)) {
              MBEDTLS_SSL_DEBUG_MSG(1,
-@@ -2450,6 +2490,7 @@ start_processing:
-          * operations like ECDHE. */
-         mbedtls_pk_free(peer_pk);
- #endif /* !MBEDTLS_SSL_KEEP_PEER_CERTIFICATE */
-+#endif /* MBEDTLS_KEY_EXCHANGE_ECDH_ANON_ENABLED */
-     }
- #endif /* MBEDTLS_KEY_EXCHANGE_WITH_SERVER_SIGNATURE_ENABLED */
- 
-@@ -2750,11 +2791,13 @@ static int ssl_write_client_key_exchange(mbedtls_ssl_context *ssl)
+@@ -2826,11 +2864,13 @@ static int ssl_write_client_key_exchange(mbedtls_ssl_context *ssl)
  #if defined(MBEDTLS_KEY_EXCHANGE_ECDHE_RSA_ENABLED) ||                     \
      defined(MBEDTLS_KEY_EXCHANGE_ECDHE_ECDSA_ENABLED) ||                   \
      defined(MBEDTLS_KEY_EXCHANGE_ECDH_RSA_ENABLED) ||                      \
@@ -606,7 +591,7 @@ index 9b2da5a39d..5aa118e6bb 100644
  #if defined(MBEDTLS_USE_PSA_CRYPTO)
          psa_status_t status = PSA_ERROR_CORRUPTION_DETECTED;
          psa_status_t destruction_status = PSA_ERROR_CORRUPTION_DETECTED;
-@@ -2892,7 +2935,8 @@ ecdh_calc_secret:
+@@ -2968,7 +3008,8 @@ ecdh_calc_secret:
  #endif /* MBEDTLS_KEY_EXCHANGE_ECDHE_RSA_ENABLED ||
            MBEDTLS_KEY_EXCHANGE_ECDHE_ECDSA_ENABLED ||
            MBEDTLS_KEY_EXCHANGE_ECDH_RSA_ENABLED ||
@@ -617,10 +602,10 @@ index 9b2da5a39d..5aa118e6bb 100644
      defined(MBEDTLS_KEY_EXCHANGE_ECDHE_PSK_ENABLED)
      if (ciphersuite_info->key_exchange == MBEDTLS_KEY_EXCHANGE_ECDHE_PSK) {
 diff --git a/library/ssl_tls12_server.c b/library/ssl_tls12_server.c
-index 03722ac33c..fe69560796 100644
+index a399b4eb40..f2e265091a 100644
 --- a/library/ssl_tls12_server.c
 +++ b/library/ssl_tls12_server.c
-@@ -757,6 +757,10 @@ static int ssl_pick_cert(mbedtls_ssl_context *ssl,
+@@ -768,6 +768,10 @@ static int ssl_pick_cert(mbedtls_ssl_context *ssl,
           */
          if (mbedtls_ssl_check_cert_usage(cur->cert, ciphersuite_info,
                                           MBEDTLS_SSL_IS_CLIENT,
@@ -631,7 +616,7 @@ index 03722ac33c..fe69560796 100644
                                           MBEDTLS_SSL_VERSION_TLS1_2,
                                           &flags) != 0) {
              MBEDTLS_SSL_DEBUG_MSG(3, ("certificate mismatch: "
-@@ -2896,8 +2900,14 @@ static int ssl_prepare_server_key_exchange(mbedtls_ssl_context *ssl,
+@@ -2833,8 +2837,14 @@ static int ssl_prepare_server_key_exchange(mbedtls_ssl_context *ssl,
      defined(MBEDTLS_KEY_EXCHANGE_ECDHE_PSK_ENABLED)
      if (ciphersuite_info->key_exchange == MBEDTLS_KEY_EXCHANGE_DHE_PSK ||
          ciphersuite_info->key_exchange == MBEDTLS_KEY_EXCHANGE_ECDHE_PSK) {
@@ -648,7 +633,7 @@ index 03722ac33c..fe69560796 100644
      }
  #endif /* MBEDTLS_KEY_EXCHANGE_DHE_PSK_ENABLED ||
            MBEDTLS_KEY_EXCHANGE_ECDHE_PSK_ENABLED */
-@@ -3728,11 +3738,13 @@ static int ssl_parse_client_key_exchange(mbedtls_ssl_context *ssl)
+@@ -3665,11 +3675,13 @@ static int ssl_parse_client_key_exchange(mbedtls_ssl_context *ssl)
  #if defined(MBEDTLS_KEY_EXCHANGE_ECDHE_RSA_ENABLED) ||                     \
      defined(MBEDTLS_KEY_EXCHANGE_ECDHE_ECDSA_ENABLED) ||                   \
      defined(MBEDTLS_KEY_EXCHANGE_ECDH_RSA_ENABLED) ||                      \
@@ -662,9 +647,9 @@ index 03722ac33c..fe69560796 100644
 +        ciphersuite_info->key_exchange == MBEDTLS_KEY_EXCHANGE_ECDH_ECDSA ||
 +        ciphersuite_info->key_exchange == MBEDTLS_KEY_EXCHANGE_ECDH_ANON) {
  #if defined(MBEDTLS_USE_PSA_CRYPTO)
-         size_t data_len = (size_t) (*p++);
-         size_t buf_len = (size_t) (end - p);
-@@ -3820,7 +3832,8 @@ static int ssl_parse_client_key_exchange(mbedtls_ssl_context *ssl)
+         psa_status_t status = PSA_ERROR_GENERIC_ERROR;
+         mbedtls_ssl_handshake_params *handshake = ssl->handshake;
+@@ -3755,7 +3767,8 @@ static int ssl_parse_client_key_exchange(mbedtls_ssl_context *ssl)
  #endif /* MBEDTLS_KEY_EXCHANGE_ECDHE_RSA_ENABLED ||
            MBEDTLS_KEY_EXCHANGE_ECDHE_ECDSA_ENABLED ||
            MBEDTLS_KEY_EXCHANGE_ECDH_RSA_ENABLED ||
@@ -675,7 +660,7 @@ index 03722ac33c..fe69560796 100644
      if (ciphersuite_info->key_exchange == MBEDTLS_KEY_EXCHANGE_PSK) {
          if ((ret = ssl_parse_client_psk_identity(ssl, &p, end)) != 0) {
 diff --git a/library/version_features.c b/library/version_features.c
-index f542d9808f..2bc658d37e 100644
+index 31d92ec607..61bee21d86 100644
 --- a/library/version_features.c
 +++ b/library/version_features.c
 @@ -354,6 +354,9 @@ static const char * const features[] = {

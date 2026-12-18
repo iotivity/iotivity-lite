@@ -41,7 +41,7 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 set(BUILD_EXAMPLE_APPLICATIONS ON CACHE BOOL "Build example applications.")
 set(BUILD_MBEDTLS ON CACHE BOOL "Build Mbed TLS library. When set to OFF, the Mbed TLS library with the OCF patches has to be provided.")
-set(BUILD_MBEDTLS_FORCE_3_5_0 OFF CACHE BOOL "Force v3.5.0 of the MbedTLS library to be used (by default v3.6.2 is used)")
+set(BUILD_MBEDTLS_FORCE_3_5_0 OFF CACHE BOOL "Force v3.5.0 of the MbedTLS library to be used (by default v3.6.8 is used)")
 set(OC_INSTALL_MBEDTLS ON CACHE BOOL "Include Mbed TLS in installation")
 set(BUILD_TINYCBOR ON CACHE BOOL "Build TinyCBOR library. When set to OFF, the TinyCBOR library has to be provided.")
 set(OC_INSTALL_TINYCBOR ON CACHE BOOL "Include TinyCBOR in installation")
@@ -489,7 +489,17 @@ if(WIN32 AND (MSVC OR OC_COMPILER_IS_CLANG))
 endif()
 
 if(OC_COVERAGE_ENABLED)
-    list(APPEND PRIVATE_COMPILE_OPTIONS "--coverage")
+    set(COVERAGE_COMPILE_OPTIONS "--coverage")
+    set(COVERAGE_LINK_OPTIONS "--coverage")
+    if(OC_COMPILER_IS_GCC)
+        set(COVERAGE_COMPILE_OPTIONS -ftest-coverage -fprofile-arcs -fprofile-values -fprofile-abs-path)
+        check_c_compiler_flag(-fprofile-update=atomic HAVE_ATOMIC_PROFILE_UPDATE)
+        if(HAVE_ATOMIC_PROFILE_UPDATE)
+            list(APPEND COVERAGE_COMPILE_OPTIONS -fprofile-update=atomic)
+        endif()
+        set(COVERAGE_LINK_OPTIONS -lgcov -fprofile-arcs)
+    endif()
+    list(APPEND PRIVATE_COMPILE_OPTIONS ${COVERAGE_COMPILE_OPTIONS})
 endif()
 
 # ####### Gather source files ########
@@ -628,7 +638,7 @@ else()
 endif()
 
 if(OC_COVERAGE_ENABLED)
-    list(APPEND PRIVATE_LINK_LIBS "--coverage")
+    list(APPEND PRIVATE_LINK_LIBS ${COVERAGE_LINK_OPTIONS})
 endif()
 
 # ####### Object libraries ########
@@ -881,8 +891,8 @@ if(OC_SECURITY_ENABLED)
 endif()
 
 if(OC_COVERAGE_ENABLED)
-    target_compile_options(client-server-static PRIVATE "--coverage")
-    target_link_libraries(client-server-static PRIVATE "--coverage")
+    target_compile_options(client-server-static PRIVATE ${COVERAGE_COMPILE_OPTIONS})
+    target_link_libraries(client-server-static PRIVATE ${COVERAGE_LINK_OPTIONS})
 endif()
 
 set_target_properties(client-server-static PROPERTIES
@@ -979,6 +989,9 @@ if(BUILD_TESTING AND ((WIN32 AND NOT MSVC) OR (UNIX AND HAVE_OC_TIME_H)))
     oc_disable_clang_tidy()
 
     # Build googletest
+    set(BUILD_GMOCK OFF CACHE BOOL "" FORCE)
+    set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
+    set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
     add_subdirectory(${PROJECT_SOURCE_DIR}/deps/gtest gtest)
 
     set(OC_UNITTESTS)
@@ -992,7 +1005,7 @@ if(BUILD_TESTING AND ((WIN32 AND NOT MSVC) OR (UNIX AND HAVE_OC_TIME_H)))
         add_executable(${OC_PACKAGE_ADD_TEST_TARGET} ${OC_PACKAGE_ADD_TEST_SOURCES})
         target_compile_options(${OC_PACKAGE_ADD_TEST_TARGET} PRIVATE ${TEST_COMPILE_OPTIONS})
         target_compile_definitions(${OC_PACKAGE_ADD_TEST_TARGET} PRIVATE ${PUBLIC_COMPILE_DEFINITIONS} ${TEST_COMPILE_DEFINITIONS})
-        target_include_directories(${OC_PACKAGE_ADD_TEST_TARGET} SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/deps/gtest/include)
+        target_include_directories(${OC_PACKAGE_ADD_TEST_TARGET} SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/deps/gtest/googletest/include)
         target_include_directories(${OC_PACKAGE_ADD_TEST_TARGET} PRIVATE
             ${PROJECT_SOURCE_DIR}
             ${PROJECT_SOURCE_DIR}/include
@@ -1158,7 +1171,6 @@ if(BUILD_TESTING AND ((WIN32 AND NOT MSVC) OR (UNIX AND HAVE_OC_TIME_H)))
                             "FAKETIME_UPDATE_TIMESTAMP_FILE="
                             "FAKETIME_DONT_RESET="
                             "FAKETIME_NO_CACHE="
-                            "FAKETIME_CACHE_DURATION="
             )
             target_link_libraries(faketimetest PRIVATE ${FAKETIME_LIBRARY})
         endif()

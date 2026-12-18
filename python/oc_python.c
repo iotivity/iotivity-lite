@@ -2296,10 +2296,7 @@ py_discover_diplomat_for_observe(void)
 static char a_light[MAX_URI_LENGTH];
 static oc_endpoint_t *light_server;
 
-static bool state;
-static int power;
 static oc_string_t name;
-static bool discovered;
 
 static void
 post_light_response_cb(oc_client_response_t *data)
@@ -2325,11 +2322,9 @@ get_light_cb(oc_client_response_t *data)
     switch (rep->type) {
     case OC_REP_BOOL:
       OC_PRINTF("%d\n", rep->value.boolean);
-      state = rep->value.boolean;
       break;
     case OC_REP_INT:
       OC_PRINTF("%d \n", (int)rep->value.integer);
-      power = (int)rep->value.integer;
       break;
     case OC_REP_STRING:
       OC_PRINTF("%s\n", oc_string(rep->value.string));
@@ -2363,7 +2358,6 @@ discovery_cb(const char *anchor, const char *uri, oc_string_array_t types,
       a_light[uri_len] = '\0';
 
       OC_PRINTF("Resource %s hosted at endpoints:\n", a_light);
-      discovered = true;
       const oc_endpoint_t *ep = endpoint;
       while (ep != NULL) {
         OC_PRINTipaddr(*ep);

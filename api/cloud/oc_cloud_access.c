@@ -66,12 +66,80 @@ cloud_tls_peer_connected(const oc_tls_peer_t *peer)
           peer->ssl_ctx.state == MBEDTLS_SSL_HANDSHAKE_OVER);
 }
 
+#if defined(OC_PKI) && defined(OC_CLIENT)
+/* Checks that the UUID of the peer (from the Common Name of its certificate)
+ * is the cloud server id ("sid") of the device; true if the server id is not
+ * set. In the handshake a failure is logged as an error, otherwise (when an
+ * established connection is checked) quietly. */
+static bool
+cloud_peer_has_server_id(const oc_tls_peer_t *peer, bool handshake)
+{
+  const oc_cloud_context_t *ctx = oc_cloud_get_context(peer->endpoint.device);
+  if (ctx == NULL) {
+    return true;
+  }
+  // oc_tls_verify_cloud_certificate sets the wildcard UUID if the Common Name
+  // has no UUID; a wildcard server id identifies no cloud
+  oc_uuid_t wildcard = { .id = { '*' } };
+  const oc_uuid_t *sid = oc_cloud_get_server_id(ctx);
+  if (sid == NULL || oc_uuid_is_empty(*sid) ||
+      oc_uuid_is_equal(*sid, wildcard)) {
+    if (handshake) {
+      OC_CLOUD_WRN("cloud server id is not set, the UUID of the cloud "
+                   "certificate is not checked");
+    }
+    return true;
+  }
+  if (oc_uuid_is_equal(*sid, peer->uuid)) {
+    return true;
+  }
+  if (!handshake) {
+    OC_CLOUD_DBG("cloud server id has changed, the connection is not reused");
+    return false;
+  }
+  if (oc_uuid_is_equal(peer->uuid, wildcard)) {
+    OC_CLOUD_ERR("the Common Name of the cloud certificate has no UUID");
+    return false;
+  }
+  char sid_str[OC_UUID_LEN] = { 0 };
+  oc_uuid_to_str(sid, sid_str, OC_ARRAY_SIZE(sid_str));
+  OC_CLOUD_ERR("UUID in the cloud certificate does not match the cloud "
+               "server id(%s)",
+               sid_str);
+  return false;
+}
+
+int
+oc_cloud_verify_certificate(oc_tls_peer_t *peer, const mbedtls_x509_crt *crt,
+                            int depth, uint32_t *flags)
+{
+  int ret = oc_tls_verify_cloud_certificate(peer, crt, depth, flags);
+  if (ret != 0 || depth != 0) {
+    return ret;
+  }
+  return cloud_peer_has_server_id(peer, true) ? 0 : -1;
+}
+#endif /* OC_PKI && OC_CLIENT */
+
+bool
+oc_cloud_tls_peer_usable(const oc_tls_peer_t *peer)
+{
+  if (!cloud_tls_peer_connected(peer)) {
+    return false;
+  }
+#if defined(OC_PKI) && defined(OC_CLIENT)
+  return cloud_peer_has_server_id(peer, false);
+#else  /* !OC_PKI || !OC_CLIENT */
+  return true;
+#endif /* OC_PKI && OC_CLIENT */
+}
+
 static bool
 cloud_tls_add_peer(const oc_endpoint_t *endpoint, int selected_identity_cred_id)
 {
   const oc_tls_peer_t *peer = oc_tls_get_peer(endpoint);
   if (peer != NULL) {
-    if (cloud_tls_peer_connected(peer)) {
+    if (oc_cloud_tls_peer_usable(peer)) {
       return true;
     }
     OC_CLOUD_DBG("cloud need to initialized from the device");
@@ -79,10 +147,27 @@ cloud_tls_add_peer(const oc_endpoint_t *endpoint, int selected_identity_cred_id)
     // TODO: might need to wait for closing of TLS connection before adding a
     // new peer
   }
+  if (oc_tls_get_peer(endpoint) != NULL) {
+    return true;
+  }
+  // the selection is reset when the peer is created
   oc_tls_select_cloud_ciphersuite();
   oc_tls_select_identity_cert_chain(selected_identity_cred_id);
-  peer = oc_tls_add_or_get_peer(endpoint, MBEDTLS_SSL_IS_CLIENT, NULL);
-  return peer != NULL;
+  oc_tls_new_peer_params_t params = {
+    .endpoint = endpoint,
+    .role = MBEDTLS_SSL_IS_CLIENT,
+  };
+#ifdef OC_PKI
+#ifdef OC_CLIENT
+  params.verify_certificate = oc_cloud_verify_certificate;
+#else  /* !OC_CLIENT */
+  oc_tls_pki_verification_params_t pki_params =
+    oc_tls_peer_pki_default_verification_params();
+  params.user_data = pki_params.user_data;
+  params.verify_certificate = pki_params.verify_certificate;
+#endif /* OC_CLIENT */
+#endif /* OC_PKI */
+  return oc_tls_add_new_peer(params) != NULL;
 }
 
 #endif /* OC_SECURITY */

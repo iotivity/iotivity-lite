@@ -1,5 +1,5 @@
 diff --git a/include/mbedtls/mbedtls_config.h b/include/mbedtls/mbedtls_config.h
-index bd3f71d5bc..dd7bf5f345 100644
+index 6df0ba336f..5596ba772e 100644
 --- a/include/mbedtls/mbedtls_config.h
 +++ b/include/mbedtls/mbedtls_config.h
 @@ -21,6 +21,14 @@
@@ -99,7 +99,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /** \} name SECTION: System support */
  
-@@ -559,7 +575,7 @@
+@@ -570,7 +586,7 @@
   *
   * This option is independent of \c MBEDTLS_AES_FEWER_TABLES.
   */
@@ -108,7 +108,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_AES_FEWER_TABLES
-@@ -643,7 +659,7 @@
+@@ -654,7 +670,7 @@
   *        macro is not defined. To completely disable return value check
   *        warnings, define #MBEDTLS_CHECK_RETURN with an empty expansion.
   */
@@ -117,7 +117,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_CIPHER_MODE_CBC
-@@ -657,28 +673,28 @@
+@@ -668,28 +684,28 @@
   *
   * Enable Cipher Feedback mode (CFB) for symmetric ciphers.
   */
@@ -150,7 +150,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_CIPHER_NULL_CIPHER
-@@ -723,10 +739,10 @@
+@@ -734,10 +750,10 @@
   *
   * Enable padding modes in the cipher layer.
   */
@@ -165,7 +165,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /** \def MBEDTLS_CTR_DRBG_USE_128_BIT_KEY
   *
-@@ -757,20 +773,20 @@
+@@ -768,20 +784,20 @@
   * Comment macros to disable the curve and functions for it
   */
  /* Short Weierstrass curves (supporting ECP, ECDH, ECDSA) */
@@ -197,7 +197,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_ECP_NIST_OPTIM
-@@ -781,7 +797,7 @@
+@@ -792,7 +808,7 @@
   *
   * Comment this macro to disable NIST curves optimisation.
   */
@@ -206,7 +206,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_ECP_RESTARTABLE
-@@ -858,7 +874,7 @@
+@@ -869,7 +885,7 @@
   *
   * Comment this macro to disable deterministic ECDSA.
   */
@@ -215,7 +215,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_KEY_EXCHANGE_PSK_ENABLED
-@@ -907,7 +923,7 @@
+@@ -918,7 +934,7 @@
   *             See dhm.h for more details.
   *
   */
@@ -224,7 +224,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_KEY_EXCHANGE_ECDHE_PSK_ENABLED
-@@ -948,7 +964,7 @@
+@@ -959,7 +975,7 @@
   *      MBEDTLS_TLS_RSA_PSK_WITH_CAMELLIA_128_GCM_SHA256
   *      MBEDTLS_TLS_RSA_PSK_WITH_CAMELLIA_128_CBC_SHA256
   */
@@ -233,7 +233,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_KEY_EXCHANGE_RSA_ENABLED
-@@ -973,7 +989,7 @@
+@@ -984,7 +1000,7 @@
   *      MBEDTLS_TLS_RSA_WITH_CAMELLIA_128_CBC_SHA256
   *      MBEDTLS_TLS_RSA_WITH_CAMELLIA_128_CBC_SHA
   */
@@ -242,7 +242,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_KEY_EXCHANGE_DHE_RSA_ENABLED
-@@ -1005,7 +1021,7 @@
+@@ -1016,7 +1032,7 @@
   *             See dhm.h for more details.
   *
   */
@@ -251,7 +251,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_KEY_EXCHANGE_ECDHE_RSA_ENABLED
-@@ -1030,7 +1046,9 @@
+@@ -1041,7 +1057,9 @@
   *      MBEDTLS_TLS_ECDHE_RSA_WITH_CAMELLIA_128_GCM_SHA256
   *      MBEDTLS_TLS_ECDHE_RSA_WITH_CAMELLIA_128_CBC_SHA256
   */
@@ -261,7 +261,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_KEY_EXCHANGE_ECDHE_ECDSA_ENABLED
-@@ -1054,7 +1072,9 @@
+@@ -1065,7 +1083,9 @@
   *      MBEDTLS_TLS_ECDHE_ECDSA_WITH_CAMELLIA_128_GCM_SHA256
   *      MBEDTLS_TLS_ECDHE_ECDSA_WITH_CAMELLIA_128_CBC_SHA256
   */
@@ -271,7 +271,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_KEY_EXCHANGE_ECDH_ECDSA_ENABLED
-@@ -1078,7 +1098,9 @@
+@@ -1089,7 +1109,9 @@
   *      MBEDTLS_TLS_ECDH_ECDSA_WITH_CAMELLIA_128_GCM_SHA256
   *      MBEDTLS_TLS_ECDH_ECDSA_WITH_CAMELLIA_256_GCM_SHA384
   */
@@ -281,7 +281,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_KEY_EXCHANGE_ECDH_RSA_ENABLED
-@@ -1102,7 +1124,7 @@
+@@ -1113,7 +1135,7 @@
   *      MBEDTLS_TLS_ECDH_RSA_WITH_CAMELLIA_128_GCM_SHA256
   *      MBEDTLS_TLS_ECDH_RSA_WITH_CAMELLIA_256_GCM_SHA384
   */
@@ -290,7 +290,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_KEY_EXCHANGE_ECJPAKE_ENABLED
-@@ -1139,7 +1161,7 @@
+@@ -1150,7 +1172,7 @@
   *
   * Disable if you only need to support RFC 5915 + 5480 key formats.
   */
@@ -299,7 +299,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_PK_PARSE_EC_COMPRESSED
-@@ -1152,7 +1174,7 @@
+@@ -1163,7 +1185,7 @@
   *       the only unsupported curves are MBEDTLS_ECP_DP_SECP224R1 and
   *       MBEDTLS_ECP_DP_SECP224K1.
   */
@@ -308,7 +308,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_ERROR_STRERROR_DUMMY
-@@ -1167,7 +1189,7 @@
+@@ -1178,7 +1200,7 @@
   * Disable if you run into name conflicts and want to really remove the
   * mbedtls_strerror()
   */
@@ -317,7 +317,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_GENPRIME
-@@ -1176,14 +1198,14 @@
+@@ -1187,14 +1209,14 @@
   *
   * Requires: MBEDTLS_BIGNUM_C
   */
@@ -334,7 +334,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_NO_DEFAULT_ENTROPY_SOURCES
-@@ -1206,7 +1228,7 @@
+@@ -1231,7 +1253,7 @@
   *
   * Uncomment this macro to disable the built-in platform entropy functions.
   */
@@ -343,7 +343,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_ENTROPY_FORCE_SHA256
-@@ -1296,7 +1318,7 @@
+@@ -1321,7 +1343,7 @@
   *
   * Comment this macro to disable support for external private RSA keys.
   */
@@ -352,7 +352,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_PKCS1_V15
-@@ -1321,7 +1343,7 @@
+@@ -1346,7 +1368,7 @@
   *
   * This enables support for RSAES-OAEP and RSASSA-PSS operations.
   */
@@ -361,7 +361,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /** \def MBEDTLS_PSA_CRYPTO_BUILTIN_KEYS
   *
-@@ -1429,7 +1451,7 @@
+@@ -1454,7 +1476,7 @@
   * Module:  library/psa_crypto.c
   * Requires: MBEDTLS_PSA_CRYPTO_C
   */
@@ -370,7 +370,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * Uncomment to enable p256-m. This is an alternative implementation of
-@@ -1521,7 +1543,7 @@
+@@ -1546,7 +1568,7 @@
   *
   * Enable the checkup functions (*_self_test).
   */
@@ -379,7 +379,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_SHA256_SMALLER
-@@ -1585,7 +1607,7 @@
+@@ -1610,7 +1632,7 @@
   *
   * Uncomment to enable the Connection ID extension.
   */
@@ -388,7 +388,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  
  /**
-@@ -1608,7 +1630,7 @@
+@@ -1633,7 +1655,7 @@
   *
   * Requires: MBEDTLS_SSL_DTLS_CONNECTION_ID
   */
@@ -397,7 +397,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_SSL_ASYNC_PRIVATE
-@@ -1649,7 +1671,7 @@
+@@ -1714,7 +1736,7 @@
   *
   * Comment to disable the context serialization APIs.
   */
@@ -406,7 +406,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_SSL_DEBUG_ALL
-@@ -1681,7 +1703,7 @@
+@@ -1746,7 +1768,7 @@
   *
   * Comment this macro to disable support for Encrypt-then-MAC
   */
@@ -415,7 +415,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /** \def MBEDTLS_SSL_EXTENDED_MASTER_SECRET
   *
-@@ -1745,7 +1767,7 @@
+@@ -1824,7 +1846,7 @@
   *          configuration of this extension).
   *
   */
@@ -424,7 +424,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_SSL_MAX_FRAGMENT_LENGTH
-@@ -1809,7 +1831,7 @@
+@@ -1893,7 +1915,7 @@
   *
   * Uncomment this macro to enable the support for TLS 1.3.
   */
@@ -433,7 +433,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_SSL_TLS1_3_COMPATIBILITY_MODE
-@@ -1831,7 +1853,7 @@
+@@ -1915,7 +1937,7 @@
   * effect on the build.
   *
   */
@@ -442,7 +442,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_SSL_TLS1_3_KEY_EXCHANGE_MODE_PSK_ENABLED
-@@ -1843,7 +1865,7 @@
+@@ -1927,7 +1949,7 @@
   * effect on the build.
   *
   */
@@ -451,7 +451,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_SSL_TLS1_3_KEY_EXCHANGE_MODE_EPHEMERAL_ENABLED
-@@ -1861,7 +1883,7 @@
+@@ -1945,7 +1967,7 @@
   * effect on the build.
   *
   */
@@ -460,7 +460,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_SSL_TLS1_3_KEY_EXCHANGE_MODE_PSK_EPHEMERAL_ENABLED
-@@ -1875,7 +1897,7 @@
+@@ -1959,7 +1981,7 @@
   * have any effect on the build.
   *
   */
@@ -469,7 +469,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_SSL_EARLY_DATA
-@@ -1915,7 +1937,7 @@
+@@ -1999,7 +2021,7 @@
   *
   * Comment this macro to disable support for ALPN.
   */
@@ -478,7 +478,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_SSL_DTLS_ANTI_REPLAY
-@@ -1995,7 +2017,7 @@
+@@ -2079,7 +2101,7 @@
   *
   * Comment this to disable support for clients reusing the source port.
   */
@@ -487,7 +487,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_SSL_SESSION_TICKETS
-@@ -2009,7 +2031,7 @@
+@@ -2093,7 +2115,7 @@
   *
   * Comment this macro to disable support for SSL session tickets
   */
@@ -496,7 +496,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_SSL_SERVER_NAME_INDICATION
-@@ -2020,7 +2042,7 @@
+@@ -2104,7 +2126,7 @@
   *
   * Comment this macro to disable support for server name indication in SSL
   */
@@ -505,7 +505,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_SSL_VARIABLE_BUFFER_LENGTH
-@@ -2183,7 +2205,7 @@
+@@ -2283,7 +2305,7 @@
   *
   * Comment this to disable run-time checking and save ROM space
   */
@@ -514,7 +514,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_X509_TRUSTED_CERTIFICATE_CALLBACK
-@@ -2227,7 +2249,7 @@
+@@ -2327,7 +2349,7 @@
   *
   * Comment this macro to disallow using RSASSA-PSS in certificates.
   */
@@ -523,7 +523,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  /** \} name SECTION: Mbed TLS feature support */
  
  /**
-@@ -2267,7 +2289,7 @@
+@@ -2367,7 +2389,7 @@
   *
   * This modules adds support for the AES-NI instructions on x86.
   */
@@ -532,7 +532,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_AESCE_C
-@@ -2293,7 +2315,7 @@
+@@ -2393,7 +2415,7 @@
   *
   * This module adds support for the AES Armv8-A Cryptographic Extensions on Armv8 systems.
   */
@@ -541,7 +541,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_AES_C
-@@ -2382,7 +2404,9 @@
+@@ -2482,7 +2504,9 @@
   *          library/pkcs5.c
   *          library/pkparse.c
   */
@@ -551,7 +551,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_ASN1_WRITE_C
-@@ -2396,7 +2420,9 @@
+@@ -2496,7 +2520,9 @@
   *          library/x509write_crt.c
   *          library/x509write_csr.c
   */
@@ -561,7 +561,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_BASE64_C
-@@ -2408,7 +2434,9 @@
+@@ -2508,7 +2534,9 @@
   *
   * This module is required for PEM support (required by X.509).
   */
@@ -571,7 +571,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_BLOCK_CIPHER_NO_DECRYPT
-@@ -2505,7 +2533,7 @@
+@@ -2605,7 +2633,7 @@
   *      MBEDTLS_TLS_PSK_WITH_CAMELLIA_128_GCM_SHA256
   *      MBEDTLS_TLS_PSK_WITH_CAMELLIA_128_CBC_SHA256
   */
@@ -580,7 +580,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_ARIA_C
-@@ -2572,7 +2600,9 @@
+@@ -2672,7 +2700,9 @@
   * This module enables the AES-CCM ciphersuites, if other requisites are
   * enabled as well.
   */
@@ -590,7 +590,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_CHACHA20_C
-@@ -2581,7 +2611,7 @@
+@@ -2681,7 +2711,7 @@
   *
   * Module:  library/chacha20.c
   */
@@ -599,7 +599,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_CHACHAPOLY_C
-@@ -2592,7 +2622,7 @@
+@@ -2692,7 +2722,7 @@
   *
   * This module requires: MBEDTLS_CHACHA20_C, MBEDTLS_POLY1305_C
   */
@@ -608,7 +608,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_CIPHER_C
-@@ -2680,7 +2710,10 @@
+@@ -2780,7 +2810,10 @@
   *
   * This module provides debugging functions.
   */
@@ -619,7 +619,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_DES_C
-@@ -2696,7 +2729,7 @@
+@@ -2796,7 +2829,7 @@
   * \warning   DES/3DES are considered weak ciphers and their use constitutes a
   *            security risk. We recommend considering stronger ciphers instead.
   */
@@ -628,7 +628,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_DHM_C
-@@ -2718,7 +2751,7 @@
+@@ -2818,7 +2851,7 @@
   *             See dhm.h for more details.
   *
   */
@@ -637,7 +637,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_ECDH_C
-@@ -2753,7 +2786,9 @@
+@@ -2853,7 +2886,9 @@
   *           and at least one MBEDTLS_ECP_DP_XXX_ENABLED for a
   *           short Weierstrass curve.
   */
@@ -647,7 +647,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_ECJPAKE_C
-@@ -2815,7 +2850,10 @@
+@@ -2915,7 +2950,10 @@
   *
   * This module enables mbedtls_strerror().
   */
@@ -658,7 +658,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_GCM_C
-@@ -2830,7 +2868,9 @@
+@@ -2930,7 +2968,9 @@
   * This module enables the AES-GCM and CAMELLIA-GCM ciphersuites, if other
   * requisites are enabled as well.
   */
@@ -668,7 +668,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_GCM_LARGE_TABLE
-@@ -2861,7 +2901,7 @@
+@@ -2961,7 +3001,7 @@
   * This module adds support for the Hashed Message Authentication Code
   * (HMAC)-based key derivation function (HKDF).
   */
@@ -677,7 +677,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_HMAC_DRBG_C
-@@ -2875,7 +2915,7 @@
+@@ -2975,7 +3015,7 @@
   *
   * Uncomment to enable the HMAC_DRBG random number generator.
   */
@@ -686,7 +686,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_LMS_C
-@@ -2889,7 +2929,7 @@
+@@ -2989,7 +3029,7 @@
   *
   * Uncomment to enable the LMS verification algorithm and public key operations.
   */
@@ -695,7 +695,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_LMS_PRIVATE
-@@ -2968,7 +3008,7 @@
+@@ -3068,7 +3108,7 @@
   *            it, and considering stronger message digests instead.
   *
   */
@@ -704,7 +704,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_MEMORY_BUFFER_ALLOC_C
-@@ -2984,7 +3024,9 @@
+@@ -3084,7 +3124,9 @@
   *
   * Enable this module to enable the buffer memory allocator.
   */
@@ -715,7 +715,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_NET_C
-@@ -3003,7 +3045,11 @@
+@@ -3103,7 +3145,11 @@
   *
   * This module provides networking routines.
   */
@@ -727,7 +727,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_OID_C
-@@ -3026,7 +3072,9 @@
+@@ -3126,7 +3172,9 @@
   *
   * This modules translates between OIDs and internal values.
   */
@@ -737,7 +737,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_PADLOCK_C
-@@ -3040,7 +3088,7 @@
+@@ -3140,7 +3188,7 @@
   *
   * This modules adds support for the VIA PadLock on x86.
   */
@@ -746,7 +746,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_PEM_PARSE_C
-@@ -3062,7 +3110,9 @@
+@@ -3162,7 +3210,9 @@
   *
   * This modules adds support for decoding / parsing PEM files.
   */
@@ -756,7 +756,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_PEM_WRITE_C
-@@ -3078,7 +3128,9 @@
+@@ -3178,7 +3228,9 @@
   *
   * This modules adds support for encoding / writing PEM files.
   */
@@ -766,7 +766,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_PK_C
-@@ -3096,7 +3148,9 @@
+@@ -3196,7 +3248,9 @@
   *
   * Uncomment to enable generic public key wrappers.
   */
@@ -776,7 +776,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_PK_PARSE_C
-@@ -3111,7 +3165,9 @@
+@@ -3211,7 +3265,9 @@
   *
   * Uncomment to enable generic public key parse functions.
   */
@@ -786,7 +786,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_PK_WRITE_C
-@@ -3125,7 +3181,9 @@
+@@ -3225,7 +3281,9 @@
   *
   * Uncomment to enable generic public key write functions.
   */
@@ -796,7 +796,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_PKCS5_C
-@@ -3157,7 +3215,7 @@
+@@ -3257,7 +3315,7 @@
   *
   * This module is required for the PKCS #7 parsing modules.
   */
@@ -804,8 +804,8 @@ index bd3f71d5bc..dd7bf5f345 100644
 +//#define MBEDTLS_PKCS7_C
  
  /**
-  * \def MBEDTLS_PKCS12_C
-@@ -3176,7 +3234,7 @@
+  * \def MBEDTLS_PKCS7_ALLOW_WEAK_SIGNATURES
+@@ -3285,7 +3343,7 @@
   *
   * This module enables PKCS#12 functions.
   */
@@ -814,7 +814,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_PLATFORM_C
-@@ -3206,7 +3264,7 @@
+@@ -3315,7 +3373,7 @@
   * Module:  library/poly1305.c
   * Caller:  library/chachapoly.c
   */
@@ -823,7 +823,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_PSA_CRYPTO_C
-@@ -3222,7 +3280,7 @@
+@@ -3342,7 +3400,7 @@
   *               is enabled in PSA (unless it's fully accelerated, see
   *               docs/driver-only-builds.md about that).
   */
@@ -832,7 +832,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_PSA_CRYPTO_SE_C
-@@ -3254,7 +3312,7 @@
+@@ -3374,7 +3432,7 @@
   *           either MBEDTLS_PSA_ITS_FILE_C or a native implementation of
   *           the PSA ITS interface
   */
@@ -841,7 +841,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_PSA_ITS_FILE_C
-@@ -3266,7 +3324,7 @@
+@@ -3386,7 +3444,7 @@
   *
   * Requires: MBEDTLS_FS_IO
   */
@@ -849,8 +849,8 @@ index bd3f71d5bc..dd7bf5f345 100644
 +//#define MBEDTLS_PSA_ITS_FILE_C
  
  /**
-  * \def MBEDTLS_RIPEMD160_C
-@@ -3277,7 +3335,7 @@
+  * \def MBEDTLS_PSA_STATIC_KEY_SLOTS
+@@ -3417,7 +3475,7 @@
   * Caller:  library/md.c
   *
   */
@@ -859,7 +859,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_RSA_C
-@@ -3297,7 +3355,9 @@
+@@ -3437,7 +3495,9 @@
   *
   * Requires: MBEDTLS_BIGNUM_C, MBEDTLS_OID_C
   */
@@ -869,7 +869,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_SHA1_C
-@@ -3316,7 +3376,7 @@
+@@ -3456,7 +3516,7 @@
   *            on it, and considering stronger message digests instead.
   *
   */
@@ -878,7 +878,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_SHA224_C
-@@ -3470,7 +3530,7 @@
+@@ -3610,7 +3670,7 @@
   *
   * This module adds support for SHA3.
   */
@@ -887,7 +887,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_SHA512_USE_A64_CRYPTO_IF_PRESENT
-@@ -3538,7 +3598,7 @@
+@@ -3678,7 +3738,7 @@
   *
   * Requires: MBEDTLS_SSL_CACHE_C
   */
@@ -896,7 +896,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_SSL_COOKIE_C
-@@ -3561,7 +3621,7 @@
+@@ -3701,7 +3761,7 @@
   * Requires: (MBEDTLS_CIPHER_C || MBEDTLS_USE_PSA_CRYPTO) &&
   *           (MBEDTLS_GCM_C || MBEDTLS_CCM_C || MBEDTLS_CHACHAPOLY_C)
   */
@@ -905,7 +905,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_SSL_CLI_C
-@@ -3651,7 +3711,11 @@
+@@ -3819,7 +3879,11 @@
   *
   * Module:  library/timing.c
   */
@@ -917,7 +917,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_VERSION_C
-@@ -3662,7 +3726,7 @@
+@@ -3830,7 +3894,7 @@
   *
   * This module provides run-time version information.
   */
@@ -926,7 +926,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_X509_USE_C
-@@ -3682,7 +3746,9 @@
+@@ -3850,7 +3914,9 @@
   *
   * This module is required for the X.509 parsing modules.
   */
@@ -936,7 +936,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_X509_CRT_PARSE_C
-@@ -3698,7 +3764,9 @@
+@@ -3866,7 +3932,9 @@
   *
   * This module is required for X.509 certificate parsing.
   */
@@ -946,7 +946,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_X509_CRL_PARSE_C
-@@ -3712,7 +3780,7 @@
+@@ -3880,7 +3948,7 @@
   *
   * This module is required for X.509 CRL parsing.
   */
@@ -955,7 +955,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_X509_CSR_PARSE_C
-@@ -3726,7 +3794,9 @@
+@@ -3894,7 +3962,9 @@
   *
   * This module is used for reading X.509 certificate request.
   */
@@ -965,7 +965,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_X509_CREATE_C
-@@ -3743,7 +3813,9 @@
+@@ -3911,7 +3981,9 @@
   *
   * This module is the basis for creating X.509 certificates and CSRs.
   */
@@ -975,7 +975,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_X509_CRT_WRITE_C
-@@ -3756,7 +3828,9 @@
+@@ -3924,7 +3996,9 @@
   *
   * This module is required for X.509 certificate creation.
   */
@@ -985,7 +985,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /**
   * \def MBEDTLS_X509_CSR_WRITE_C
-@@ -3769,7 +3843,9 @@
+@@ -3937,7 +4011,9 @@
   *
   * This module is required for X.509 certificate request writing.
   */
@@ -995,7 +995,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /** \} name SECTION: Mbed TLS modules */
  
-@@ -3943,7 +4019,12 @@
+@@ -4111,7 +4187,12 @@
  //#define MBEDTLS_ECP_FIXED_POINT_OPTIM      1 /**< Enable fixed-point speed-up */
  
  /* Entropy options */
@@ -1009,7 +1009,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  //#define MBEDTLS_ENTROPY_MAX_GATHER                128 /**< Maximum amount requested from entropy sources */
  //#define MBEDTLS_ENTROPY_MIN_HARDWARE               32 /**< Default minimum number of bytes required for the hardware entropy source mbedtls_hardware_poll() before entropy is released */
  
-@@ -3953,6 +4034,7 @@
+@@ -4121,6 +4202,7 @@
  /* Platform options */
  //#define MBEDTLS_PLATFORM_STD_MEM_HDR   <stdlib.h> /**< Header to include if MBEDTLS_PLATFORM_NO_STD_FUNCTIONS is defined. Don't define if no header is needed. */
  
@@ -1017,7 +1017,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  /** \def MBEDTLS_PLATFORM_STD_CALLOC
   *
   * Default allocator to use, can be undefined.
-@@ -3964,7 +4046,7 @@
+@@ -4132,7 +4214,7 @@
   * See the description of #MBEDTLS_PLATFORM_MEMORY for more details.
   * The corresponding deallocation function is #MBEDTLS_PLATFORM_STD_FREE.
   */
@@ -1026,7 +1026,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /** \def MBEDTLS_PLATFORM_STD_FREE
   *
-@@ -3974,14 +4056,17 @@
+@@ -4142,14 +4224,17 @@
   * An uninitialized #MBEDTLS_PLATFORM_STD_FREE does not do anything.
   * See the description of #MBEDTLS_PLATFORM_MEMORY for more details (same principles as for MBEDTLS_PLATFORM_STD_CALLOC apply).
   */
@@ -1048,7 +1048,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  //#define MBEDTLS_PLATFORM_STD_EXIT_SUCCESS       0 /**< Default exit value to use, can be undefined */
  //#define MBEDTLS_PLATFORM_STD_EXIT_FAILURE       1 /**< Default exit value to use, can be undefined */
  //#define MBEDTLS_PLATFORM_STD_NV_SEED_READ   mbedtls_platform_std_nv_seed_read /**< Default nv_seed_read function to use, can be undefined */
-@@ -4019,7 +4104,9 @@
+@@ -4218,7 +4303,9 @@
   * If the implementation here is empty, this will effectively disable the
   * checking of functions' return values.
   */
@@ -1059,7 +1059,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /** \def MBEDTLS_IGNORE_RETURN
   *
-@@ -4098,6 +4185,9 @@
+@@ -4324,6 +4411,9 @@
   * Uncomment to set the maximum plaintext size of the incoming I/O buffer.
   */
  //#define MBEDTLS_SSL_IN_CONTENT_LEN              16384
@@ -1069,7 +1069,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /** \def MBEDTLS_SSL_CID_IN_LEN_MAX
   *
-@@ -4148,6 +4238,9 @@
+@@ -4374,6 +4464,9 @@
   * Uncomment to set the maximum plaintext size of the outgoing I/O buffer.
   */
  //#define MBEDTLS_SSL_OUT_CONTENT_LEN             16384
@@ -1079,7 +1079,7 @@ index bd3f71d5bc..dd7bf5f345 100644
  
  /** \def MBEDTLS_SSL_DTLS_MAX_BUFFERING
   *
-@@ -4166,7 +4259,7 @@
+@@ -4392,7 +4485,7 @@
   */
  //#define MBEDTLS_SSL_DTLS_MAX_BUFFERING             32768
  

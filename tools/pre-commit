@@ -15,9 +15,13 @@
 # limitations under the License.
 
 import re
+import shutil
 import string
 import subprocess
 import sys
+
+# prefer the same clang-format version as tools/clang-format.cmake
+CLANG_FORMAT = shutil.which('clang-format-19') or 'clang-format'
 
 
 def format(diff):
@@ -25,26 +29,26 @@ def format(diff):
     changes = {}
 
     for line in diff.splitlines():
-        m = re.search(b'^\+\+\+\ (.*?/)(\S*)', line)
+        m = re.search(b'^\\+\\+\\+\\ (.*?/)(\\S*)', line)
         if m:
             filename = m.group(2)
         if not filename:
             continue
 
-        if not re.match(b'^.*\.(c|h)$', filename):
+        if not re.match(b'^.*\\.(c|h)$', filename):
             continue
 
         if not filename in changes:
             changes[filename] = []
 
-        m = re.search(b'^@@.*\+(\d+),(\d+)?', line)
+        m = re.search(b'^@@.*\\+(\\d+),(\\d+)?', line)
         if m:
             start = int(m.group(1))
             end = start + int(m.group(2))
             changes[filename].extend(['-lines', str(start) + ':' + str(end)])
 
     for filename, lines in changes.items():
-        cmd = ['clang-format', filename, '-i', '-style', 'file']
+        cmd = [CLANG_FORMAT, filename, '-i', '-style', 'file']
         cmd.extend(lines)
         process = subprocess.Popen(cmd, stdout=subprocess.PIPE,
                              stderr=None, stdin=subprocess.PIPE)

@@ -25,11 +25,10 @@
 TEST(TestEnums, OCEnum)
 {
   EXPECT_EQ(nullptr, oc_enum_to_str(static_cast<oc_enum_t>(0)));
-  if constexpr (static_cast<oc_enum_t>(std::numeric_limits<int>::max()) >
-                OC_ENUM_ZIGZAG) {
-    EXPECT_EQ(nullptr, oc_enum_to_str(static_cast<oc_enum_t>(
-                         std::numeric_limits<int>::max())));
-  }
+  // the first value after the last one, a cast of a value outside the range
+  // of the enumeration is not a constant expression
+  EXPECT_EQ(nullptr,
+            oc_enum_to_str(static_cast<oc_enum_t>(OC_ENUM_ZIGZAG + 1)));
 
   for (int i = OC_ENUM_ABORTED; i <= OC_ENUM_ZIGZAG; ++i) {
     const char *c_str = oc_enum_to_str(static_cast<oc_enum_t>(i));

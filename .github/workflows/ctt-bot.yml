@@ -8,7 +8,7 @@ jobs:
   info-comment:
     name: Info comment
     if: github.event.action == 'opened'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Generate token
         id: generate_token
@@ -18,7 +18,7 @@ jobs:
           private_key: ${{ secrets.PRIVATE_KEY }}
           installation_id: 24124545
       - name: Publish comment
-        uses: peter-evans/create-or-update-comment@v3
+        uses: peter-evans/create-or-update-comment@v5
         with:
           token: ${{ steps.generate_token.outputs.token }}
           issue-number: ${{ github.event.pull_request.number }}
@@ -33,7 +33,7 @@ jobs:
   remove-label:
     name: Remove label
     if: github.event.action == 'synchronize'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Generate token
         id: generate_token

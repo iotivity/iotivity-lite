@@ -97,14 +97,32 @@ if cmake -LA . | grep CMAKE_C_COMPILER | grep clang 2>/dev/null 1>&2; then
 fi
 echo "Detected compiler: ${COMPILER}"
 
+# query the version of the compiler used by the build, not the default one on PATH
+C_COMPILER=$(sed -n 's/^CMAKE_C_COMPILER:[A-Z]*=//p' CMakeCache.txt)
+if [[ -z "${C_COMPILER}" ]]; then
+	C_COMPILER=${COMPILER}
+fi
+C_COMPILER_MAJOR_VERSION=$("${C_COMPILER}" -dumpversion | cut -d. -f1)
+
 GCOV=gcov
 if [[ "${COMPILER}" == "clang" ]]; then
-	if which llvm-cov 2>/dev/null 1>&2; then
-		GCOV="llvm-cov gcov"
+	CLANG_VERSION=${C_COMPILER_MAJOR_VERSION}
+	echo "${C_COMPILER} version ${CLANG_VERSION}"
+	if ! which llvm-cov-${CLANG_VERSION} 2>/dev/null 1>&2; then
+		echo "llvm-cov-${CLANG_VERSION} not installed" >&2
+		exit 1
 	fi
-	if which llvm-cov-10 2>/dev/null 1>&2; then
-		GCOV="llvm-cov-10 gcov"
+	GCOV="llvm-cov-${CLANG_VERSION} gcov"
+fi
+
+if [[ "${COMPILER}" == "gcc" ]]; then
+	GCC_VERSION=${C_COMPILER_MAJOR_VERSION}
+	echo "${C_COMPILER} version ${GCC_VERSION}"
+	if ! which gcov-${GCC_VERSION} 2>/dev/null 1>&2; then
+		echo "gcov-${GCC_VERSION} not installed" >&2
+		exit 1
 	fi
+	GCOV="gcov-${GCC_VERSION}"
 fi
 
 if ! which gcovr 2>/dev/null 1>&2; then
@@ -128,6 +146,10 @@ if awk "BEGIN {exit !(${GCOVR_VERSION} >= 5.0)}"; then
 	pattern+="|OC_CLOUD_ERR|OC_CLOUD_WRN|OC_CLOUD_NOTE|OC_CLOUD_INFO|OC_CLOUD_DBG|OC_CLOUD_TRACE"
 	pattern+=")\(.*"
 	GCOVR_OPTS+=("--exclude-lines-by-pattern" "${pattern}")
+fi
+if awk "BEGIN {exit !(${GCOVR_VERSION} >= 6.0)}"; then
+	echo "gcovr v6.0+ detected"
+	GCOVR_OPTS+=("--merge-mode-functions" "separate")
 fi
 
 gcovr --verbose --root .. \

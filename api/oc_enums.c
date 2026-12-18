@@ -250,5 +250,6 @@ oc_str_to_enum_locn(oc_string_t locn_str, bool *oc_defined)
     *oc_defined = true;
     return locn;
   }
+  *oc_defined = false;
   return OCF_LOCN_UNKNOWN;
 }

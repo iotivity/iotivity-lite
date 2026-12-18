@@ -21,6 +21,7 @@
 #ifdef OC_PKI
 
 #include "oc_pki.h"
+#include "oc_uuid.h"
 #include "security/oc_certs_generate_internal.h"
 #include "tests/gtest/KeyPair.h"
 #include "tests/gtest/Role.h"
@@ -44,6 +45,10 @@ std::vector<unsigned char> GenerateRootCertificate(const oc::keypair_t &kp);
 
 std::vector<unsigned char> GeneratIdentityCertificate(
   const oc::keypair_t &kp, const oc::keypair_t &issuer_kp);
+
+std::vector<unsigned char> GeneratIdentityCertificate(
+  const oc::keypair_t &kp, const oc::keypair_t &issuer_kp,
+  const oc_uuid_t &uuid);
 #endif /* OC_DYNAMIC_ALLOCATION || OC_TEST */
 
 class KeyParser {
