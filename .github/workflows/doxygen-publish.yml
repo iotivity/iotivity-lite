@@ -1,56 +1,50 @@
 name: CI-doxygen-publish
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref_name != 'master' }}
-
 on:
   push:
     branches: [master]
-  pull_request:
-    branches: [master]
-    types: [closed]
 
   # Allows you to run this workflow manually from the Actions tab
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+# one deployment at a time; let a running deployment finish
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
 jobs:
-  doxygen-publish:
+  doxygen-build:
     runs-on: ubuntu-24.04
-    if: (github.event_name == 'pull_request' && github.event.pull_request.merged) || github.event_name == 'workflow_dispatch'
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
-        with:
-          path: iotivity-lite
 
-      - uses: webfactory/ssh-agent@v0.10.0
-        with:
-          ssh-private-key: ${{ secrets.IOTIVITY_LITE_SSH_KEY }}
-
-      - name: doxygen_build_documentation
+      - name: Build the documentation
         run: |
           sudo apt-get update -y
-          sudo apt-get install doxygen
+          sudo apt-get install -y doxygen
           doxygen --version
-          cd ${{ github.workspace }}/iotivity-lite/tools
+          cd tools
           ./build_doc.sh
 
-      - name: doxygen_copy-docs
-        run: |
-          cd ~/work
-          git clone git@github.com:iotivity/iotivity-lite-doxygen.git
-          cd iotivity-lite-doxygen
-          rm -rf docs
-          cp -r ${{ github.workspace }}/iotivity-lite/tools/html .
-          #Rename to "docs"
-          mv html docs
+      - name: Upload the documentation
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: tools/html
 
-      - name: doxygen_push-changes
-        run: |
-          cd ~/work/iotivity-lite-doxygen
-          git config --global user.name 'IoTivity Bot'
-          git config --global user.email 'github@iotivity.com'
-          git add .
-          git diff-index --quiet HEAD || git commit -m "Automatic publish from github.com/iotivity/iotivity-lite"
-          git push
+  doxygen-publish:
+    needs: doxygen-build
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5
