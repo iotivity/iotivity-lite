@@ -77,12 +77,15 @@ oc_device_info_t *oc_core_add_new_device(oc_add_new_device_t cfg);
  * @note The connectivity of the device is not initialized, the caller decides
  * when to call oc_connectivity_init for it.
  * @note The cloud context is not created for the device.
- * @note Must be called from the thread running the stack.
+ * @note Must be called from the thread running the stack. The number of
+ * devices is increased before the device is initialized, so other threads must
+ * not access the device until the function returns.
  *
  * @param cfg device configuration
  * @param index index of the new device; must be equal to the number of devices
  * @return oc_device_info_t* information of the new device
- * @return NULL on failure
+ * @return NULL on failure (stack not initialized, invalid index or
+ * configuration, device limit reached)
  */
 oc_device_info_t *oc_core_add_new_device_at_index(oc_add_new_device_t cfg,
                                                   size_t index);

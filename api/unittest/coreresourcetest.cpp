@@ -611,8 +611,95 @@ TEST_F(TestCoreResourceAddDevice, AddDevice_F)
                                                      device_count + 1));
   EXPECT_EQ(nullptr, oc_core_add_new_device_at_index(MakeDeviceConfig(),
                                                      device_count - 1));
+  // all required fields of the configuration must be set
+  oc_add_new_device_t cfg = MakeDeviceConfig();
+  cfg.name = nullptr;
+  EXPECT_EQ(nullptr, oc_core_add_new_device_at_index(cfg, device_count));
+  cfg = MakeDeviceConfig();
+  cfg.data_model_version = nullptr;
+  EXPECT_EQ(nullptr, oc_core_add_new_device_at_index(cfg, device_count));
   EXPECT_EQ(device_count, oc_core_get_num_devices());
 }
+
+#ifdef OC_DYNAMIC_ALLOCATION
+
+TEST_F(TestCoreResourceAddDevice, AddDevices)
+{
+  size_t device_count = oc_core_get_num_devices();
+  oc_add_new_device_t cfg = MakeDeviceConfig();
+  for (size_t i = 0; i < 3; ++i) {
+    size_t device = device_count + i;
+    std::vector<oc_resource_t *> resources = GetCoreResources();
+    ASSERT_NE(nullptr, oc_core_add_new_device_at_index(cfg, device));
+    ASSERT_EQ(device + 1, oc_core_get_num_devices());
+    std::vector<oc_resource_t *> after = GetCoreResources();
+    ASSERT_LT(resources.size(), after.size());
+    for (size_t j = 0; j < resources.size(); ++j) {
+      EXPECT_EQ(resources[j], after[j]);
+    }
+    EXPECT_NE(nullptr, oc_core_get_resource_by_index(OCF_D, device));
+#ifdef OC_SECURITY
+    for (size_t d = 0; d <= device; ++d) {
+      const oc_sec_acl_t *acl = oc_sec_get_acl(d);
+      EXPECT_EQ(&acl->subjects_list, acl->subjects);
+      const oc_sec_creds_t *cr = oc_sec_get_creds(d);
+      EXPECT_EQ(&cr->creds_list, cr->creds);
+    }
+#endif /* OC_SECURITY */
+  }
+}
+
+struct DeviceArrayItem
+{
+  const DeviceArrayItem *self;
+  int value;
+};
+
+static void
+deviceArrayItemMoved(void *item)
+{
+  auto *it = static_cast<DeviceArrayItem *>(item);
+  it->self = it;
+}
+
+TEST(TestCoreDeviceArray, Grow)
+{
+  void *array = nullptr;
+  constexpr size_t kCount = 64;
+  for (size_t count = 1; count <= kCount; ++count) {
+    array = oc_core_device_array_grow(array, sizeof(DeviceArrayItem), count,
+                                      deviceArrayItemMoved);
+    ASSERT_NE(nullptr, array);
+    auto *items = static_cast<DeviceArrayItem *>(array);
+    // the new item is zeroed
+    EXPECT_EQ(nullptr, items[count - 1].self);
+    EXPECT_EQ(0, items[count - 1].value);
+    items[count - 1].self = &items[count - 1];
+    items[count - 1].value = static_cast<int>(count);
+    // the moved items are fixed by the callback and keep their values
+    for (size_t i = 0; i < count; ++i) {
+      EXPECT_EQ(&items[i], items[i].self);
+      EXPECT_EQ(static_cast<int>(i + 1), items[i].value);
+    }
+  }
+  free(array);
+}
+
+#else /* !OC_DYNAMIC_ALLOCATION */
+
+TEST_F(TestCoreResourceAddDevice, AddDevice_FailLimit)
+{
+  oc_add_new_device_t cfg = MakeDeviceConfig();
+  for (size_t device = oc_core_get_num_devices(); device < OC_MAX_NUM_DEVICES;
+       ++device) {
+    ASSERT_NE(nullptr, oc_core_add_new_device_at_index(cfg, device));
+  }
+  EXPECT_EQ(nullptr,
+            oc_core_add_new_device_at_index(cfg, oc_core_get_num_devices()));
+  EXPECT_EQ(OC_MAX_NUM_DEVICES, oc_core_get_num_devices());
+}
+
+#endif /* OC_DYNAMIC_ALLOCATION */
 
 TEST_F(TestCoreResourceAddDevice, AddDevice)
 {

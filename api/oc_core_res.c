@@ -368,6 +368,9 @@ oc_core_device_array_grow(void *array, size_t item_size, size_t count,
 {
   assert(item_size > 0);
   assert(count > 0);
+  if (count > SIZE_MAX / item_size) {
+    oc_abort("Device array size overflow");
+  }
   uint8_t *items = (uint8_t *)realloc(array, count * item_size);
   if (items == NULL) {
     oc_abort("Insufficient memory");
@@ -536,9 +539,11 @@ oc_core_get_device_index(oc_uuid_t di, size_t *device)
 oc_device_info_t *
 oc_core_add_new_device_at_index(oc_add_new_device_t cfg, size_t index)
 {
-  assert(cfg.uri != NULL);
-  assert(cfg.rt != NULL);
-
+  if (cfg.uri == NULL || cfg.rt == NULL || cfg.name == NULL ||
+      cfg.spec_version == NULL || cfg.data_model_version == NULL) {
+    OC_ERR("cannot add device(%zu): invalid configuration", index);
+    return NULL;
+  }
   if (!oc_main_initialized()) {
     OC_ERR("cannot add device(%zu): the stack is not initialized", index);
     return NULL;
