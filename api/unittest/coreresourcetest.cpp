@@ -42,6 +42,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <memory>
 #include <string>
 
 using namespace std::chrono_literals;
@@ -701,7 +702,8 @@ TEST(TestCoreDeviceArray, Grow)
       EXPECT_EQ(static_cast<int>(i + 1), items[i].value);
     }
   }
-  free(array);
+  // the array is allocated by realloc
+  std::unique_ptr<void, decltype(&std::free)> holder(array, &std::free);
 }
 
 TEST_F(TestCoreResourceAddDevice, AddDevice)
@@ -768,8 +770,8 @@ TEST_F(TestCoreResourceAddDevice, AddDevice)
 
 #ifndef _WIN32
   // the device is reachable after its connectivity is initialized
-  // TODO: on Windows the request is handled by device 0, check the Windows
-  // port for devices whose connectivity is initialized at runtime
+  // skipped on Windows: there the request is handled by device 0, the Windows
+  // port does not handle devices whose connectivity is initialized at runtime
   ASSERT_EQ(0, oc_connectivity_init(device, cfg.ports));
   // the endpoints in the list are not bound to the device (ep->device is not
   // set), so oc::TestDevice::GetEndpoint cannot be used
