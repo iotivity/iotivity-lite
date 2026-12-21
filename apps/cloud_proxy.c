@@ -344,6 +344,7 @@ url_to_local_url(const char *url, size_t url_len, char *local_url,
  * @param anchor url with udn
  * @param[out] udn url without the anchor part
  * @param udn_size the size of the udn buffer
+ * @return false if the anchor is not an "ocf://" URL or the udn does not fit
  */
 STATIC bool
 anchor_to_udn(const char *anchor, char *udn, size_t udn_size)
@@ -365,7 +366,8 @@ anchor_to_udn(const char *anchor, char *udn, size_t udn_size)
 
   size_t copy_len = anchor_len - prefix_len;
   if (copy_len >= udn_size) {
-    copy_len = udn_size - 1;
+    udn[0] = '\0';
+    return false;
   }
   memcpy(udn, anchor + prefix_len, copy_len);
   udn[copy_len] = '\0';
@@ -720,7 +722,10 @@ remove_di(const char *di, int len)
     size_t stored_len = strlen(g_d2dserverlist_d2dserverlist[i].di);
     if (stored_len == (size_t)len &&
         strncmp(g_d2dserverlist_d2dserverlist[i].di, di, (size_t)len) == 0) {
-      strcpy(g_d2dserverlist_d2dserverlist[i].di, "");
+      g_d2dserverlist_d2dserverlist[i].di[0] = '\0';
+      // the endpoint of the device is stored in the same slot
+      free(discovered_server[i]);
+      discovered_server[i] = NULL;
       return true;
     }
   }
@@ -728,9 +733,10 @@ remove_di(const char *di, int len)
 }
 
 /**
- * find the resource with an url that starts with the di
+ * find the resource of the device: its url is "/<di>" or starts with "/<di>/"
  *
  * @param di di to be checked (not NULL terminated)
+ * @param di_len length of di
  * @return return the resource or NULL
  */
 STATIC oc_resource_t *
@@ -742,8 +748,12 @@ find_resource(const char *di, int di_len)
 
   oc_resource_t *res = oc_ri_get_app_resources();
   while (res != NULL) {
-    if (strncmp(di, oc_string(res->uri), (size_t)di_len) == 0)
+    const char *uri = oc_string(res->uri);
+    if (uri != NULL && strlen(uri) > (size_t)di_len && uri[0] == '/' &&
+        strncmp(uri + 1, di, (size_t)di_len) == 0 &&
+        (uri[di_len + 1] == '/' || uri[di_len + 1] == '\0')) {
       return res;
+    }
     res = res->next;
   }
   return res;
@@ -1181,7 +1191,8 @@ get_local_resource_response(oc_client_response_t *data)
   size_t max_payload = get_separate_response_buffer_size();
   if (data->_payload_len > max_payload) {
     OC_PRINTF("ERROR: payload too large for separate response buffer\n");
-    oc_send_separate_response(delay_response, OC_STATUS_INTERNAL_SERVER_ERROR);
+    oc_send_separate_response(delay_response,
+                              OC_STATUS_REQUEST_ENTITY_TOO_LARGE);
     free(delay_response);
     return;
   }
@@ -1212,6 +1223,7 @@ get_resource(oc_request_t *request, oc_interface_mask_t interfaces,
   size_t url_len = oc_string_len(request->resource->uri);
   if (url_len >= ARRAY_SIZE(url)) {
     OC_PRINTF("ERROR: URI buffer too small");
+    oc_send_response(request, OC_STATUS_INTERNAL_SERVER_ERROR);
     return;
   }
   strncpy(url, oc_string(request->resource->uri), url_len);
@@ -1221,11 +1233,13 @@ get_resource(oc_request_t *request, oc_interface_mask_t interfaces,
   char local_udn[OC_UUID_LEN * 2] = { 0 };
   if (!url_to_udn(url, local_udn, ARRAY_SIZE(local_udn))) {
     OC_PRINTF("ERROR: Could not extract udn from url");
+    oc_send_response(request, OC_STATUS_BAD_REQUEST);
     return;
   }
   char local_url[MAX_URI_LENGTH * 2] = { 0 };
   if (!url_to_local_url(url, url_len, local_url, ARRAY_SIZE(local_url))) {
     OC_PRINTF("ERROR: Could not extract local url from url");
+    oc_send_response(request, OC_STATUS_BAD_REQUEST);
     return;
   }
   OC_PRINTF("      local udn: %s\n", local_udn);
@@ -1235,6 +1249,7 @@ get_resource(oc_request_t *request, oc_interface_mask_t interfaces,
   if (request->query_len > 0) {
     if (request->query_len >= ARRAY_SIZE(query_as_string)) {
       OC_PRINTF("ERROR: Query buffer too small");
+      oc_send_response(request, OC_STATUS_BAD_REQUEST);
       return;
     }
     strncpy(query_as_string, request->query, request->query_len);
@@ -1292,7 +1307,8 @@ post_local_resource_response(oc_client_response_t *data)
   size_t max_payload = get_separate_response_buffer_size();
   if (data->_payload_len > max_payload) {
     OC_PRINTF("ERROR: payload too large for separate response buffer\n");
-    oc_send_separate_response(delay_response, OC_STATUS_INTERNAL_SERVER_ERROR);
+    oc_send_separate_response(delay_response,
+                              OC_STATUS_REQUEST_ENTITY_TOO_LARGE);
     free(delay_response);
     return;
   }
@@ -1322,6 +1338,7 @@ post_resource(oc_request_t *request, oc_interface_mask_t interfaces,
   size_t url_len = oc_string_len(request->resource->uri);
   if (url_len >= ARRAY_SIZE(url)) {
     OC_PRINTF("ERROR: URI buffer too small");
+    oc_send_response(request, OC_STATUS_INTERNAL_SERVER_ERROR);
     return;
   }
   strncpy(url, oc_string(request->resource->uri), url_len);
@@ -1331,11 +1348,13 @@ post_resource(oc_request_t *request, oc_interface_mask_t interfaces,
   char local_udn[OC_UUID_LEN * 2] = { 0 };
   if (!url_to_udn(url, local_udn, ARRAY_SIZE(local_udn))) {
     OC_PRINTF("ERROR: Could not extract udn from url");
+    oc_send_response(request, OC_STATUS_BAD_REQUEST);
     return;
   }
   char local_url[MAX_URI_LENGTH * 2] = { 0 };
   if (!url_to_local_url(url, url_len, local_url, ARRAY_SIZE(local_url))) {
     OC_PRINTF("ERROR: Could not extract local url from url");
+    oc_send_response(request, OC_STATUS_BAD_REQUEST);
     return;
   }
   OC_PRINTF("      local udn: %s\n", local_udn);
@@ -1345,6 +1364,7 @@ post_resource(oc_request_t *request, oc_interface_mask_t interfaces,
   if (request->query_len > 0) {
     if (request->query_len >= ARRAY_SIZE(query_as_string)) {
       OC_PRINTF("ERROR: Query buffer too small");
+      oc_send_response(request, OC_STATUS_BAD_REQUEST);
       return;
     }
     strncpy(query_as_string, request->query, request->query_len);
@@ -1420,7 +1440,8 @@ delete_local_resource_response(oc_client_response_t *data)
   size_t max_payload = get_separate_response_buffer_size();
   if (data->_payload_len > max_payload) {
     OC_PRINTF("ERROR: payload too large for separate response buffer\n");
-    oc_send_separate_response(delay_response, OC_STATUS_INTERNAL_SERVER_ERROR);
+    oc_send_separate_response(delay_response,
+                              OC_STATUS_REQUEST_ENTITY_TOO_LARGE);
     free(delay_response);
     return;
   }
@@ -1451,6 +1472,7 @@ delete_resource(oc_request_t *request, oc_interface_mask_t interfaces,
   size_t url_len = oc_string_len(request->resource->uri);
   if (url_len >= ARRAY_SIZE(url)) {
     OC_PRINTF("ERROR: URI buffer too small");
+    oc_send_response(request, OC_STATUS_INTERNAL_SERVER_ERROR);
     return;
   }
   strncpy(url, oc_string(request->resource->uri), url_len);
@@ -1460,11 +1482,13 @@ delete_resource(oc_request_t *request, oc_interface_mask_t interfaces,
   char local_udn[OC_UUID_LEN * 2] = { 0 };
   if (!url_to_udn(url, local_udn, ARRAY_SIZE(local_udn))) {
     OC_PRINTF("ERROR: Could not extract udn from url");
+    oc_send_response(request, OC_STATUS_BAD_REQUEST);
     return;
   }
   char local_url[MAX_URI_LENGTH * 2] = { 0 };
   if (!url_to_local_url(url, url_len, local_url, ARRAY_SIZE(local_url))) {
     OC_PRINTF("ERROR: Could not extract local url from url");
+    oc_send_response(request, OC_STATUS_BAD_REQUEST);
     return;
   }
   OC_PRINTF("      local udn: %s\n", local_udn);
@@ -1474,6 +1498,7 @@ delete_resource(oc_request_t *request, oc_interface_mask_t interfaces,
   if (request->query_len > 0) {
     if (request->query_len >= ARRAY_SIZE(query_as_string)) {
       OC_PRINTF("ERROR: Query buffer too small");
+      oc_send_response(request, OC_STATUS_BAD_REQUEST);
       return;
     }
     strncpy(query_as_string, request->query, request->query_len);
