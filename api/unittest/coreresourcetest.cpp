@@ -42,7 +42,6 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
-#include <memory>
 #include <string>
 
 using namespace std::chrono_literals;
@@ -702,8 +701,7 @@ TEST(TestCoreDeviceArray, Grow)
       EXPECT_EQ(static_cast<int>(i + 1), items[i].value);
     }
   }
-  // the array is allocated by realloc
-  std::unique_ptr<void, decltype(&std::free)> holder(array, &std::free);
+  free(array); // NOSONAR: allocated by realloc in oc_core_device_array_grow
 }
 
 TEST_F(TestCoreResourceAddDevice, AddDevice)
