@@ -157,6 +157,7 @@
 #include "oc_introspection.h"
 #endif /* OC_INTROSPECTION && OC_IDD_API */
 
+#include <ctype.h>
 #include <signal.h>
 #include <stdlib.h>
 
@@ -418,6 +419,30 @@ list_udn(void)
     }
   }
   OC_PRINTF("   - done list_udn \n");
+}
+
+/**
+ * check that the value is a UUID in the canonical form
+ * ^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$
+ */
+STATIC bool
+is_canonical_uuid(const char *value, int len)
+{
+  if (value == NULL || len != OC_UUID_LEN - 1) {
+    return false;
+  }
+  for (int i = 0; i < len; i++) {
+    if (i == 8 || i == 13 || i == 18 || i == 23) {
+      if (value[i] != '-') {
+        return false;
+      }
+      continue;
+    }
+    if (!isxdigit((unsigned char)value[i])) {
+      return false;
+    }
+  }
+  return true;
 }
 
 /**
@@ -832,15 +857,14 @@ post_d2dserverlist(oc_request_t *request, oc_interface_mask_t interfaces,
   int _di_len =
     oc_get_query_value_v1(request, "di", CHAR_ARRAY_LEN("di"), &_di);
   if (_di_len != -1) {
-    if (_di_len <= 0 || _di_len >= (int)ARRAY_SIZE(g_d2dserverlist_di)) {
-      OC_PRINTF(" invalid di length (%d)\n", _di_len);
+    // the di is matched against the resource paths, accept only a device ID
+    if (!is_canonical_uuid(_di, _di_len)) {
+      OC_PRINTF(" invalid di (%.*s)\n", _di_len > 0 ? _di_len : 0,
+                _di != NULL ? _di : "");
       oc_send_response(request, OC_STATUS_BAD_OPTION);
       return;
     }
 
-    /* input check
-     * ^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$
-     */
     OC_PRINTF("  query value 'di': %.*s\n", _di_len, _di);
     if (if_di_exist(_di, _di_len) == false) {
       // di value is not listed yet, so add it
@@ -937,15 +961,12 @@ delete_d2dserverlist(oc_request_t *request, oc_interface_mask_t interfaces,
   int _di_len =
     oc_get_query_value_v1(request, "di", CHAR_ARRAY_LEN("di"), &_di);
   if (_di_len != -1) {
-    if (_di_len <= 0 || _di_len >= MAX_PAYLOAD_STRING) {
-      OC_PRINTF(" invalid di length (%d)\n", _di_len);
+    if (!is_canonical_uuid(_di, _di_len)) {
+      OC_PRINTF(" invalid di (%.*s)\n", _di_len > 0 ? _di_len : 0,
+                _di != NULL ? _di : "");
       oc_send_response(request, OC_STATUS_BAD_OPTION);
       return;
     }
-
-    /* input check
-     * ^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$
-     */
 
     /* TODO: use the query value to tailer the response*/
     OC_PRINTF(" query value 'di': %.*s\n", _di_len, _di);
