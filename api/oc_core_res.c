@@ -84,7 +84,7 @@
  * devices (observers and timed callbacks keep pointers to them). */
 static oc_resource_t *g_core_platform_resources = NULL;
 static oc_resource_t **g_core_device_resources = NULL;
-static oc_device_info_t *g_oc_device_info = NULL;
+static oc_device_info_t **g_oc_device_info = NULL;
 #else  /* OC_DYNAMIC_ALLOCATION */
 static oc_resource_t g_core_resources[OC_NUM_CORE_PLATFORM_RESOURCES +
                                       (OC_NUM_CORE_LOGICAL_DEVICE_RESOURCES *
@@ -103,6 +103,19 @@ core_platform_resources(void)
   return g_core_platform_resources;
 #else  /* !OC_DYNAMIC_ALLOCATION */
   return g_core_resources;
+#endif /* OC_DYNAMIC_ALLOCATION */
+}
+
+/* Returns the device information of the device. With dynamic allocation each
+ * record is allocated separately, so adding a device never moves the records
+ * (and the UUIDs) of the other devices. */
+static oc_device_info_t *
+core_device_info(size_t device)
+{
+#ifdef OC_DYNAMIC_ALLOCATION
+  return g_oc_device_info[device];
+#else  /* !OC_DYNAMIC_ALLOCATION */
+  return &g_oc_device_info[device];
 #endif /* OC_DYNAMIC_ALLOCATION */
 }
 
@@ -211,7 +224,10 @@ core_devices_deinit(void)
 
   uint32_t device_count = OC_ATOMIC_LOAD32(g_device_count);
   for (uint32_t i = 0; i < device_count; ++i) {
-    core_free_device_info_properties(&g_oc_device_info[i]);
+    core_free_device_info_properties(core_device_info(i));
+#ifdef OC_DYNAMIC_ALLOCATION
+    free(g_oc_device_info[i]);
+#endif /* OC_DYNAMIC_ALLOCATION */
   }
 #ifdef OC_DYNAMIC_ALLOCATION
   free(g_oc_device_info);
@@ -288,10 +304,10 @@ oc_core_device_handler(oc_request_t *request, oc_interface_mask_t iface_mask,
   oc_rep_start_root_object();
 
   char di[OC_UUID_LEN];
-  oc_uuid_to_str(&g_oc_device_info[device].di, di, OC_UUID_LEN);
+  oc_uuid_to_str(&core_device_info(device)->di, di, OC_UUID_LEN);
   char piid[OC_UUID_LEN];
   if (request->origin && request->origin->version != OIC_VER_1_1_0) {
-    oc_uuid_to_str(&g_oc_device_info[device].piid, piid, OC_UUID_LEN);
+    oc_uuid_to_str(&core_device_info(device)->piid, piid, OC_UUID_LEN);
   }
 
   switch (iface_mask) {
@@ -303,11 +319,11 @@ oc_core_device_handler(oc_request_t *request, oc_interface_mask_t iface_mask,
     if (request->origin && request->origin->version != OIC_VER_1_1_0) {
       oc_rep_set_text_string(root, piid, piid);
     }
-    oc_rep_set_text_string(root, n, oc_string(g_oc_device_info[device].name));
-    oc_rep_set_text_string(root, icv, oc_string(g_oc_device_info[device].icv));
-    oc_rep_set_text_string(root, dmv, oc_string(g_oc_device_info[device].dmv));
-    if (g_oc_device_info[device].add_device_cb) {
-      g_oc_device_info[device].add_device_cb(g_oc_device_info[device].data);
+    oc_rep_set_text_string(root, n, oc_string(core_device_info(device)->name));
+    oc_rep_set_text_string(root, icv, oc_string(core_device_info(device)->icv));
+    oc_rep_set_text_string(root, dmv, oc_string(core_device_info(device)->dmv));
+    if (core_device_info(device)->add_device_cb) {
+      core_device_info(device)->add_device_cb(core_device_info(device)->data);
     }
   } break;
   default:
@@ -402,11 +418,17 @@ core_update_device_data(size_t device, oc_add_new_device_t cfg)
     (void *)g_core_device_resources, sizeof(oc_resource_t *), device + 1, NULL);
   g_core_device_resources[device] = device_resources;
 
-  g_oc_device_info = (oc_device_info_t *)oc_core_device_array_grow(
-    g_oc_device_info, sizeof(oc_device_info_t), device + 1, NULL);
+  oc_device_info_t *device_info =
+    (oc_device_info_t *)calloc(1, sizeof(oc_device_info_t));
+  if (device_info == NULL) {
+    oc_abort("Insufficient memory");
+  }
+  g_oc_device_info = (oc_device_info_t **)oc_core_device_array_grow(
+    (void *)g_oc_device_info, sizeof(oc_device_info_t *), device + 1, NULL);
+  g_oc_device_info[device] = device_info;
 #endif /* OC_DYNAMIC_ALLOCATION */
 
-  core_set_device_info(&g_oc_device_info[device], cfg);
+  core_set_device_info(core_device_info(device), cfg);
 }
 
 static void
@@ -518,7 +540,7 @@ oc_core_add_new_device(oc_add_new_device_t cfg)
     oc_abort("error initializing connectivity for device");
   }
 
-  return &g_oc_device_info[device];
+  return core_device_info(device);
 }
 
 bool
@@ -526,7 +548,7 @@ oc_core_get_device_index(oc_uuid_t di, size_t *device)
 {
   uint32_t device_count = OC_ATOMIC_LOAD32(g_device_count);
   for (size_t i = 0; i < device_count; i++) {
-    if (oc_uuid_is_equal(g_oc_device_info[i].di, di)) {
+    if (oc_uuid_is_equal(core_device_info(i)->di, di)) {
       if (device != NULL) {
         *device = i;
       }
@@ -542,7 +564,9 @@ oc_device_info_t *
 oc_core_add_new_device_at_index(oc_add_new_device_t cfg, size_t index)
 {
   if (cfg.uri == NULL || cfg.rt == NULL || cfg.name == NULL ||
-      cfg.spec_version == NULL || cfg.data_model_version == NULL) {
+      cfg.spec_version == NULL || cfg.data_model_version == NULL ||
+      // oc_store_uri rejects the URI, the device would have no /oic/d
+      oc_strnlen(cfg.uri, OC_MAX_STRING_LENGTH) >= OC_MAX_STRING_LENGTH) {
     OC_ERR("cannot add device(%zu): invalid configuration", index);
     return NULL;
   }
@@ -578,9 +602,13 @@ oc_core_add_new_device_at_index(oc_add_new_device_t cfg, size_t index)
 #ifdef OC_SOFTWARE_UPDATE
   oc_swupdate_create_new_device(index);
 #endif /* OC_SOFTWARE_UPDATE */
+  // loading the unique ids of the device restores the stored platform UUID,
+  // keep the UUID of the running platform
+  oc_uuid_t pi = oc_core_get_platform_info()->pi;
   oc_main_load_device_resources(index);
+  oc_core_get_platform_info()->pi = pi;
 
-  return &g_oc_device_info[index];
+  return core_device_info(index);
 }
 
 #endif /* OC_HAS_FEATURE_DEVICE_ADD */
@@ -726,7 +754,7 @@ oc_core_get_device_id(size_t device)
   if (!oc_core_device_is_valid(device)) {
     return NULL;
   }
-  return &g_oc_device_info[device].di;
+  return &core_device_info(device)->di;
 }
 
 oc_device_info_t *
@@ -735,7 +763,7 @@ oc_core_get_device_info(size_t device)
   if (!oc_core_device_is_valid(device)) {
     return NULL;
   }
-  return &g_oc_device_info[device];
+  return core_device_info(device);
 }
 
 #ifdef OC_SECURITY

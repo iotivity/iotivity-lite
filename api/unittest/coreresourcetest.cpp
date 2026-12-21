@@ -618,6 +618,11 @@ TEST_F(TestCoreResourceAddDevice, AddDevice_F)
   cfg = MakeDeviceConfig();
   cfg.data_model_version = nullptr;
   EXPECT_EQ(nullptr, oc_core_add_new_device_at_index(cfg, device_count));
+  // the URI must fit the resource URI
+  std::string uri(OC_MAX_STRING_LENGTH, 'a');
+  cfg = MakeDeviceConfig();
+  cfg.uri = uri.c_str();
+  EXPECT_EQ(nullptr, oc_core_add_new_device_at_index(cfg, device_count));
   EXPECT_EQ(device_count, oc_core_get_num_devices());
 }
 
@@ -630,11 +635,22 @@ TEST_F(TestCoreResourceAddDevice, AddDevices)
 {
   size_t device_count = oc_core_get_num_devices();
   oc_add_new_device_t cfg = MakeDeviceConfig();
+  oc_uuid_t pi = oc_core_get_platform_info()->pi;
   for (size_t i = 0; i < 3; ++i) {
     size_t device = device_count + i;
     std::vector<oc_resource_t *> resources = GetCoreResources();
+    std::vector<oc_device_info_t *> infos{};
+    for (size_t d = 0; d < device; ++d) {
+      infos.push_back(oc_core_get_device_info(d));
+    }
     ASSERT_NE(nullptr, oc_core_add_new_device_at_index(cfg, device));
     ASSERT_EQ(device + 1, oc_core_get_num_devices());
+    // the device information of the existing devices is not moved
+    for (size_t d = 0; d < device; ++d) {
+      EXPECT_EQ(infos[d], oc_core_get_device_info(d));
+    }
+    // the platform keeps its UUID
+    EXPECT_TRUE(oc_uuid_is_equal(pi, oc_core_get_platform_info()->pi));
     std::vector<oc_resource_t *> after = GetCoreResources();
     ASSERT_LT(resources.size(), after.size());
     for (size_t j = 0; j < resources.size(); ++j) {
