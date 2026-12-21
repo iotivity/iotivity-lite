@@ -209,18 +209,13 @@ oc_sec_doxm_init(void)
 #ifdef OC_HAS_FEATURE_DEVICE_ADD
 
 void
-oc_sec_doxm_init_at_index(size_t device_index, bool needs_realloc)
+oc_sec_doxm_init_at_index(size_t device_index)
 {
-  if (needs_realloc) {
-    size_t device_count = oc_core_get_num_devices();
-    assert(device_index == device_count - 1);
-    oc_sec_doxm_t *doxm =
-      (oc_sec_doxm_t *)realloc(g_doxm, device_count * sizeof(oc_sec_doxm_t));
-    if (doxm == NULL) {
-      oc_abort("Insufficient memory");
-    }
-    g_doxm = doxm;
-  }
+  assert(device_index + 1 == oc_core_get_num_devices());
+#ifdef OC_DYNAMIC_ALLOCATION
+  g_doxm = (oc_sec_doxm_t *)oc_core_device_array_grow(
+    g_doxm, sizeof(oc_sec_doxm_t), device_index + 1, NULL);
+#endif /* OC_DYNAMIC_ALLOCATION */
   memset(&g_doxm[device_index], 0, sizeof(oc_sec_doxm_t));
 }
 

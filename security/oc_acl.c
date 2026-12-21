@@ -39,6 +39,7 @@
 #include "api/plgd/plgd_time_internal.h"
 #endif /* OC_HAS_FEATURE_PLGD_TIME */
 
+#include <assert.h>
 #include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
@@ -66,24 +67,22 @@ oc_sec_acl_init(void)
 
 #ifdef OC_HAS_FEATURE_DEVICE_ADD
 
-void
-oc_sec_acl_init_at_index(size_t device_index, bool needs_realloc)
+#ifdef OC_DYNAMIC_ALLOCATION
+static void
+acl_on_moved(void *item)
 {
-  if (needs_realloc) {
-    size_t device_count = oc_core_get_num_devices();
-    assert(device_index == device_count - 1);
-    oc_sec_acl_t *aclist =
-      (oc_sec_acl_t *)realloc(g_aclist, device_count * sizeof(oc_sec_acl_t));
-    if (aclist == NULL) {
-      oc_abort("Insufficient memory");
-    }
-    g_aclist = aclist;
-    for (size_t i = 0; i < device_index; ++i) {
-      OC_LIST_STRUCT_REINIT(&g_aclist[i], subjects);
-    }
-  } else {
-    oc_sec_acl_clear(device_index, NULL, NULL);
-  }
+  OC_LIST_STRUCT_REINIT((oc_sec_acl_t *)item, subjects);
+}
+#endif /* OC_DYNAMIC_ALLOCATION */
+
+void
+oc_sec_acl_init_at_index(size_t device_index)
+{
+  assert(device_index + 1 == oc_core_get_num_devices());
+#ifdef OC_DYNAMIC_ALLOCATION
+  g_aclist = (oc_sec_acl_t *)oc_core_device_array_grow(
+    g_aclist, sizeof(oc_sec_acl_t), device_index + 1, acl_on_moved);
+#endif /* OC_DYNAMIC_ALLOCATION */
   memset(&g_aclist[device_index], 0, sizeof(oc_sec_acl_t));
   OC_LIST_STRUCT_INIT(&g_aclist[device_index], subjects);
 }

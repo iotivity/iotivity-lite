@@ -20,7 +20,8 @@
 #define OC_SVR_INTERNAL_H
 
 #include "util/oc_features.h"
-#include <stdbool.h>
+
+#include <stddef.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -34,24 +35,12 @@ void oc_sec_svr_create(void);
 #ifdef OC_HAS_FEATURE_DEVICE_ADD
 
 /**
- * @brief add SVR for the Device which is added dynamically.
- *        new Device should be added to `g_oc_device_info[]`
- *        before calling this function.
+ * @brief Allocate the data and create the security resources of a device added
+ * by oc_core_add_new_device_at_index.
  *
- * @param device_index index of `g_oc_device_info[]` where new Device is
- *            stored
- * @param needs_realloc indicates whether reallocation of memory for SVR is
- *            needed or not
+ * @param device_index index of the new device (must be the last device)
  */
-void oc_sec_svr_create_new_device(size_t device_index, bool needs_realloc);
-
-/**
- * @brief update SVR with stored values,
- *        if there is no store data, initialize with default value.
- *
- * @param device_index index of Device stored in `g_oc_device_info[]`
- */
-void oc_sec_svr_init_new_device(size_t device_index);
+void oc_sec_svr_create_new_device(size_t device_index);
 
 #endif /* OC_HAS_FEATURE_DEVICE_ADD */
 

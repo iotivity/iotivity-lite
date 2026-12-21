@@ -84,25 +84,15 @@ oc_sec_sp_init(void)
 #ifdef OC_HAS_FEATURE_DEVICE_ADD
 
 void
-oc_sec_sp_init_at_index(size_t device_index, bool needs_realloc)
+oc_sec_sp_init_at_index(size_t device_index)
 {
-  if (needs_realloc) {
-    size_t device_count = oc_core_get_num_devices();
-    assert(device_index == device_count - 1);
-    oc_sec_sp_t *sp =
-      (oc_sec_sp_t *)realloc(g_sp, device_count * sizeof(oc_sec_sp_t));
-    if (sp == NULL) {
-      oc_abort("Insufficient memory");
-    }
-    g_sp = sp;
-
-    oc_sec_sp_t *sp_mfg_default = (oc_sec_sp_t *)realloc(
-      g_sp_mfg_default, device_count * sizeof(oc_sec_sp_t));
-    if (sp_mfg_default == NULL) {
-      oc_abort("Insufficient memory");
-    }
-    g_sp_mfg_default = sp_mfg_default;
-  }
+  assert(device_index + 1 == oc_core_get_num_devices());
+#ifdef OC_DYNAMIC_ALLOCATION
+  g_sp = (oc_sec_sp_t *)oc_core_device_array_grow(g_sp, sizeof(oc_sec_sp_t),
+                                                  device_index + 1, NULL);
+  g_sp_mfg_default = (oc_sec_sp_t *)oc_core_device_array_grow(
+    g_sp_mfg_default, sizeof(oc_sec_sp_t), device_index + 1, NULL);
+#endif /* OC_DYNAMIC_ALLOCATION */
   memset(&g_sp[device_index], 0, sizeof(oc_sec_sp_t));
   memset(&g_sp_mfg_default[device_index], 0, sizeof(oc_sec_sp_t));
   sp_default_init(device_index);

@@ -26,6 +26,7 @@
 #include "oc_ri.h"
 #include "port/oc_connectivity_internal.h"
 #include "util/oc_compiler.h"
+#include "util/oc_features.h"
 
 #include "cbor.h"
 
@@ -64,17 +65,53 @@ oc_device_info_t *oc_core_add_new_device(oc_add_new_device_t cfg);
 
 #ifdef OC_HAS_FEATURE_DEVICE_ADD
 /**
- * @brief Add a new device or update an existing device at the position
- * designated by `index` of Device array (g_oc_device_info)
+ * @brief Add a new device after the stack was initialized.
+ *
+ * Creates the core resources, the security resources (OC_SECURITY) and the
+ * software update resource (OC_SOFTWARE_UPDATE) of the device and loads their
+ * stored data in the same way as oc_main_init does for the devices added during
+ * initialization.
+ *
+ * @note Only appending is supported: index must be the current number of
+ * devices.
+ * @note The connectivity of the device is not initialized, the caller decides
+ * when to call oc_connectivity_init for it.
+ * @note The cloud context is not created for the device.
+ * @note Must be called from the thread running the stack.
  *
  * @param cfg device configuration
- * @param index index of `g_oc_device_info[]`
- * @return oc_device_info_t* the device information
+ * @param index index of the new device; must be equal to the number of devices
+ * @return oc_device_info_t* information of the new device
+ * @return NULL on failure
  */
-oc_device_info_t *oc_core_add_or_update_device_at_index(oc_add_new_device_t cfg,
-                                                        size_t index);
+oc_device_info_t *oc_core_add_new_device_at_index(oc_add_new_device_t cfg,
+                                                  size_t index);
 
 #endif /* OC_HAS_FEATURE_DEVICE_ADD */
+
+#ifdef OC_DYNAMIC_ALLOCATION
+/** @brief Callback for an item of an array that was moved to a new address. */
+typedef void (*oc_core_device_array_item_moved_fn_t)(void *item);
+
+/**
+ * @brief Grow an array with one item for each device so that it has `count`
+ * items.
+ *
+ * The last item is set to zero. If the array is moved to a new address,
+ * `on_moved` is called for each of the other items, so that the items which
+ * point into themselves (for example an OC_LIST_STRUCT) can be fixed.
+ *
+ * @note Aborts if the memory cannot be allocated.
+ *
+ * @param array the array (NULL allocates a new array)
+ * @param item_size size of one item
+ * @param count new number of items (must be > 0)
+ * @param on_moved called for each moved item except the last one (can be NULL)
+ * @return the array
+ */
+void *oc_core_device_array_grow(void *array, size_t item_size, size_t count,
+                                oc_core_device_array_item_moved_fn_t on_moved);
+#endif /* OC_DYNAMIC_ALLOCATION */
 
 /**
  * @brief encode the interfaces with the cbor (payload) encoder

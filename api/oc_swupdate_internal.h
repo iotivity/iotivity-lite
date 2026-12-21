@@ -72,10 +72,12 @@ void oc_swupdate_create(void);
 
 #ifdef OC_HAS_FEATURE_DEVICE_ADD
 /**
- * @brief Allocate and initialize Software Update (SWU) resources and data for
- * specific Device.
+ * @brief Allocate the data and create the Software Update (SWU) resource of a
+ * device added by oc_core_add_new_device_at_index.
+ *
+ * @param device_index index of the new device (must be the last device)
  */
-void oc_swupdate_create_at_index(size_t device_index, bool need_realloc);
+void oc_swupdate_create_new_device(size_t device_index);
 #endif /* OC_HAS_FEATURE_DEVICE_ADD */
 
 /**

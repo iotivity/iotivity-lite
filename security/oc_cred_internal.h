@@ -94,15 +94,12 @@ void oc_sec_cred_deinit(void);
 
 #ifdef OC_HAS_FEATURE_DEVICE_ADD
 /**
- * @brief increase existing memory for cred for all Devices
- * by the size of `oc_sec_creds_t`
+ * @brief Allocate and initialize the credential data of a device added by
+ * oc_core_add_new_device_at_index.
  *
- * @param device_index index of `g_oc_device_info[]` where new Device is
- *            stored
- * @param needs_realloc indicates whether reallocation of memory for SVR is
- *            needed or not
+ * @param device_index index of the new device (must be the last device)
  */
-void oc_sec_cred_init_at_index(size_t device_index, bool needs_realloc);
+void oc_sec_cred_init_at_index(size_t device_index);
 #endif /* OC_HAS_FEATURE_DEVICE_ADD */
 
 void oc_sec_encode_cred(size_t device, oc_interface_mask_t iface_mask,

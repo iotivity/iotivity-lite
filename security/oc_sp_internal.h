@@ -52,7 +52,13 @@ typedef struct
 void oc_sec_sp_init(void);
 
 #ifdef OC_HAS_FEATURE_DEVICE_ADD
-void oc_sec_sp_init_at_index(size_t device_index, bool needs_realloc);
+/**
+ * @brief Allocate and initialize the security profile data of a device added by
+ * oc_core_add_new_device_at_index.
+ *
+ * @param device_index index of the new device (must be the last device)
+ */
+void oc_sec_sp_init_at_index(size_t device_index);
 #endif /* OC_HAS_FEATURE_DEVICE_ADD */
 
 /** @brief Deallocate global variables */

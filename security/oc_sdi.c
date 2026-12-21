@@ -64,20 +64,13 @@ sec_sdi_free(oc_sec_sdi_t *sdi)
 #ifdef OC_HAS_FEATURE_DEVICE_ADD
 
 void
-oc_sec_sdi_init_at_index(size_t device_index, bool needs_realloc)
+oc_sec_sdi_init_at_index(size_t device_index)
 {
-  if (needs_realloc) {
-    size_t device_count = oc_core_get_num_devices();
-    assert(device_index == device_count - 1);
-    oc_sec_sdi_t *sdi =
-      (oc_sec_sdi_t *)realloc(g_sdi, device_count * sizeof(oc_sec_sdi_t));
-    if (sdi == NULL) {
-      oc_abort("Insufficient memory");
-    }
-    g_sdi = sdi;
-  } else {
-    sec_sdi_free(&g_sdi[device_index]);
-  }
+  assert(device_index + 1 == oc_core_get_num_devices());
+#ifdef OC_DYNAMIC_ALLOCATION
+  g_sdi = (oc_sec_sdi_t *)oc_core_device_array_grow(g_sdi, sizeof(oc_sec_sdi_t),
+                                                    device_index + 1, NULL);
+#endif /* OC_DYNAMIC_ALLOCATION */
   memset(&g_sdi[device_index], 0, sizeof(oc_sec_sdi_t));
 }
 

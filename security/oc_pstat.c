@@ -100,18 +100,13 @@ oc_sec_pstat_init(void)
 #ifdef OC_HAS_FEATURE_DEVICE_ADD
 
 void
-oc_sec_pstat_init_at_index(size_t device_index, bool needs_realloc)
+oc_sec_pstat_init_at_index(size_t device_index)
 {
-  if (needs_realloc) {
-    size_t device_count = oc_core_get_num_devices();
-    assert(device_index == device_count - 1);
-    oc_sec_pstat_t *pstat =
-      (oc_sec_pstat_t *)realloc(g_pstat, device_count * sizeof(oc_sec_pstat_t));
-    if (pstat == NULL) {
-      oc_abort("Insufficient memory");
-    }
-    g_pstat = pstat;
-  }
+  assert(device_index + 1 == oc_core_get_num_devices());
+#ifdef OC_DYNAMIC_ALLOCATION
+  g_pstat = (oc_sec_pstat_t *)oc_core_device_array_grow(
+    g_pstat, sizeof(oc_sec_pstat_t), device_index + 1, NULL);
+#endif /* OC_DYNAMIC_ALLOCATION */
   memset(&g_pstat[device_index], 0, sizeof(oc_sec_pstat_t));
 }
 

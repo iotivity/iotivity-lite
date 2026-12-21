@@ -27,12 +27,14 @@
 #include "oc_ael_internal.h"
 #include "oc_api.h"
 #include "oc_clock_util.h"
+#include "api/oc_core_res_internal.h"
 #include "oc_core_res.h"
 #include "oc_pstat_internal.h"
 #include "oc_store.h"
 #include "port/oc_log_internal.h"
 #ifdef OC_DYNAMIC_ALLOCATION
 #include "port/oc_assert.h"
+#include <assert.h>
 #include <stdlib.h>
 static oc_sec_ael_t *g_ael;
 #else  /* OC_DYNAMIC_ALLOCATION */
@@ -102,7 +104,7 @@ oc_sec_ael_used_space(size_t device)
 {
   const oc_sec_ael_t *a = &g_ael[device];
   size_t res = 0;
-  switch (g_ael->unit) {
+  switch (a->unit) {
   case OC_SEC_AEL_UNIT_BYTE:
     res = a->events_size;
     break;
@@ -130,24 +132,22 @@ oc_sec_ael_init(void)
 
 #ifdef OC_HAS_FEATURE_DEVICE_ADD
 
-void
-oc_sec_ael_init_at_index(size_t device_index, bool needs_realloc)
+#ifdef OC_DYNAMIC_ALLOCATION
+static void
+ael_on_moved(void *item)
 {
-  if (needs_realloc) {
-    size_t device_count = oc_core_get_num_devices();
-    assert(device_index == device_count - 1);
-    oc_sec_ael_t *ael =
-      (oc_sec_ael_t *)realloc(g_ael, device_count * sizeof(oc_sec_ael_t));
-    if (ael == NULL) {
-      oc_abort("Insufficient memory");
-    }
-    g_ael = ael;
-    for (size_t i = 0; i < device_index; ++i) {
-      OC_LIST_STRUCT_REINIT(&g_ael[i], events);
-    }
-  } else {
-    oc_sec_ael_reset(device_index);
-  }
+  OC_LIST_STRUCT_REINIT((oc_sec_ael_t *)item, events);
+}
+#endif /* OC_DYNAMIC_ALLOCATION */
+
+void
+oc_sec_ael_init_at_index(size_t device_index)
+{
+  assert(device_index + 1 == oc_core_get_num_devices());
+#ifdef OC_DYNAMIC_ALLOCATION
+  g_ael = (oc_sec_ael_t *)oc_core_device_array_grow(
+    g_ael, sizeof(oc_sec_ael_t), device_index + 1, ael_on_moved);
+#endif /* OC_DYNAMIC_ALLOCATION */
   memset(&g_ael[device_index], 0, sizeof(oc_sec_ael_t));
   OC_LIST_STRUCT_INIT(&g_ael[device_index], events);
 }

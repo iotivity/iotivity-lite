@@ -38,6 +38,14 @@ oc_factory_presets_t *oc_get_factory_presets_cb(void);
 /** @brief Check if the IoT stack is initialized. */
 bool oc_main_initialized(void);
 
+/**
+ * @brief Load the stored data of the resources of the device (security and
+ * software update resources).
+ *
+ * @param device index of the device
+ */
+void oc_main_load_device_resources(size_t device);
+
 #ifdef __cplusplus
 }
 #endif

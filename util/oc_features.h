@@ -39,7 +39,7 @@
 #define OC_HAS_FEATURE_PUSH
 #endif
 
-#if defined(OC_SERVER) && defined(OC_CLIENT) && defined(OC_DYNAMIC_ALLOCATION)
+#if defined(OC_SERVER) && defined(OC_CLIENT)
 #define OC_HAS_FEATURE_DEVICE_ADD
 #endif
 

@@ -82,14 +82,12 @@ void oc_sec_pstat_free(void);
 #ifdef OC_HAS_FEATURE_DEVICE_ADD
 
 /**
- * @brief increase existing memory for pstat for all Devices
- * by the size of `oc_sec_pstat_t`
+ * @brief Allocate and initialize the pstat data of a device added by
+ * oc_core_add_new_device_at_index.
  *
- * @param device_index index of `g_oc_device_info[]` where new Device is stored
- * @param needs_realloc indicates whether reallocation of memory for SVR is
- * needed or not
+ * @param device_index index of the new device (must be the last device)
  */
-void oc_sec_pstat_init_at_index(size_t device_index, bool needs_realloc);
+void oc_sec_pstat_init_at_index(size_t device_index);
 
 #endif /* OC_HAS_FEATURE_DEVICE_ADD */
 
