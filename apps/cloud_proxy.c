@@ -1259,7 +1259,13 @@ send_local_response(const oc_client_response_t *data)
   // start with an empty payload
   oc_set_separate_response_buffer(response);
   oc_status_t code = data->code;
-  if (data->_payload_len > get_separate_response_buffer_size()) {
+  if (code == OC_REQUEST_TIMEOUT || code == OC_TRANSACTION_TIMEOUT) {
+    code = OC_STATUS_GATEWAY_TIMEOUT;
+  } else if (code >= __NUM_OC_STATUS_CODES__) {
+    // the local request failed (e.g. the connection was closed), the internal
+    // codes cannot be sent in a response
+    code = OC_STATUS_BAD_GATEWAY;
+  } else if (data->_payload_len > get_separate_response_buffer_size()) {
     OC_PRINTF("ERROR: payload too large for separate response buffer\n");
     code = OC_STATUS_BAD_GATEWAY;
   } else if (data->_payload != NULL && data->_payload_len > 0) {
@@ -1648,13 +1654,18 @@ discovery(const char *anchor, const char *uri, oc_string_array_t types,
         // make a copy, so that we can store it in the array to find it back
         // later.
         oc_endpoint_t *copy = (oc_endpoint_t *)malloc(sizeof(oc_endpoint_t));
-        oc_endpoint_copy(copy, ep);
-        // add new server to the list
-        OC_PRINTF("  discovery: UPDATING UDN '%s'\n", this_udn);
-        /* free existing endpoint */
-        free(discovered_server[index]);
-        /* add the newly copied endpoint*/
-        discovered_server[index] = copy;
+        if (copy != NULL) {
+          oc_endpoint_copy(copy, ep);
+          // add new server to the list
+          OC_PRINTF("  discovery: UPDATING UDN '%s'\n", this_udn);
+          /* free existing endpoint */
+          free(discovered_server[index]);
+          /* add the newly copied endpoint*/
+          discovered_server[index] = copy;
+        } else {
+          OC_PRINTF("  discovery: cannot allocate endpoint of '%s'\n",
+                    this_udn);
+        }
       } else {
         if (is_added_current_device) {
           index = find_empty_slot();
@@ -1663,12 +1674,17 @@ discovery(const char *anchor, const char *uri, oc_string_array_t types,
             // later.
             oc_endpoint_t *copy =
               (oc_endpoint_t *)malloc(sizeof(oc_endpoint_t));
-            oc_endpoint_copy(copy, ep);
-            // add new server to the list
-            OC_PRINTF("  discovery: ADDING UDN '%s'\n", this_udn);
-            discovered_server[index] = copy;
-            udn_to_di(this_udn, &g_d2dserverlist_d2dserverlist[index].di[0],
-                      ARRAY_SIZE(g_d2dserverlist_d2dserverlist[index].di));
+            if (copy != NULL) {
+              oc_endpoint_copy(copy, ep);
+              // add new server to the list
+              OC_PRINTF("  discovery: ADDING UDN '%s'\n", this_udn);
+              discovered_server[index] = copy;
+              udn_to_di(this_udn, &g_d2dserverlist_d2dserverlist[index].di[0],
+                        ARRAY_SIZE(g_d2dserverlist_d2dserverlist[index].di));
+            } else {
+              OC_PRINTF("  discovery: cannot allocate endpoint of '%s'\n",
+                        this_udn);
+            }
           } else {
             OC_PRINTF("  discovery: NO SPACE TO STORE: '%s'\n", this_udn);
           }
