@@ -431,7 +431,8 @@ find_empty_slot(void)
 {
   OC_PRINTF("  find_empty_slot: Finding empty slot \n");
 
-  for (int i = 0; i < MAX_DISCOVERED_SERVER; i++) {
+  // the d2dserverlist lookups and responses use the first MAX_ARRAY entries
+  for (int i = 0; i < MAX_ARRAY; i++) {
     if (strcmp(g_d2dserverlist_d2dserverlist[i].di, "") == 0) {
       return i;
     }
@@ -866,6 +867,8 @@ post_d2dserverlist(oc_request_t *request, oc_interface_mask_t interfaces,
       error_state = false;
       stored = true;
       stored_index = find_di_index(_di, _di_len);
+      // discover the device again, e.g. when its endpoint has changed
+      should_issue_discovery = stored_index >= 0;
       list_udn();
     }
   }
@@ -1171,6 +1174,103 @@ is_vertical(char *resource_type)
 }
 
 /**
+ * The separate response of a request forwarded to a local device.
+ * It is freed after the response is sent.
+ */
+typedef struct proxy_response_t
+{
+  oc_separate_response_t response;
+  oc_status_t error_code; ///< response code of an error found in the handler
+} proxy_response_t;
+
+/**
+ * Allocates the separate response of the request; responds with an error if
+ * the allocation fails.
+ *
+ * @param request the request from the cloud
+ * @return the separate response or NULL
+ */
+STATIC proxy_response_t *
+new_proxy_response(oc_request_t *request)
+{
+  proxy_response_t *delay_response =
+    (proxy_response_t *)calloc(1, sizeof(proxy_response_t));
+  if (delay_response == NULL) {
+    OC_PRINTF("ERROR: Could not allocate delayed response\n");
+    oc_send_response(request, OC_STATUS_INTERNAL_SERVER_ERROR);
+    return NULL;
+  }
+  oc_set_separate_response_buffer(&delay_response->response);
+  oc_indicate_separate_response(request, &delay_response->response);
+  return delay_response;
+}
+
+STATIC oc_event_callback_retval_t
+send_proxy_error_async(void *data)
+{
+  proxy_response_t *delay_response = (proxy_response_t *)data;
+  if (delay_response->response.active) {
+    // no payload
+    oc_set_separate_response_buffer(&delay_response->response);
+  }
+  oc_send_separate_response(&delay_response->response,
+                            delay_response->error_code);
+  free(delay_response);
+  return OC_EVENT_DONE;
+}
+
+/**
+ * Responds to the request with an error and frees the separate response.
+ *
+ * The stack accepts the separate response only after the request handler
+ * returns, so the error is sent from a delayed callback.
+ *
+ * @param delay_response the separate response
+ * @param error_code the response code
+ */
+STATIC void
+send_proxy_error(proxy_response_t *delay_response, oc_status_t error_code)
+{
+  delay_response->error_code = error_code;
+  oc_set_delayed_callback(delay_response, send_proxy_error_async, 0);
+}
+
+/**
+ * Sends the response of the local device as the separate response and frees
+ * the separate response.
+ *
+ * @param data the client response, the user data is the separate response
+ */
+STATIC void
+send_local_response(const oc_client_response_t *data)
+{
+  proxy_response_t *delay_response = (proxy_response_t *)data->user_data;
+  if (delay_response == NULL) {
+    return;
+  }
+  oc_separate_response_t *response = &delay_response->response;
+  if (!response->active) {
+    // not accepted by the stack, there is nobody to respond to; this releases
+    // the separate response
+    oc_send_separate_response(response, OC_STATUS_SERVICE_UNAVAILABLE);
+    free(delay_response);
+    return;
+  }
+  // start with an empty payload
+  oc_set_separate_response_buffer(response);
+  oc_status_t code = data->code;
+  if (data->_payload_len > get_separate_response_buffer_size()) {
+    OC_PRINTF("ERROR: payload too large for separate response buffer\n");
+    code = OC_STATUS_BAD_GATEWAY;
+  } else if (data->_payload != NULL && data->_payload_len > 0) {
+    memcpy(response->buffer, data->_payload, data->_payload_len);
+    response->len = data->_payload_len;
+  }
+  oc_send_separate_response(response, code);
+  free(delay_response);
+}
+
+/**
  * Call back for the "GET" to the local device
  * note that the user data contains the delayed response information
  *
@@ -1182,26 +1282,7 @@ get_local_resource_response(oc_client_response_t *data)
   OC_PRINTF(" <== get_local_resource_response: \n");
   OC_PRINTF(" RESPONSE: ");
   print_rep(data->payload, false);
-
-  oc_separate_response_t *delay_response =
-    (oc_separate_response_t *)data->user_data;
-  if (delay_response == NULL) {
-    return;
-  }
-  size_t max_payload = get_separate_response_buffer_size();
-  if (data->_payload_len > max_payload) {
-    OC_PRINTF("ERROR: payload too large for separate response buffer\n");
-    oc_send_separate_response(delay_response,
-                              OC_STATUS_REQUEST_ENTITY_TOO_LARGE);
-    free(delay_response);
-    return;
-  }
-  memcpy(delay_response->buffer, data->_payload, (int)data->_payload_len);
-  delay_response->len = data->_payload_len;
-  oc_send_separate_response(delay_response, data->code);
-
-  // delete the allocated memory in get_resource
-  free(delay_response);
+  send_local_response(data);
 }
 
 /**
@@ -1257,37 +1338,28 @@ get_resource(oc_request_t *request, oc_interface_mask_t interfaces,
     OC_PRINTF("      query    : %s\n", query_as_string);
   }
 
-  oc_separate_response_t *delay_response =
-    malloc(sizeof(oc_separate_response_t));
-  if (delay_response == NULL) {
-    OC_PRINTF("ERROR: Could not allocate delayed response\n");
-    oc_send_response(request, OC_STATUS_INTERNAL_SERVER_ERROR);
-    return;
-  }
-  memset(delay_response, 0, sizeof(oc_separate_response_t));
-
-  oc_set_separate_response_buffer(delay_response);
-  oc_indicate_separate_response(request, delay_response);
-
   oc_endpoint_t *local_server = is_udn_listed(local_udn);
   if (local_server == NULL) {
     OC_PRINTF("ERROR: Could not find local server endpoint\n");
-    oc_send_separate_response(delay_response, OC_STATUS_NOT_FOUND);
-    free(delay_response);
+    oc_send_response(request, OC_STATUS_NOT_FOUND);
+    return;
+  }
+
+  proxy_response_t *delay_response = new_proxy_response(request);
+  if (delay_response == NULL) {
     return;
   }
   if (!oc_do_get(local_url, local_server, query_as_string,
                  &get_local_resource_response, LOW_QOS, delay_response)) {
     OC_PRINTF("ERROR: Could not send GET request\n");
-    oc_send_separate_response(delay_response, OC_STATUS_INTERNAL_SERVER_ERROR);
-    free(delay_response);
+    send_proxy_error(delay_response, OC_STATUS_INTERNAL_SERVER_ERROR);
     return;
   }
   OC_PRINTF("       DISPATCHED\n");
 }
 
 /**
- * Call back for the "POST" to the proxy device
+ * Call back for the "POST" to the local device
  * note that the user data contains the delayed response information
  *
  * @param data the client response
@@ -1298,33 +1370,15 @@ post_local_resource_response(oc_client_response_t *data)
   OC_PRINTF(" <== post_local_resource_response: \n");
   OC_PRINTF(" RESPONSE: ");
   print_rep(data->payload, false);
-
-  oc_separate_response_t *delay_response =
-    (oc_separate_response_t *)data->user_data;
-  if (delay_response == NULL) {
-    return;
-  }
-  size_t max_payload = get_separate_response_buffer_size();
-  if (data->_payload_len > max_payload) {
-    OC_PRINTF("ERROR: payload too large for separate response buffer\n");
-    oc_send_separate_response(delay_response,
-                              OC_STATUS_REQUEST_ENTITY_TOO_LARGE);
-    free(delay_response);
-    return;
-  }
-  memcpy(delay_response->buffer, data->_payload, (int)data->_payload_len);
-  delay_response->len = data->_payload_len;
-  oc_send_separate_response(delay_response, data->code);
-
-  // delete the allocated memory in post_resource
-  free(delay_response);
+  send_local_response(data);
 }
 
 /**
- * Call back for the "POST" to the proxy device
+ * Call back for the "POST" from the cloud
+ * will invoke a POST to the local device
  *
  * @param request the request
- * @param interfaces The interfaces for the GET call
+ * @param interfaces The interfaces for the POST call
  * @param user_data the user data supplied with the callback
  */
 STATIC void
@@ -1382,40 +1436,30 @@ post_resource(oc_request_t *request, oc_interface_mask_t interfaces,
   OC_PRINTF("     REQUEST data: \n");
   print_rep(request->request_payload, false);
 
-  oc_separate_response_t *delay_response =
-    malloc(sizeof(oc_separate_response_t));
-  if (delay_response == NULL) {
-    OC_PRINTF("ERROR: Could not allocate delayed response\n");
-    oc_send_response(request, OC_STATUS_INTERNAL_SERVER_ERROR);
-    return;
-  }
-  memset(delay_response, 0, sizeof(oc_separate_response_t));
-  oc_set_separate_response_buffer(delay_response);
-  oc_indicate_separate_response(request, delay_response);
-
   oc_endpoint_t *local_server = is_udn_listed(local_udn);
   if (local_server == NULL) {
     OC_PRINTF("ERROR: Could not find local server endpoint\n");
-    oc_send_separate_response(delay_response, OC_STATUS_NOT_FOUND);
-    free(delay_response);
+    oc_send_response(request, OC_STATUS_NOT_FOUND);
+    return;
+  }
+
+  proxy_response_t *delay_response = new_proxy_response(request);
+  if (delay_response == NULL) {
     return;
   }
   if (!oc_init_post(local_url, local_server, query_as_string,
                     &post_local_resource_response, LOW_QOS, delay_response)) {
     OC_PRINTF("ERROR: Could not init POST request\n");
-    oc_send_separate_response(delay_response, OC_STATUS_INTERNAL_SERVER_ERROR);
-    free(delay_response);
+    send_proxy_error(delay_response, OC_STATUS_INTERNAL_SERVER_ERROR);
     return;
   }
   // copy over the data
   oc_rep_encode_raw(payload, len);
   if (!oc_do_post()) {
     OC_PRINTF("ERROR: Could not send POST request\n");
-    oc_send_separate_response(delay_response, OC_STATUS_INTERNAL_SERVER_ERROR);
-    free(delay_response);
+    send_proxy_error(delay_response, OC_STATUS_INTERNAL_SERVER_ERROR);
     return;
   }
-  OC_PRINTF("Sent POST request\n");
   OC_PRINTF("       DISPATCHED\n");
 }
 
@@ -1431,26 +1475,7 @@ delete_local_resource_response(oc_client_response_t *data)
   OC_PRINTF(" <== delete_local_resource_response: \n");
   OC_PRINTF(" RESPONSE: ");
   print_rep(data->payload, false);
-
-  oc_separate_response_t *delay_response =
-    (oc_separate_response_t *)data->user_data;
-  if (delay_response == NULL) {
-    return;
-  }
-  size_t max_payload = get_separate_response_buffer_size();
-  if (data->_payload_len > max_payload) {
-    OC_PRINTF("ERROR: payload too large for separate response buffer\n");
-    oc_send_separate_response(delay_response,
-                              OC_STATUS_REQUEST_ENTITY_TOO_LARGE);
-    free(delay_response);
-    return;
-  }
-  memcpy(delay_response->buffer, data->_payload, (int)data->_payload_len);
-  delay_response->len = data->_payload_len;
-  oc_send_separate_response(delay_response, data->code);
-
-  // delete the allocated memory in delete_resource
-  free(delay_response);
+  send_local_response(data);
 }
 
 /**
@@ -1458,7 +1483,7 @@ delete_local_resource_response(oc_client_response_t *data)
  * will invoke a DELETE to the local device
  *
  * @param request the request
- * @param interfaces The interfaces for the GET call
+ * @param interfaces The interfaces for the DELETE call
  * @param user_data the user data supplied with the callback
  */
 STATIC void
@@ -1506,28 +1531,21 @@ delete_resource(oc_request_t *request, oc_interface_mask_t interfaces,
     OC_PRINTF("      query    : %s\n", query_as_string);
   }
 
-  oc_separate_response_t *delay_response =
-    malloc(sizeof(oc_separate_response_t));
-  if (delay_response == NULL) {
-    OC_PRINTF("ERROR: Could not allocate delayed response\n");
-    oc_send_response(request, OC_STATUS_INTERNAL_SERVER_ERROR);
-    return;
-  }
-  memset(delay_response, 0, sizeof(oc_separate_response_t));
-  oc_set_separate_response_buffer(delay_response);
-  oc_indicate_separate_response(request, delay_response);
   oc_endpoint_t *local_server = is_udn_listed(local_udn);
   if (local_server == NULL) {
     OC_PRINTF("ERROR: Could not find local server endpoint\n");
-    oc_send_separate_response(delay_response, OC_STATUS_NOT_FOUND);
-    free(delay_response);
+    oc_send_response(request, OC_STATUS_NOT_FOUND);
+    return;
+  }
+
+  proxy_response_t *delay_response = new_proxy_response(request);
+  if (delay_response == NULL) {
     return;
   }
   if (!oc_do_delete(local_url, local_server, query_as_string,
                     &delete_local_resource_response, LOW_QOS, delay_response)) {
     OC_PRINTF("ERROR: Could not send DELETE request\n");
-    oc_send_separate_response(delay_response, OC_STATUS_INTERNAL_SERVER_ERROR);
-    free(delay_response);
+    send_proxy_error(delay_response, OC_STATUS_INTERNAL_SERVER_ERROR);
     return;
   }
   OC_PRINTF("       DISPATCHED\n");
@@ -1779,6 +1797,9 @@ doxm_discovery_cb(oc_client_response_t *response)
 void
 issue_requests(char *current_udn)
 {
+  if (current_udn == NULL) {
+    return;
+  }
 #ifdef OC_DOXM_UUID_FILTER
   char query[12 + OC_UUID_LEN] = { 0 };
   int query_len = snprintf(query, sizeof(query), "deviceuuid=%s", current_udn);
