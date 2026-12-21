@@ -777,6 +777,8 @@ unregister_resources(const char *di, int len)
 
   res = find_resource(di, len);
   while (res != NULL) {
+    // unpublish the resource from the cloud before it is freed
+    oc_cloud_delete_resource(res);
     // delete the resource
     oc_ri_delete_resource(res);
     // get a next one if exist
@@ -1614,7 +1616,6 @@ discovery(const char *anchor, const char *uri, oc_string_array_t types,
   OC_PRINTF("     -- (a) '%s' (uri) '%s'\n", anchor, uri);
 
   size_t uri_len = strlen(uri);
-  uri_len = (uri_len >= MAX_URI_LENGTH) ? MAX_URI_LENGTH - 1 : uri_len;
 
   int nr_resource_types = (int)oc_string_array_get_allocated_size(types);
   for (int i = 0; i < nr_resource_types; i++) {
@@ -1692,6 +1693,11 @@ discovery(const char *anchor, const char *uri, oc_string_array_t types,
       }
     } /* ep is NULL */
 
+    if (uri_len >= MAX_URI_LENGTH) {
+      // a truncated path would be registered for a different resource
+      OC_PRINTF("   discovery: Skipping oversized path (uri=%zu)\n", uri_len);
+      continue;
+    }
     char url[MAX_URI_LENGTH];
     // make uri as url NULL terminated
     memcpy(url, uri, uri_len);
