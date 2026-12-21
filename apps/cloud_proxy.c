@@ -205,7 +205,6 @@ static CRITICAL_SECTION g_cs;   /**< event loop variable */
 
 #define MAX_STRING 30         /**< max size of the strings. */
 #define MAX_PAYLOAD_STRING 65 /**< max size strings in the payload */
-#define MAX_ARRAY 10          /**< max size of the array */
 /* Note: Magic numbers are derived from the resource definition, either from the
  * example or the definition.*/
 
@@ -431,8 +430,7 @@ find_empty_slot(void)
 {
   OC_PRINTF("  find_empty_slot: Finding empty slot \n");
 
-  // the d2dserverlist lookups and responses use the first MAX_ARRAY entries
-  for (int i = 0; i < MAX_ARRAY; i++) {
+  for (int i = 0; i < MAX_DISCOVERED_SERVER; i++) {
     if (strcmp(g_d2dserverlist_d2dserverlist[i].di, "") == 0) {
       return i;
     }
@@ -629,7 +627,7 @@ get_d2dserverlist(oc_request_t *request, oc_interface_mask_t interfaces,
               g_d2dserverlist_RESOURCE_PROPERTY_NAME_d2dserverlist);
     oc_rep_set_key(oc_rep_object(root), "dis");
     oc_rep_begin_array(oc_rep_object(root), dis);
-    for (int i = 0; i < MAX_ARRAY; i++) {
+    for (int i = 0; i < MAX_DISCOVERED_SERVER; i++) {
       if (strlen(g_d2dserverlist_d2dserverlist[i].di) > 0) {
         oc_rep_add_text_string(dis, g_d2dserverlist_d2dserverlist[i].di);
       }
@@ -644,7 +642,7 @@ get_d2dserverlist(oc_request_t *request, oc_interface_mask_t interfaces,
               g_d2dserverlist_RESOURCE_PROPERTY_NAME_d2dserverlist);
     oc_rep_set_key(oc_rep_object(root), "dis");
     oc_rep_begin_array(oc_rep_object(root), dis);
-    for (int i = 0; i < MAX_ARRAY; i++) {
+    for (int i = 0; i < MAX_DISCOVERED_SERVER; i++) {
       if (strlen(g_d2dserverlist_d2dserverlist[i].di) > 0) {
         oc_rep_add_text_string(dis, g_d2dserverlist_d2dserverlist[i].di);
       }
@@ -676,7 +674,7 @@ if_di_exist(const char *di, int di_len)
     return false;
   }
 
-  for (int i = 0; i < MAX_ARRAY; i++) {
+  for (int i = 0; i < MAX_DISCOVERED_SERVER; i++) {
     size_t stored_len = strlen(g_d2dserverlist_d2dserverlist[i].di);
     if (stored_len == (size_t)di_len &&
         strncmp(g_d2dserverlist_d2dserverlist[i].di, di, (size_t)di_len) == 0) {
@@ -693,7 +691,7 @@ find_di_index(const char *di, int di_len)
     return -1;
   }
 
-  for (int i = 0; i < MAX_ARRAY; i++) {
+  for (int i = 0; i < MAX_DISCOVERED_SERVER; i++) {
     size_t stored_len = strlen(g_d2dserverlist_d2dserverlist[i].di);
     if (stored_len == (size_t)di_len &&
         strncmp(g_d2dserverlist_d2dserverlist[i].di, di, (size_t)di_len) == 0) {
@@ -718,7 +716,7 @@ remove_di(const char *di, int len)
     return false;
   }
 
-  for (int i = 0; i < MAX_ARRAY; i++) {
+  for (int i = 0; i < MAX_DISCOVERED_SERVER; i++) {
     OC_PRINTF("   %s %.*s ", g_d2dserverlist_d2dserverlist[i].di, len, di);
     size_t stored_len = strlen(g_d2dserverlist_d2dserverlist[i].di);
     if (stored_len == (size_t)len &&
@@ -887,7 +885,7 @@ post_d2dserverlist(oc_request_t *request, oc_interface_mask_t interfaces,
 
     oc_rep_set_key(oc_rep_object(root), "dis");
     oc_rep_begin_array(oc_rep_object(root), dis);
-    for (int i = 0; i < MAX_ARRAY; i++) {
+    for (int i = 0; i < MAX_DISCOVERED_SERVER; i++) {
       if (strlen(g_d2dserverlist_d2dserverlist[i].di) > 0) {
         oc_rep_add_text_string(dis, g_d2dserverlist_d2dserverlist[i].di);
         OC_PRINTF("      DI: '%s'\n", g_d2dserverlist_d2dserverlist[i].di);
@@ -1722,6 +1720,13 @@ discovery(const char *anchor, const char *uri, oc_string_array_t types,
     udn_url[udn_url_offset] = '\0';
 
     if (is_added_current_device) {
+      int ep_index = is_udn_listed_index(this_udn);
+      if (ep_index < 0 || discovered_server[ep_index] == NULL) {
+        // without a stored endpoint the proxy cannot forward requests
+        OC_PRINTF("   discovery: No endpoint for '%s', not registering\n",
+                  this_udn);
+        continue;
+      }
       OC_PRINTF("   discovery: Register Resource with local path \"%s\"\n",
                 udn_url);
       oc_resource_t *new_resource =
@@ -1789,11 +1794,17 @@ discovery(const char *anchor, const char *uri, oc_string_array_t types,
       // device
       oc_resource_set_discoverable(new_resource, false);
       // add the resource to the device
-      bool add_err = oc_add_resource(new_resource);
+      if (!oc_add_resource(new_resource)) {
+        // e.g. the path is already registered; do not publish an object the
+        // proxy does not serve
+        OC_PRINTF("   discovery: cannot add resource '%s'\n", udn_url);
+        oc_delete_resource(new_resource);
+        continue;
+      }
       // add the resource to the cloud
       int retval = oc_cloud_add_resource(new_resource);
-      OC_PRINTF("   discovery ADDED resource '%s' to cloud : %d\n",
-                (char *)btoa(add_err), retval);
+      OC_PRINTF("   discovery ADDED resource '%s' to cloud : %d\n", udn_url,
+                retval);
 
     } /* adding current device, e.g. add the resource to the cloud RD */
   } /* if loop */
