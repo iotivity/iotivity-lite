@@ -744,6 +744,12 @@ TEST_F(TestCoreResourceAddDevice, AddDevice)
   EXPECT_TRUE(oc_swupdate_action_is_scheduled(kDevice1ID));
   EXPECT_FALSE(oc_swupdate_action_is_scheduled(device));
   EXPECT_NE(nullptr, oc_core_get_resource_by_index(OCF_SW_UPDATE, device));
+  // the timed callbacks of the new device are independent of the others
+  oc_swupdate_action_schedule(device, oc_clock_time() + 3600 * OC_CLOCK_SECOND);
+  EXPECT_TRUE(oc_swupdate_action_is_scheduled(device));
+  oc_swupdate_clear(oc_swupdate_get(device));
+  EXPECT_FALSE(oc_swupdate_action_is_scheduled(device));
+  EXPECT_TRUE(oc_swupdate_action_is_scheduled(kDevice1ID));
 #endif /* OC_SOFTWARE_UPDATE */
 
 #ifdef OC_SECURITY

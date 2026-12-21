@@ -371,11 +371,13 @@ oc_core_device_array_grow(void *array, size_t item_size, size_t count,
   if (count > SIZE_MAX / item_size) {
     oc_abort("Device array size overflow");
   }
+  // the old pointer is invalid after realloc, so compare its value
+  uintptr_t old_address = (uintptr_t)array;
   uint8_t *items = (uint8_t *)realloc(array, count * item_size);
   if (items == NULL) {
     oc_abort("Insufficient memory");
   }
-  if (on_moved != NULL && items != (uint8_t *)array) {
+  if (on_moved != NULL && (uintptr_t)items != old_address) {
     for (size_t i = 0; i < count - 1; ++i) {
       on_moved(items + (i * item_size));
     }
