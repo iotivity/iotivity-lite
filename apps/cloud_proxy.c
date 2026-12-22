@@ -424,9 +424,15 @@ list_udn(void)
 /**
  * check that the value is a UUID in the canonical form
  * ^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$
+ * and store it in lowercase, the form of the UDNs from discovery
+ *
+ * @param value the value, not null terminated
+ * @param len the length of the value
+ * @param out buffer of OC_UUID_LEN for the null terminated lowercase UUID
+ * @return true if the value is a UUID
  */
 STATIC bool
-is_canonical_uuid(const char *value, int len)
+normalize_uuid(const char *value, int len, char *out)
 {
   if (value == NULL || len != OC_UUID_LEN - 1) {
     return false;
@@ -436,12 +442,12 @@ is_canonical_uuid(const char *value, int len)
       if (value[i] != '-') {
         return false;
       }
-      continue;
-    }
-    if (!isxdigit((unsigned char)value[i])) {
+    } else if (!isxdigit((unsigned char)value[i])) {
       return false;
     }
+    out[i] = (char)tolower((unsigned char)value[i]);
   }
+  out[len] = '\0';
   return true;
 }
 
@@ -681,6 +687,12 @@ get_d2dserverlist(oc_request_t *request, oc_interface_mask_t interfaces,
   }
   oc_rep_end_root_object();
 
+  if (oc_rep_get_cbor_errno() != CborNoError) {
+    // e.g. the list does not fit the response buffer
+    OC_PRINTF("ERROR: cannot encode d2dserverlist\n");
+    oc_send_response(request, OC_STATUS_INTERNAL_SERVER_ERROR);
+    return;
+  }
   oc_send_response(request, OC_STATUS_OK);
   OC_PRINTF("-- End get_d2dserverlist\n");
 }
@@ -858,12 +870,14 @@ post_d2dserverlist(oc_request_t *request, oc_interface_mask_t interfaces,
     oc_get_query_value_v1(request, "di", CHAR_ARRAY_LEN("di"), &_di);
   if (_di_len != -1) {
     // the di is matched against the resource paths, accept only a device ID
-    if (!is_canonical_uuid(_di, _di_len)) {
+    char di_buf[OC_UUID_LEN];
+    if (!normalize_uuid(_di, _di_len, di_buf)) {
       OC_PRINTF(" invalid di (%.*s)\n", _di_len > 0 ? _di_len : 0,
                 _di != NULL ? _di : "");
       oc_send_response(request, OC_STATUS_BAD_OPTION);
       return;
     }
+    _di = di_buf;
 
     OC_PRINTF("  query value 'di': %.*s\n", _di_len, _di);
     if (if_di_exist(_di, _di_len) == false) {
@@ -918,7 +932,13 @@ post_d2dserverlist(oc_request_t *request, oc_interface_mask_t interfaces,
     oc_rep_end_array(oc_rep_object(root), dis);
     oc_rep_end_root_object();
     if (stored == true) {
-      oc_send_response(request, OC_STATUS_CHANGED);
+      if (oc_rep_get_cbor_errno() != CborNoError) {
+        // e.g. the list does not fit the response buffer, the di is stored
+        OC_PRINTF("ERROR: cannot encode d2dserverlist\n");
+        oc_send_response(request, OC_STATUS_INTERNAL_SERVER_ERROR);
+      } else {
+        oc_send_response(request, OC_STATUS_CHANGED);
+      }
 
       /* do a new discovery so that the new device will be added */
       if (should_issue_discovery && stored_index >= 0) {
@@ -961,12 +981,14 @@ delete_d2dserverlist(oc_request_t *request, oc_interface_mask_t interfaces,
   int _di_len =
     oc_get_query_value_v1(request, "di", CHAR_ARRAY_LEN("di"), &_di);
   if (_di_len != -1) {
-    if (!is_canonical_uuid(_di, _di_len)) {
+    char di_buf[OC_UUID_LEN];
+    if (!normalize_uuid(_di, _di_len, di_buf)) {
       OC_PRINTF(" invalid di (%.*s)\n", _di_len > 0 ? _di_len : 0,
                 _di != NULL ? _di : "");
       oc_send_response(request, OC_STATUS_BAD_OPTION);
       return;
     }
+    _di = di_buf;
 
     /* TODO: use the query value to tailer the response*/
     OC_PRINTF(" query value 'di': %.*s\n", _di_len, _di);
@@ -1201,12 +1223,15 @@ is_vertical(char *resource_type)
 typedef struct proxy_response_t
 {
   oc_separate_response_t response;
-  oc_status_t error_code; ///< response code of an error found in the handler
 } proxy_response_t;
 
 /**
  * Allocates the separate response of the request; responds with an error if
  * the allocation fails.
+ *
+ * The separate response is indicated only after the request to the local
+ * device is dispatched (see accept_proxy_response), so a dispatch failure
+ * can be answered directly.
  *
  * @param request the request from the cloud
  * @return the separate response or NULL
@@ -1219,41 +1244,36 @@ new_proxy_response(oc_request_t *request)
   if (delay_response == NULL) {
     OC_PRINTF("ERROR: Could not allocate delayed response\n");
     oc_send_response(request, OC_STATUS_INTERNAL_SERVER_ERROR);
-    return NULL;
   }
-  oc_set_separate_response_buffer(&delay_response->response);
-  oc_indicate_separate_response(request, &delay_response->response);
   return delay_response;
 }
 
-STATIC oc_event_callback_retval_t
-send_proxy_error_async(void *data)
+/**
+ * The request to the local device was dispatched, the response of the local
+ * device is sent as the separate response.
+ *
+ * @param request the request from the cloud
+ * @param delay_response the separate response
+ */
+STATIC void
+accept_proxy_response(oc_request_t *request, proxy_response_t *delay_response)
 {
-  proxy_response_t *delay_response = (proxy_response_t *)data;
-  if (delay_response->response.active) {
-    // no payload
-    oc_set_separate_response_buffer(&delay_response->response);
-  }
-  oc_send_separate_response(&delay_response->response,
-                            delay_response->error_code);
-  free(delay_response);
-  return OC_EVENT_DONE;
+  oc_set_separate_response_buffer(&delay_response->response);
+  oc_indicate_separate_response(request, &delay_response->response);
 }
 
 /**
- * Responds to the request with an error and frees the separate response.
+ * The request to the local device could not be dispatched, responds with an
+ * error and frees the separate response.
  *
- * The stack accepts the separate response only after the request handler
- * returns, so the error is sent from a delayed callback.
- *
- * @param delay_response the separate response
- * @param error_code the response code
+ * @param request the request from the cloud
+ * @param delay_response the separate response, not indicated
  */
 STATIC void
-send_proxy_error(proxy_response_t *delay_response, oc_status_t error_code)
+reject_proxy_response(oc_request_t *request, proxy_response_t *delay_response)
 {
-  delay_response->error_code = error_code;
-  oc_set_delayed_callback(delay_response, send_proxy_error_async, 0);
+  free(delay_response);
+  oc_send_response(request, OC_STATUS_INTERNAL_SERVER_ERROR);
 }
 
 /**
@@ -1379,9 +1399,10 @@ get_resource(oc_request_t *request, oc_interface_mask_t interfaces,
   if (!oc_do_get(local_url, local_server, query_as_string,
                  &get_local_resource_response, LOW_QOS, delay_response)) {
     OC_PRINTF("ERROR: Could not send GET request\n");
-    send_proxy_error(delay_response, OC_STATUS_INTERNAL_SERVER_ERROR);
+    reject_proxy_response(request, delay_response);
     return;
   }
+  accept_proxy_response(request, delay_response);
   OC_PRINTF("       DISPATCHED\n");
 }
 
@@ -1477,16 +1498,17 @@ post_resource(oc_request_t *request, oc_interface_mask_t interfaces,
   if (!oc_init_post(local_url, local_server, query_as_string,
                     &post_local_resource_response, LOW_QOS, delay_response)) {
     OC_PRINTF("ERROR: Could not init POST request\n");
-    send_proxy_error(delay_response, OC_STATUS_INTERNAL_SERVER_ERROR);
+    reject_proxy_response(request, delay_response);
     return;
   }
   // copy over the data
   oc_rep_encode_raw(payload, len);
   if (!oc_do_post()) {
     OC_PRINTF("ERROR: Could not send POST request\n");
-    send_proxy_error(delay_response, OC_STATUS_INTERNAL_SERVER_ERROR);
+    reject_proxy_response(request, delay_response);
     return;
   }
+  accept_proxy_response(request, delay_response);
   OC_PRINTF("       DISPATCHED\n");
 }
 
@@ -1572,9 +1594,10 @@ delete_resource(oc_request_t *request, oc_interface_mask_t interfaces,
   if (!oc_do_delete(local_url, local_server, query_as_string,
                     &delete_local_resource_response, LOW_QOS, delay_response)) {
     OC_PRINTF("ERROR: Could not send DELETE request\n");
-    send_proxy_error(delay_response, OC_STATUS_INTERNAL_SERVER_ERROR);
+    reject_proxy_response(request, delay_response);
     return;
   }
+  accept_proxy_response(request, delay_response);
   OC_PRINTF("       DISPATCHED\n");
 }
 
