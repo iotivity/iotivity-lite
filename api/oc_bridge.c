@@ -24,6 +24,7 @@
 
 #include "api/oc_bridge_internal.h"
 #include "api/oc_core_res_internal.h"
+#include "api/oc_introspection_internal.h"
 #include "api/oc_server_api_internal.h"
 #include "api/oc_storage_internal.h"
 #include "api/oc_vod_map_internal.h"
@@ -35,8 +36,26 @@
 #include "util/oc_list.h"
 #include "util/oc_macros_internal.h"
 
+#ifdef OC_CLOUD
+#include "api/cloud/oc_cloud_store_internal.h"
+#endif /* OC_CLOUD */
+
+#ifdef OC_HAS_FEATURE_ETAG
+#include "api/oc_etag_internal.h"
+#endif /* OC_HAS_FEATURE_ETAG */
+
+#ifdef OC_SOFTWARE_UPDATE
+#include "api/oc_swupdate_internal.h"
+#endif /* OC_SOFTWARE_UPDATE */
+
 #ifdef OC_SECURITY
+#include "security/oc_acl_internal.h"
+#include "security/oc_ael_internal.h"
+#include "security/oc_cred_internal.h"
 #include "security/oc_doxm_internal.h"
+#include "security/oc_pstat_internal.h"
+#include "security/oc_sdi_internal.h"
+#include "security/oc_sp_internal.h"
 #include "security/oc_u_ids_internal.h"
 #endif /* OC_SECURITY */
 
@@ -612,6 +631,36 @@ oc_bridge_remove_virtual_device(size_t device_index)
   return 0;
 }
 
+static void
+bridge_vod_clear_storage(size_t device_index)
+{
+  static const char *const stores[] = {
+#ifdef OC_SECURITY
+    "doxm",
+    OCF_SEC_U_IDS_STORE_NAME,
+    OCF_SEC_PSTAT_STORE_NAME,
+    OCF_SEC_CRED_STORE_NAME,
+    OCF_SEC_ACL_STORE_NAME,
+    OCF_SEC_SP_STORE_NAME,
+    OCF_SEC_AEL_STORE_NAME,
+    OCF_SEC_SDI_STORE_NAME,
+#endif /* OC_SECURITY */
+#ifdef OC_SOFTWARE_UPDATE
+    OCF_SW_UPDATE_STORE_NAME,
+#endif /* OC_SOFTWARE_UPDATE */
+#ifdef OC_HAS_FEATURE_ETAG
+    OC_ETAG_STORE_NAME,
+#endif /* OC_HAS_FEATURE_ETAG */
+#ifdef OC_CLOUD
+    OC_CLOUD_STORE_NAME,
+#endif /* OC_CLOUD */
+    OC_INTROSPECTION_WK_STORE_NAME,
+  };
+  for (size_t i = 0; i < OC_ARRAY_SIZE(stores); ++i) {
+    oc_storage_data_clear(stores[i], device_index);
+  }
+}
+
 int
 oc_bridge_delete_virtual_device(size_t device_index)
 {
@@ -619,19 +668,24 @@ oc_bridge_delete_virtual_device(size_t device_index)
     OC_ERR("oc_bridge: device(%zu) is not a VOD", device_index);
     return -1;
   }
+  const oc_uuid_t *di_ptr = oc_core_get_device_id(device_index);
+  if (di_ptr == NULL) {
+    OC_ERR("oc_bridge: device(%zu) has no device id", device_index);
+    return -1;
+  }
+  oc_uuid_t di = *di_ptr;
   oc_virtual_device_t *vod = oc_vod_map_get_mapping_entry(device_index);
   vod->is_vod_online = false;
   bridge_vod_disconnect(vod);
 
-  oc_uuid_t di = *oc_core_get_device_id(device_index);
 #ifdef OC_SECURITY
-  // reset the stored security data, the VOD becomes unowned (and it is
-  // removed from the vods list by the ownership callback)
+  // reset the security data, the VOD becomes unowned (and it is removed from
+  // the vods list by the ownership callback)
   oc_reset_device(device_index);
-  // a new device at the same index gets new identifiers
-  oc_storage_data_clear(OCF_SEC_U_IDS_STORE_NAME, device_index);
 #endif /* OC_SECURITY */
   vods_remove_vod(&di);
+  // a new device at the same index must not inherit the stored data
+  bridge_vod_clear_storage(device_index);
 
   oc_core_remove_device_at_index(device_index);
   oc_vod_map_remove_mapping_entry(device_index);

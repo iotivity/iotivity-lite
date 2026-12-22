@@ -22,6 +22,7 @@
 #ifdef OC_HAS_FEATURE_BRIDGE
 
 #include "api/oc_core_res_internal.h"
+#include "api/oc_storage_internal.h"
 #include "api/oc_vod_map_internal.h"
 #include "oc_core_res.h"
 #include "tests/gtest/Device.h"
@@ -29,6 +30,7 @@
 
 #include <gtest/gtest.h>
 
+#include <cstring>
 #include <string>
 
 static constexpr size_t kBridgeDeviceID{ 0 };
@@ -170,6 +172,64 @@ TEST_F(TestVodMap, Load)
   EXPECT_EQ(nullptr, oc_vod_map_get_mapping_list());
   oc_vod_map_init(kBridgeDeviceID);
   EXPECT_EQ(nullptr, oc_vod_map_get_mapping_list());
+}
+
+static int
+encodeInvalidEntries(size_t, const void *)
+{
+  struct Entry
+  {
+    const char *id;
+    const char *econame;
+    int64_t index;
+  };
+  const Entry entries[] = {
+    { "vod1", "Zigbee", 1 },
+    // invalid econame
+    { "vod2", "ABC", 2 },
+    // the same VOD with another index
+    { "vod1", "Zigbee", 3 },
+    // the index of another VOD
+    { "vod4", "BLE", 1 },
+    // the index of the bridge
+    { "vod5", "BLE", static_cast<int64_t>(kBridgeDeviceID) },
+    { "vod6", "BLE", 4 },
+  };
+  oc_rep_start_root_object();
+  oc_rep_open_array(root, vods);
+  for (const auto &entry : entries) {
+    oc_rep_object_array_begin_item(vods);
+    oc_rep_set_byte_string(vods, vod_id,
+                           reinterpret_cast<const uint8_t *>(entry.id),
+                           strlen(entry.id));
+    oc_rep_set_text_string(vods, econame, entry.econame);
+    oc_rep_set_int(vods, index, entry.index);
+    oc_rep_object_array_end_item(vods);
+  }
+  oc_rep_close_array(root, vods);
+  oc_rep_end_root_object();
+  return oc_rep_get_cbor_errno();
+}
+
+TEST_F(TestVodMap, LoadInvalidEntries)
+{
+  oc_vod_map_free();
+  ASSERT_LT(0, oc_storage_data_save(OC_VOD_MAP_STORE_NAME, kBridgeDeviceID,
+                                    encodeInvalidEntries, nullptr));
+  oc_vod_map_init(kBridgeDeviceID);
+
+  // only the valid entries are loaded
+  EXPECT_EQ(1, Get("vod1", "Zigbee"));
+  EXPECT_EQ(0, Get("vod2", "ABC"));
+  EXPECT_EQ(0, Get("vod4", "BLE"));
+  EXPECT_EQ(0, Get("vod5", "BLE"));
+  EXPECT_EQ(4, Get("vod6", "BLE"));
+  size_t count = 0;
+  for (const oc_virtual_device_t *v = oc_vod_map_get_mapping_list();
+       v != nullptr; v = v->next) {
+    ++count;
+  }
+  EXPECT_EQ(2, count);
 }
 
 #endif /* OC_STORAGE */
