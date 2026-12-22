@@ -1,0 +1,357 @@
+/******************************************************************
+ *
+ * Copyright 2023 ETRI Joo-Chul Kevin Lee (rune@etri.re.kr)
+ * Copyright (c) 2026 plgd.dev s.r.o.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ ******************************************************************/
+
+#include "util/oc_features.h"
+
+#ifdef OC_HAS_FEATURE_BRIDGE
+
+#include "api/oc_bridge_internal.h"
+#include "api/oc_core_res_internal.h"
+#include "api/oc_vod_map_internal.h"
+#include "oc_api.h"
+#include "oc_bridge.h"
+#include "oc_core_res.h"
+#include "port/oc_connectivity.h"
+#include "tests/gtest/Device.h"
+#include "tests/gtest/Storage.h"
+
+#ifdef OC_SECURITY
+#include "oc_store.h"
+#include "security/oc_doxm_internal.h"
+#include "security/oc_pstat_internal.h"
+#endif /* OC_SECURITY */
+
+#include <gtest/gtest.h>
+
+#include <chrono>
+#include <string>
+
+using namespace std::chrono_literals;
+
+static constexpr size_t kBridgeDeviceID{ 0 };
+static const std::string kBridgeName{ "Bridge" };
+static const std::string kVODlistURI{ "/bridge/vodlist" };
+
+struct VOD
+{
+  std::string id;
+  std::string econame;
+  std::string name;
+};
+
+static const VOD kVOD1{ "vod1", "Zigbee", "Light 1" };
+static const VOD kVOD2{ "vod2", "BLE", "Light 2" };
+
+class TestBridge : public testing::Test {
+public:
+  static void SetUpTestCase()
+  {
+#ifdef OC_STORAGE
+    ASSERT_EQ(0, oc::TestStorage.Config());
+#endif /* OC_STORAGE */
+  }
+
+  static void TearDownTestCase()
+  {
+#ifdef OC_STORAGE
+    ASSERT_EQ(0, oc::TestStorage.Clear());
+#endif /* OC_STORAGE */
+  }
+
+  static int AddBridge()
+  {
+    return oc_bridge_add_bridge_device(kBridgeName.c_str(), "ocf.2.2.7",
+                                       "ocf.res.1.3.0", nullptr, nullptr);
+  }
+
+  static void StartBridge()
+  {
+    oc::TestDevice::SetAddDevices(AddBridge);
+    ASSERT_TRUE(oc::TestDevice::StartServer());
+  }
+
+  void SetUp() override { StartBridge(); }
+
+  void TearDown() override
+  {
+    oc::TestDevice::StopServer();
+#ifdef OC_STORAGE
+    ASSERT_EQ(0, oc::TestStorage.Clear());
+    ASSERT_EQ(0, oc::TestStorage.Config());
+#endif /* OC_STORAGE */
+  }
+
+  static size_t AddVOD(const VOD &vod)
+  {
+    return oc_bridge_add_virtual_device(
+      reinterpret_cast<const uint8_t *>(vod.id.c_str()), vod.id.length(),
+      vod.econame.c_str(), "/oic/d", "oic.d.light", vod.name.c_str(),
+      "ocf.2.2.7", "ocf.res.1.3.0", nullptr, nullptr);
+  }
+
+  static size_t GetVODIndex(const VOD &vod)
+  {
+    return oc_bridge_get_virtual_device_index(
+      reinterpret_cast<const uint8_t *>(vod.id.c_str()), vod.id.length(),
+      vod.econame.c_str());
+  }
+
+  static bool IsConnected(size_t device)
+  {
+    return oc_connectivity_get_endpoints(device) != nullptr;
+  }
+
+  static size_t CountVods()
+  {
+    size_t count = 0;
+    for (const oc_vods_t *vod = oc_bridge_get_vod_list(); vod != nullptr;
+         vod = vod->next) {
+      ++count;
+    }
+    return count;
+  }
+
+#ifdef OC_SECURITY
+  // simulate the ownership change done by the onboarding tool
+  static void SetOwned(size_t device, bool owned)
+  {
+    oc_sec_doxm_t *doxm = oc_sec_get_doxm(device);
+    doxm->owned = owned;
+    oc_sec_get_pstat(device)->s = owned ? OC_DOS_RFNOP : OC_DOS_RFOTM;
+    oc_bridge_owned_changed(&doxm->deviceuuid, device, owned);
+    // the connectivity is updated asynchronously
+    oc::TestDevice::PoolEventsMsV1(50ms);
+  }
+#endif /* OC_SECURITY */
+};
+
+TEST_F(TestBridge, AddBridgeDevice)
+{
+  // only one bridge is supported
+  EXPECT_NE(0, AddBridge());
+
+  const oc_resource_t *res = oc_ri_get_app_resource_by_uri(
+    kVODlistURI.c_str(), kVODlistURI.length(), kBridgeDeviceID);
+  ASSERT_NE(nullptr, res);
+  ASSERT_EQ(1, oc_string_array_get_allocated_size(res->types));
+  EXPECT_STREQ("oic.r.vodlist", oc_string_array_get_item(res->types, 0));
+  EXPECT_EQ(OC_IF_R | OC_IF_BASELINE, res->interfaces);
+  EXPECT_EQ(OC_IF_R, res->default_interface);
+  EXPECT_NE(0, res->properties & OC_DISCOVERABLE);
+  EXPECT_NE(0, res->properties & OC_OBSERVABLE);
+#ifdef OC_SECURITY
+  // exposed only on secure endpoints
+  EXPECT_NE(0, res->properties & OC_SECURE);
+#endif /* OC_SECURITY */
+  EXPECT_EQ(nullptr, oc_bridge_get_vod_list());
+}
+
+TEST_F(TestBridge, AddVirtualDevice_F)
+{
+  // invalid econame
+  VOD vod = kVOD1;
+  vod.econame = "matter";
+  EXPECT_EQ(0, AddVOD(vod));
+  EXPECT_FALSE(oc_bridge_is_valid_econame(nullptr));
+  EXPECT_FALSE(oc_bridge_is_valid_econame("zigbee"));
+  // invalid virtual device id
+  EXPECT_EQ(0, oc_bridge_add_virtual_device(nullptr, 0, "BLE", "/oic/d",
+                                            "oic.d.light", "Light", "ocf.2.2.7",
+                                            "ocf.res.1.3.0", nullptr, nullptr));
+  // not a VOD
+  EXPECT_EQ(-1, oc_bridge_add_vod(kBridgeDeviceID));
+  EXPECT_EQ(-1, oc_bridge_remove_virtual_device(kBridgeDeviceID));
+  EXPECT_EQ(-1, oc_bridge_delete_virtual_device(kBridgeDeviceID));
+  EXPECT_EQ(-1, oc_bridge_delete_virtual_device(42));
+}
+
+TEST_F(TestBridge, AddVirtualDevice)
+{
+  size_t index1 = AddVOD(kVOD1);
+  ASSERT_NE(0, index1);
+  EXPECT_NE(kBridgeDeviceID, index1);
+  EXPECT_EQ(index1, GetVODIndex(kVOD1));
+  const oc_device_info_t *info = oc_core_get_device_info(index1);
+  ASSERT_NE(nullptr, info);
+  EXPECT_STREQ(kVOD1.name.c_str(), oc_string(info->name));
+  const oc_resource_t *d = oc_core_get_resource_by_index(OCF_D, index1);
+  ASSERT_NE(nullptr, d);
+  bool virtual_rt = false;
+  for (size_t i = 0; i < oc_string_array_get_allocated_size(d->types); ++i) {
+    virtual_rt =
+      virtual_rt ||
+      std::string(oc_string_array_get_item(d->types, i)) == "oic.d.virtual";
+  }
+  EXPECT_TRUE(virtual_rt);
+
+  const oc_virtual_device_t *vod = oc_bridge_get_vod_mapping_info(index1);
+  ASSERT_NE(nullptr, vod);
+  EXPECT_EQ(index1, vod->index);
+  EXPECT_STREQ(kVOD1.econame.c_str(), oc_string(vod->econame));
+  EXPECT_TRUE(vod->is_vod_online);
+
+  // the same bridged device gets the same index
+  EXPECT_EQ(index1, AddVOD(kVOD1));
+  size_t index2 = AddVOD(kVOD2);
+  ASSERT_NE(0, index2);
+  EXPECT_NE(index1, index2);
+  EXPECT_EQ(index2, GetVODIndex(kVOD2));
+}
+
+#ifdef OC_SECURITY
+
+TEST_F(TestBridge, UnownedBridge)
+{
+  // an unowned VOD is not accessible while the bridge is unowned
+  size_t index = AddVOD(kVOD1);
+  ASSERT_NE(0, index);
+  EXPECT_FALSE(IsConnected(index));
+  EXPECT_FALSE(oc_bridge_get_vod_mapping_info(index)->is_vod_connected);
+
+  // the bridge is owned, the unowned VOD is accessible
+  SetOwned(kBridgeDeviceID, true);
+  EXPECT_TRUE(IsConnected(index));
+  // a VOD added while the bridge is owned is accessible
+  size_t index2 = AddVOD(kVOD2);
+  ASSERT_NE(0, index2);
+  EXPECT_TRUE(IsConnected(index2));
+  // the VOD is owned
+  SetOwned(index2, true);
+  EXPECT_TRUE(IsConnected(index2));
+
+  // the bridge is unowned: the unowned VOD is disconnected, the owned VOD is
+  // not changed
+  SetOwned(kBridgeDeviceID, false);
+  EXPECT_FALSE(IsConnected(index));
+  EXPECT_EQ(OC_DOS_RFOTM, oc_sec_get_pstat(index)->s);
+  EXPECT_TRUE(IsConnected(index2));
+  EXPECT_TRUE(oc_is_owned_device(index2));
+  EXPECT_EQ(1, CountVods());
+}
+
+TEST_F(TestBridge, OwnedVOD)
+{
+  size_t index = AddVOD(kVOD1);
+  ASSERT_NE(0, index);
+  EXPECT_EQ(nullptr, oc_bridge_get_vod_list());
+
+  // the owned VOD is in the vods list
+  SetOwned(index, true);
+  EXPECT_TRUE(IsConnected(index));
+  ASSERT_EQ(1, CountVods());
+  const oc_vods_t *item = oc_bridge_get_vod_list();
+  EXPECT_TRUE(oc_uuid_is_equal(oc_sec_get_doxm(index)->deviceuuid, item->di));
+  EXPECT_STREQ(kVOD1.name.c_str(), oc_string(item->name));
+  EXPECT_STREQ(kVOD1.econame.c_str(), oc_string(item->econame));
+  EXPECT_EQ(item, oc_bridge_get_vod(item->di));
+  EXPECT_EQ(oc_bridge_get_vod_mapping_info(index),
+            oc_bridge_get_vod_mapping_info2(item));
+
+  // the offline VOD stays in the vods list
+  ASSERT_EQ(0, oc_bridge_remove_virtual_device(index));
+  EXPECT_FALSE(IsConnected(index));
+  EXPECT_FALSE(oc_bridge_get_vod_mapping_info(index)->is_vod_online);
+  EXPECT_EQ(1, CountVods());
+  ASSERT_EQ(0, oc_bridge_add_vod(index));
+  EXPECT_TRUE(IsConnected(index));
+  EXPECT_EQ(1, CountVods());
+
+  // the unowned VOD is removed from the vods list
+  SetOwned(index, false);
+  EXPECT_EQ(0, CountVods());
+  // the bridge is unowned, so the unowned VOD is not accessible
+  EXPECT_FALSE(IsConnected(index));
+}
+
+TEST_F(TestBridge, DeleteVirtualDevice)
+{
+  size_t index = AddVOD(kVOD1);
+  ASSERT_NE(0, index);
+  SetOwned(index, true);
+  ASSERT_EQ(1, CountVods());
+
+  ASSERT_EQ(0, oc_bridge_delete_virtual_device(index));
+  EXPECT_EQ(0, CountVods());
+  EXPECT_FALSE(IsConnected(index));
+  EXPECT_TRUE(oc_core_device_is_removed(index));
+  EXPECT_EQ(nullptr, oc_bridge_get_vod_mapping_info(index));
+  EXPECT_EQ(0, GetVODIndex(kVOD1));
+
+  // the index is reused by a new VOD, which is a new unowned device
+  size_t index2 = AddVOD(kVOD2);
+  EXPECT_EQ(index, index2);
+  EXPECT_FALSE(oc_is_owned_device(index2));
+  EXPECT_EQ(0, CountVods());
+}
+
+TEST_F(TestBridge, Restart)
+{
+  size_t index1 = AddVOD(kVOD1);
+  ASSERT_NE(0, index1);
+  size_t index2 = AddVOD(kVOD2);
+  ASSERT_NE(0, index2);
+  SetOwned(index2, true);
+  oc_sec_dump_doxm(index2);
+  oc_sec_dump_pstat(index2);
+  oc_uuid_t di2 = oc_sec_get_doxm(index2)->deviceuuid;
+  ASSERT_EQ(1, CountVods());
+
+  oc::TestDevice::StopServer();
+  StartBridge();
+
+  // the vods list contains the owned VOD even before it is added
+  ASSERT_EQ(1, CountVods());
+  EXPECT_TRUE(oc_uuid_is_equal(di2, oc_bridge_get_vod_list()->di));
+  EXPECT_EQ(0, GetVODIndex(kVOD2));
+
+  // the bridged devices get the same indexes (in any order), the stored data
+  // of the VODs are loaded
+  EXPECT_EQ(index2, AddVOD(kVOD2));
+  EXPECT_TRUE(oc_is_owned_device(index2));
+  EXPECT_TRUE(oc_uuid_is_equal(di2, oc_core_get_device_info(index2)->di));
+  EXPECT_TRUE(IsConnected(index2));
+  EXPECT_EQ(1, CountVods());
+  EXPECT_EQ(index1, AddVOD(kVOD1));
+  EXPECT_FALSE(oc_is_owned_device(index1));
+  EXPECT_FALSE(IsConnected(index1));
+}
+
+#else /* !OC_SECURITY */
+
+TEST_F(TestBridge, VirtualDevices)
+{
+  size_t index = AddVOD(kVOD1);
+  ASSERT_NE(0, index);
+  EXPECT_TRUE(IsConnected(index));
+  EXPECT_EQ(1, CountVods());
+
+  ASSERT_EQ(0, oc_bridge_remove_virtual_device(index));
+  EXPECT_FALSE(IsConnected(index));
+  EXPECT_EQ(1, CountVods());
+  ASSERT_EQ(0, oc_bridge_add_vod(index));
+  EXPECT_TRUE(IsConnected(index));
+
+  ASSERT_EQ(0, oc_bridge_delete_virtual_device(index));
+  EXPECT_EQ(0, CountVods());
+  EXPECT_TRUE(oc_core_device_is_removed(index));
+}
+
+#endif /* OC_SECURITY */
+
+#endif /* OC_HAS_FEATURE_BRIDGE */

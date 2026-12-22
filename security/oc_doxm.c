@@ -211,11 +211,21 @@ oc_sec_doxm_init(void)
 void
 oc_sec_doxm_init_at_index(size_t device_index)
 {
-  assert(device_index + 1 == oc_core_get_num_devices());
+  assert(device_index < oc_core_get_num_devices());
 #ifdef OC_DYNAMIC_ALLOCATION
-  g_doxm = (oc_sec_doxm_t *)oc_core_device_array_grow(
-    g_doxm, sizeof(oc_sec_doxm_t), device_index + 1, NULL);
+  // a removed device reuses its items
+  if (device_index + 1 == oc_core_get_num_devices()) {
+    g_doxm = (oc_sec_doxm_t *)oc_core_device_array_grow(
+      g_doxm, sizeof(oc_sec_doxm_t), device_index + 1, NULL);
+  }
 #endif /* OC_DYNAMIC_ALLOCATION */
+  memset(&g_doxm[device_index], 0, sizeof(oc_sec_doxm_t));
+}
+
+void
+oc_sec_doxm_deinit_at_index(size_t device_index)
+{
+  assert(device_index < oc_core_get_num_devices());
   memset(&g_doxm[device_index], 0, sizeof(oc_sec_doxm_t));
 }
 

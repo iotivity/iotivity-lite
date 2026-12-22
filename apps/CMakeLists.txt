@@ -2,8 +2,8 @@ project(iotivity-lite-apps)
 
 function(oc_add_app_executable)
     set(options)
-    set(oneValueArgs IDD TARGET)
-    set(multiValueArgs DEPENDENCIES SOURCES)
+    set(oneValueArgs TARGET)
+    set(multiValueArgs DEPENDENCIES IDD SOURCES)
     cmake_parse_arguments(OC_ADD_APP_EXECUTABLE "${options}" "${oneValueArgs}" "${multiValueArgs}" ${ARGN})
 
     add_executable(${OC_ADD_APP_EXECUTABLE_TARGET} ${OC_ADD_APP_EXECUTABLE_SOURCES})
@@ -25,11 +25,15 @@ function(oc_add_app_executable)
     )
 
     if(OC_IDD_API_ENABLED AND OC_ADD_APP_EXECUTABLE_IDD)
-        get_filename_component(OC_ADD_APP_EXECUTABLE_IDD_FILENAME ${OC_ADD_APP_EXECUTABLE_IDD} NAME)
+        set(OC_ADD_APP_EXECUTABLE_IDD_BYPRODUCTS)
+        foreach(idd IN LISTS OC_ADD_APP_EXECUTABLE_IDD)
+            get_filename_component(idd_filename ${idd} NAME)
+            list(APPEND OC_ADD_APP_EXECUTABLE_IDD_BYPRODUCTS ${PROJECT_BINARY_DIR}/${idd_filename})
+        endforeach()
         add_custom_target(${OC_ADD_APP_EXECUTABLE_TARGET}-idd
             COMMAND
                 ${CMAKE_COMMAND} -E copy ${OC_ADD_APP_EXECUTABLE_IDD} ${PROJECT_BINARY_DIR}
-            BYPRODUCTS ${PROJECT_BINARY_DIR}/${OC_ADD_APP_EXECUTABLE_IDD_FILENAME}
+            BYPRODUCTS ${OC_ADD_APP_EXECUTABLE_IDD_BYPRODUCTS}
         )
         add_dependencies(${OC_ADD_APP_EXECUTABLE_TARGET} ${OC_ADD_APP_EXECUTABLE_TARGET}-idd)
     endif()
@@ -216,6 +220,16 @@ if(UNIX)
             TARGET push_targetserver_multithread_linux
             SOURCES ${PROJECT_SOURCE_DIR}/push_targetserver_multithread_linux.c
             DEPENDENCIES client-server-static
+        )
+    endif()
+
+    if(OC_BRIDGE_ENABLED)
+        oc_add_app_executable(
+            TARGET dummy_bridge_linux
+            SOURCES ${PROJECT_SOURCE_DIR}/dummy_bridge_linux.c
+            DEPENDENCIES client-server-static
+            IDD ${PROJECT_SOURCE_DIR}/dummy_bridge_bridge_device_IDD.cbor
+                ${PROJECT_SOURCE_DIR}/dummy_bridge_virtual_light_IDD.cbor
         )
     endif()
 

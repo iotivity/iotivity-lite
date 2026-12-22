@@ -78,11 +78,23 @@ acl_on_moved(void *item)
 void
 oc_sec_acl_init_at_index(size_t device_index)
 {
-  assert(device_index + 1 == oc_core_get_num_devices());
+  assert(device_index < oc_core_get_num_devices());
 #ifdef OC_DYNAMIC_ALLOCATION
-  g_aclist = (oc_sec_acl_t *)oc_core_device_array_grow(
-    g_aclist, sizeof(oc_sec_acl_t), device_index + 1, acl_on_moved);
+  // a removed device reuses its items
+  if (device_index + 1 == oc_core_get_num_devices()) {
+    g_aclist = (oc_sec_acl_t *)oc_core_device_array_grow(
+      g_aclist, sizeof(oc_sec_acl_t), device_index + 1, acl_on_moved);
+  }
 #endif /* OC_DYNAMIC_ALLOCATION */
+  memset(&g_aclist[device_index], 0, sizeof(oc_sec_acl_t));
+  OC_LIST_STRUCT_INIT(&g_aclist[device_index], subjects);
+}
+
+void
+oc_sec_acl_deinit_at_index(size_t device_index)
+{
+  assert(device_index < oc_core_get_num_devices());
+  oc_sec_acl_clear(device_index, NULL, NULL);
   memset(&g_aclist[device_index], 0, sizeof(oc_sec_acl_t));
   OC_LIST_STRUCT_INIT(&g_aclist[device_index], subjects);
 }

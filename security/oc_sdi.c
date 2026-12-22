@@ -66,11 +66,22 @@ sec_sdi_free(oc_sec_sdi_t *sdi)
 void
 oc_sec_sdi_init_at_index(size_t device_index)
 {
-  assert(device_index + 1 == oc_core_get_num_devices());
+  assert(device_index < oc_core_get_num_devices());
 #ifdef OC_DYNAMIC_ALLOCATION
-  g_sdi = (oc_sec_sdi_t *)oc_core_device_array_grow(g_sdi, sizeof(oc_sec_sdi_t),
-                                                    device_index + 1, NULL);
+  // a removed device reuses its items
+  if (device_index + 1 == oc_core_get_num_devices()) {
+    g_sdi = (oc_sec_sdi_t *)oc_core_device_array_grow(
+      g_sdi, sizeof(oc_sec_sdi_t), device_index + 1, NULL);
+  }
 #endif /* OC_DYNAMIC_ALLOCATION */
+  memset(&g_sdi[device_index], 0, sizeof(oc_sec_sdi_t));
+}
+
+void
+oc_sec_sdi_deinit_at_index(size_t device_index)
+{
+  assert(device_index < oc_core_get_num_devices());
+  oc_sec_sdi_clear(&g_sdi[device_index]);
   memset(&g_sdi[device_index], 0, sizeof(oc_sec_sdi_t));
 }
 

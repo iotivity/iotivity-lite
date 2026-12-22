@@ -618,6 +618,9 @@ oc_core_1_1_discovery_handler(oc_request_t *request,
   case OC_IF_LL: {
     oc_rep_start_links_array();
     for (size_t device = 0; device < oc_core_get_num_devices(); device++) {
+      if (oc_core_device_is_removed(device)) {
+        continue;
+      }
       matches += process_oic_1_1_device_object(oc_rep_array(links), request,
                                                device, false);
     }
@@ -626,6 +629,9 @@ oc_core_1_1_discovery_handler(oc_request_t *request,
   case OC_IF_BASELINE: {
     oc_rep_start_links_array();
     for (size_t device = 0; device < oc_core_get_num_devices(); device++) {
+      if (oc_core_device_is_removed(device)) {
+        continue;
+      }
       matches += process_oic_1_1_device_object(oc_rep_array(links), request,
                                                device, true);
     }

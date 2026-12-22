@@ -1,0 +1,177 @@
+/******************************************************************
+ *
+ * Copyright 2023 ETRI Joo-Chul Kevin Lee (rune@etri.re.kr)
+ * Copyright (c) 2026 plgd.dev s.r.o.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ ******************************************************************/
+
+#include "util/oc_features.h"
+
+#ifdef OC_HAS_FEATURE_BRIDGE
+
+#include "api/oc_core_res_internal.h"
+#include "api/oc_vod_map_internal.h"
+#include "oc_core_res.h"
+#include "tests/gtest/Device.h"
+#include "tests/gtest/Storage.h"
+
+#include <gtest/gtest.h>
+
+#include <string>
+
+static constexpr size_t kBridgeDeviceID{ 0 };
+
+class TestVodMap : public testing::Test {
+public:
+  static void SetUpTestCase()
+  {
+#ifdef OC_STORAGE
+    ASSERT_EQ(0, oc::TestStorage.Config());
+#endif /* OC_STORAGE */
+  }
+
+  static void TearDownTestCase()
+  {
+#ifdef OC_STORAGE
+    ASSERT_EQ(0, oc::TestStorage.Clear());
+#endif /* OC_STORAGE */
+  }
+
+  void SetUp() override
+  {
+    ASSERT_TRUE(oc::TestDevice::StartServer());
+    oc_vod_map_init(kBridgeDeviceID);
+  }
+
+  void TearDown() override
+  {
+    oc_vod_map_free();
+    oc::TestDevice::StopServer();
+#ifdef OC_STORAGE
+    ASSERT_EQ(0, oc::TestStorage.Clear());
+    ASSERT_EQ(0, oc::TestStorage.Config());
+#endif /* OC_STORAGE */
+  }
+
+  static size_t Add(const std::string &id, const std::string &econame)
+  {
+    return oc_vod_map_add_mapping_entry(
+      reinterpret_cast<const uint8_t *>(id.c_str()), id.length(),
+      econame.c_str());
+  }
+
+  static size_t Get(const std::string &id, const std::string &econame)
+  {
+    return oc_vod_map_get_vod_index(
+      reinterpret_cast<const uint8_t *>(id.c_str()), id.length(),
+      econame.c_str());
+  }
+};
+
+TEST_F(TestVodMap, AddMappingEntry)
+{
+  size_t device_count = oc_core_get_num_devices();
+  EXPECT_EQ(0, Get("vod1", "Zigbee"));
+  // the first free index is after the existing devices
+  size_t index1 = Add("vod1", "Zigbee");
+  EXPECT_EQ(device_count, index1);
+  EXPECT_EQ(index1, Get("vod1", "Zigbee"));
+  // the same bridged device gets the same index
+  EXPECT_EQ(index1, Add("vod1", "Zigbee"));
+  // the econame is a part of the identifier
+  size_t index2 = Add("vod1", "BLE");
+  EXPECT_EQ(index1 + 1, index2);
+  size_t index3 = Add("vod3", "BLE");
+  EXPECT_EQ(index1 + 2, index3);
+
+  const oc_virtual_device_t *vod = oc_vod_map_get_mapping_entry(index2);
+  ASSERT_NE(nullptr, vod);
+  EXPECT_EQ(index2, vod->index);
+  EXPECT_STREQ("BLE", oc_string(vod->econame));
+  ASSERT_EQ(4, vod->v_id_size);
+  EXPECT_EQ(0, memcmp("vod1", vod->v_id, vod->v_id_size));
+
+  // the list is sorted by the index
+  size_t prev = 0;
+  for (const oc_virtual_device_t *v = oc_vod_map_get_mapping_list();
+       v != nullptr; v = v->next) {
+    EXPECT_LT(prev, v->index);
+    prev = v->index;
+  }
+
+  // the index of a removed entry is reused
+  oc_vod_map_remove_mapping_entry(index2);
+  EXPECT_EQ(nullptr, oc_vod_map_get_mapping_entry(index2));
+  EXPECT_EQ(0, Get("vod1", "BLE"));
+  EXPECT_EQ(index2, Add("vod4", "BLE"));
+  EXPECT_EQ(index3 + 1, Add("vod5", "BLE"));
+}
+
+TEST_F(TestVodMap, AddMappingEntry_F)
+{
+  EXPECT_EQ(0, oc_vod_map_add_mapping_entry(
+                 reinterpret_cast<const uint8_t *>("vod"), 0, "BLE"));
+}
+
+#ifdef OC_DYNAMIC_ALLOCATION
+
+TEST_F(TestVodMap, ReuseRemovedDevice)
+{
+  size_t device_count = oc_core_get_num_devices();
+  oc_add_new_device_t cfg{};
+  cfg.name = "Light";
+  cfg.uri = "/oic/d";
+  cfg.rt = "oic.d.light";
+  cfg.spec_version = "ocf.2.2.7";
+  cfg.data_model_version = "ocf.res.1.3.0";
+  ASSERT_NE(nullptr, oc_core_add_new_device_at_index(cfg, device_count));
+  ASSERT_NE(nullptr, oc_core_add_new_device_at_index(cfg, device_count + 1));
+  ASSERT_TRUE(oc_core_remove_device_at_index(device_count));
+
+  // the index of the removed device is free
+  EXPECT_EQ(device_count, Add("vod1", "BLE"));
+  // the next free index is after the devices
+  EXPECT_EQ(device_count + 2, Add("vod2", "BLE"));
+}
+
+#endif /* OC_DYNAMIC_ALLOCATION */
+
+#ifdef OC_STORAGE
+
+TEST_F(TestVodMap, Load)
+{
+  size_t index1 = Add("vod1", "Zigbee");
+  size_t index2 = Add("vod2", "BLE");
+  size_t index3 = Add("vod3", "BLE");
+  oc_vod_map_remove_mapping_entry(index2);
+
+  oc_vod_map_free();
+  EXPECT_EQ(nullptr, oc_vod_map_get_mapping_list());
+  oc_vod_map_init(kBridgeDeviceID);
+  EXPECT_EQ(index1, Get("vod1", "Zigbee"));
+  EXPECT_EQ(0, Get("vod2", "BLE"));
+  EXPECT_EQ(index3, Get("vod3", "BLE"));
+  // the free index between the loaded entries is reused
+  EXPECT_EQ(index2, Add("vod4", "BLE"));
+
+  oc_vod_map_reset();
+  EXPECT_EQ(nullptr, oc_vod_map_get_mapping_list());
+  oc_vod_map_init(kBridgeDeviceID);
+  EXPECT_EQ(nullptr, oc_vod_map_get_mapping_list());
+}
+
+#endif /* OC_STORAGE */
+
+#endif /* OC_HAS_FEATURE_BRIDGE */

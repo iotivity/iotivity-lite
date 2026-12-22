@@ -16,6 +16,7 @@
  *
  ****************************************************************************/
 
+#include "api/oc_bridge_internal.h"
 #include "api/oc_ri_internal.h"
 #include "api/oc_runtime_internal.h"
 #include "oc_config.h"
@@ -345,6 +346,10 @@ oc_main_shutdown(void)
 #ifdef OC_HAS_FEATURE_PUSH
   oc_push_free();
 #endif /* OC_HAS_FEATURE_PUSH */
+
+#ifdef OC_HAS_FEATURE_BRIDGE
+  oc_bridge_shutdown();
+#endif /* OC_HAS_FEATURE_BRIDGE */
 
   oc_ri_shutdown();
 

@@ -35,12 +35,31 @@ void oc_sec_svr_create(void);
 #ifdef OC_HAS_FEATURE_DEVICE_ADD
 
 /**
- * @brief Allocate the data and create the security resources of a device added
- * by oc_core_add_new_device_at_index.
+ * @brief Allocate (for the last device) or reset (for a removed device) the
+ * security data of a device added by oc_core_add_new_device_at_index. No
+ * resources are created.
  *
- * @param device_index index of the new device (must be the last device)
+ * @param device_index index of the device
+ */
+void oc_sec_svr_init_new_device(size_t device_index);
+
+/**
+ * @brief Initialize the security data (see oc_sec_svr_init_new_device) and
+ * create the security resources of a device added by
+ * oc_core_add_new_device_at_index.
+ *
+ * @param device_index index of the device
  */
 void oc_sec_svr_create_new_device(size_t device_index);
+
+/**
+ * @brief Close the (D)TLS sessions and free the security data of a device
+ * removed by oc_core_remove_device_at_index. The stored data of the device
+ * are not changed.
+ *
+ * @param device_index index of the device
+ */
+void oc_sec_svr_deinit_device(size_t device_index);
 
 #endif /* OC_HAS_FEATURE_DEVICE_ADD */
 
