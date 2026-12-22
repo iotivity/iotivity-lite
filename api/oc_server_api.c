@@ -681,6 +681,16 @@ separate_response_clear(oc_separate_response_t *handle)
 }
 
 void
+oc_separate_response_cancel(oc_separate_response_t *handle)
+{
+  separate_response_clear(handle);
+  handle->active = 0;
+#ifdef OC_DYNAMIC_ALLOCATION
+  handle->buffer = NULL;
+#endif /* OC_DYNAMIC_ALLOCATION */
+}
+
+void
 oc_send_separate_response(oc_separate_response_t *handle,
                           oc_status_t response_code)
 {

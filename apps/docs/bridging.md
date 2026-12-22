@@ -62,6 +62,11 @@ devices of other (non-OCF) ecosystems are exposed as Virtual OCF Devices.
 The bridging feature requires a server and a client build with dynamic
 allocation (`OC_HAS_FEATURE_BRIDGE`).
 
+A build without security (`OC_SECURITY`) is meant only for development: all
+devices are treated as owned, so every VOD is connected and listed in
+`oic.r.vodlist` as soon as it is added. Such a bridge does not conform to the
+OCF Security Specification.
+
 ## API
 
 The API is declared in [oc_bridge.h](../../include/oc_bridge.h):

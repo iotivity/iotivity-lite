@@ -41,6 +41,9 @@ void oc_reset_delayed_callback(void *cb_data, oc_trigger_t callback,
 void oc_reset_delayed_callback_ms(void *cb_data, oc_trigger_t callback,
                                   uint64_t milliseconds) OC_NONNULL(2);
 
+/// Drop the pending requests of a separate response without responding
+void oc_separate_response_cancel(oc_separate_response_t *handle) OC_NONNULL();
+
 /// Remove scheduled notifications
 void oc_notify_clear(const oc_resource_t *resource) OC_NONNULL();
 

@@ -23,6 +23,7 @@
 
 #include "api/oc_bridge_internal.h"
 #include "api/oc_core_res_internal.h"
+#include "api/oc_storage_internal.h"
 #include "api/oc_vod_map_internal.h"
 #include "oc_api.h"
 #include "oc_bridge.h"
@@ -284,10 +285,19 @@ TEST_F(TestBridge, DeleteVirtualDevice)
   size_t index = AddVOD(kVOD1);
   ASSERT_NE(0, index);
   SetOwned(index, true);
+  oc_sec_dump_doxm(index);
+  oc_sec_dump_pstat(index);
   ASSERT_EQ(1, CountVods());
 
   ASSERT_EQ(0, oc_bridge_delete_virtual_device(index));
   EXPECT_EQ(0, CountVods());
+#ifdef OC_STORAGE
+  // the stored data of the deleted VOD are removed
+  auto decode = [](const oc_rep_t *, size_t, void *) { return 0; };
+  EXPECT_GE(0, oc_storage_data_load("doxm", index, decode, nullptr));
+  EXPECT_GE(
+    0, oc_storage_data_load(OCF_SEC_PSTAT_STORE_NAME, index, decode, nullptr));
+#endif /* OC_STORAGE */
   EXPECT_FALSE(IsConnected(index));
   EXPECT_TRUE(oc_core_device_is_removed(index));
   EXPECT_EQ(nullptr, oc_bridge_get_vod_mapping_info(index));

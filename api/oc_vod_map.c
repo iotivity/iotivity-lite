@@ -25,6 +25,7 @@
 #include "api/oc_core_res_internal.h"
 #include "api/oc_storage_internal.h"
 #include "api/oc_vod_map_internal.h"
+#include "oc_bridge.h"
 #include "oc_core_res.h"
 #include "oc_rep.h"
 #include "port/oc_log_internal.h"
@@ -137,8 +138,14 @@ vod_map_decode_entry(const oc_rep_t *rep)
   }
   char *econame = NULL;
   size_t econame_len = 0;
-  if (!oc_rep_get_string(rep, "econame", &econame, &econame_len)) {
+  if (!oc_rep_get_string(rep, "econame", &econame, &econame_len) ||
+      !oc_bridge_is_valid_econame(econame)) {
     OC_ERR("oc_vod_map: decode 'econame' failed");
+    return false;
+  }
+  if (oc_vod_map_get_vod_index((const uint8_t *)vod_id, vod_id_size, econame) !=
+      0) {
+    OC_ERR("oc_vod_map: duplicate VOD");
     return false;
   }
   int64_t index = 0;
