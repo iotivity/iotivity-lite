@@ -342,6 +342,9 @@ oc_parse_rep_value(CborValue *value, oc_rep_t **rep, int depth)
     }
     cur->type = OC_REP_BYTE_STRING;
     oc_alloc_string(&cur->value.string, len);
+    if (oc_string(cur->value.string) == NULL) {
+      return CborErrorOutOfMemory;
+    }
     err |= cbor_value_copy_byte_string(
       value, oc_cast(cur->value.string, uint8_t), &len, NULL);
     return err;
@@ -358,6 +361,9 @@ oc_parse_rep_value(CborValue *value, oc_rep_t **rep, int depth)
     }
     cur->type = OC_REP_STRING;
     oc_alloc_string(&cur->value.string, len);
+    if (oc_string(cur->value.string) == NULL) {
+      return CborErrorOutOfMemory;
+    }
     err |= cbor_value_copy_text_string(value, oc_string(cur->value.string),
                                        &len, NULL);
     return err;
@@ -431,6 +437,9 @@ rep_parse_key(const CborValue *value, oc_rep_t **rep)
     return CborErrorInternalError;
   }
   oc_alloc_string(&cur->name, len);
+  if (oc_string(cur->name) == NULL) {
+    return CborErrorOutOfMemory;
+  }
   return cbor_value_copy_text_string(value, oc_string(cur->name), &len, NULL);
 }
 

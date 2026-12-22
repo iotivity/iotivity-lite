@@ -50,12 +50,17 @@ typedef struct
   int depth;
 } rep_data_t;
 
-static void
+static bool
 json_parse_string_value(rep_data_t *data, const char *str, size_t len)
 {
   data->cur->type = OC_REP_STRING;
   oc_new_string(&data->cur->value.string, str, len);
+  if (oc_string(data->cur->value.string) == NULL) {
+    data->err = CborErrorOutOfMemory;
+    return false;
+  }
   data->cur = NULL;
+  return true;
 }
 
 static bool
@@ -97,13 +102,16 @@ json_parse_string(rep_data_t *data, const char *str, size_t len)
       data->err = CborErrorIllegalType;
       return false;
     }
-    json_parse_string_value(data, str, len);
-    return true;
+    return json_parse_string_value(data, str, len);
   }
   if (!json_set_rep(data, OC_REP_UNKNOWN_TYPE, REP_ROOT_TYPE_OBJECT)) {
     return false;
   }
   oc_new_string(&data->cur->name, str, len);
+  if (oc_string(data->cur->name) == NULL) {
+    data->err = CborErrorOutOfMemory;
+    return false;
+  }
   return true;
 }
 
@@ -557,9 +565,13 @@ oc_rep_parse_json(const uint8_t *json, size_t json_len,
   };
   int r =
     jsmn_parse(&parser, (const char *)json, json_len, json_parse_token, &data);
-  if (r < 1 || data.root.rep == NULL) {
+  // exactly one root value is allowed
+  if (r != 1 || data.root.rep == NULL) {
     oc_free_rep(data.root.rep);
-    return data.err != CborNoError ? data.err : CborErrorUnexpectedEOF;
+    if (data.err != CborNoError) {
+      return data.err;
+    }
+    return r > 1 ? CborErrorGarbageAtEnd : CborErrorUnexpectedEOF;
   }
   assert(data.err == CborNoError);
 
