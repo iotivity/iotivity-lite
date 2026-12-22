@@ -157,6 +157,7 @@
 #include "oc_introspection.h"
 #endif /* OC_INTROSPECTION && OC_IDD_API */
 
+#include <ctype.h>
 #include <signal.h>
 #include <stdlib.h>
 
@@ -205,7 +206,6 @@ static CRITICAL_SECTION g_cs;   /**< event loop variable */
 
 #define MAX_STRING 30         /**< max size of the strings. */
 #define MAX_PAYLOAD_STRING 65 /**< max size strings in the payload */
-#define MAX_ARRAY 10          /**< max size of the array */
 /* Note: Magic numbers are derived from the resource definition, either from the
  * example or the definition.*/
 
@@ -296,10 +296,15 @@ print_rep(oc_rep_t *rep, bool pretty_print)
 STATIC bool
 url_to_udn(const char *url, char *udn, size_t udn_size)
 {
-  if (udn_size < OC_UUID_LEN) {
+  if (url == NULL || udn == NULL || udn_size < OC_UUID_LEN) {
     return false;
   }
-  strncpy(udn, &url[1], udn_size);
+  size_t url_len = strlen(url);
+  if (url_len < OC_UUID_LEN || url[0] != '/') {
+    return false;
+  }
+
+  memcpy(udn, &url[1], OC_UUID_LEN - 1);
   udn[OC_UUID_LEN - 1] = '\0';
   return true;
 }
@@ -308,19 +313,28 @@ url_to_udn(const char *url, char *udn, size_t udn_size)
  * function to retrieve the local url from the cloud url
  *
  * @param url the input url
- * @param url_size the size of the input url buffer
- * @param[out] local_url the local url withoug the udn prefix
+ * @param url_len the string length of the input url (not including the
+ * null-terminator)
+ * @param[out] local_url the local url without the udn prefix
  * @param local_url_size the size of the local url buffer
  */
 STATIC bool
-url_to_local_url(const char *url, size_t url_size, char *local_url,
+url_to_local_url(const char *url, size_t url_len, char *local_url,
                  size_t local_url_size)
 {
-  if (url_size < OC_UUID_LEN) {
+  if (url == NULL || local_url == NULL || local_url_size == 0) {
     return false;
   }
-  strncpy(local_url, &url[OC_UUID_LEN], local_url_size);
-  local_url[local_url_size - 1] = '\0';
+  if (url_len <= OC_UUID_LEN || url[0] != '/' || url[OC_UUID_LEN] != '/') {
+    return false;
+  }
+  size_t local_part_len = url_len - OC_UUID_LEN;
+  if (local_part_len >= local_url_size) {
+    return false;
+  }
+
+  memcpy(local_url, &url[OC_UUID_LEN], local_part_len);
+  local_url[local_part_len] = '\0';
   return true;
 }
 
@@ -330,12 +344,44 @@ url_to_local_url(const char *url, size_t url_size, char *local_url,
  * @param anchor url with udn
  * @param[out] udn url without the anchor part
  * @param udn_size the size of the udn buffer
+ * @return false if the anchor is not an "ocf://" URL or the udn does not fit
  */
-STATIC void
+STATIC bool
 anchor_to_udn(const char *anchor, char *udn, size_t udn_size)
 {
-  strncpy(udn, &anchor[6], udn_size);
-  udn[udn_size - 1] = '\0';
+  if (anchor == NULL || udn == NULL || udn_size == 0) {
+    return false;
+  }
+  if (strncmp(anchor, "ocf://", CHAR_ARRAY_LEN("ocf://")) != 0) {
+    udn[0] = '\0';
+    return false;
+  }
+
+  size_t anchor_len = strlen(anchor);
+  size_t prefix_len = CHAR_ARRAY_LEN("ocf://");
+  if (anchor_len <= prefix_len) {
+    udn[0] = '\0';
+    return false;
+  }
+
+  size_t copy_len = anchor_len - prefix_len;
+  if (copy_len >= udn_size) {
+    udn[0] = '\0';
+    return false;
+  }
+  memcpy(udn, anchor + prefix_len, copy_len);
+  udn[copy_len] = '\0';
+  return true;
+}
+
+STATIC size_t
+get_separate_response_buffer_size(void)
+{
+#ifdef OC_BLOCK_WISE
+  return (size_t)OC_MAX_APP_DATA_SIZE;
+#else
+  return (size_t)OC_BLOCK_SIZE;
+#endif
 }
 
 /**
@@ -373,6 +419,36 @@ list_udn(void)
     }
   }
   OC_PRINTF("   - done list_udn \n");
+}
+
+/**
+ * check that the value is a UUID in the canonical form
+ * ^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$
+ * and store it in lowercase, the form of the UDNs from discovery
+ *
+ * @param value the value, not null terminated
+ * @param len the length of the value
+ * @param out buffer of OC_UUID_LEN for the null terminated lowercase UUID
+ * @return true if the value is a UUID
+ */
+STATIC bool
+normalize_uuid(const char *value, int len, char *out)
+{
+  if (value == NULL || len != OC_UUID_LEN - 1) {
+    return false;
+  }
+  for (int i = 0; i < len; i++) {
+    if (i == 8 || i == 13 || i == 18 || i == 23) {
+      if (value[i] != '-') {
+        return false;
+      }
+    } else if (!isxdigit((unsigned char)value[i])) {
+      return false;
+    }
+    out[i] = (char)tolower((unsigned char)value[i]);
+  }
+  out[len] = '\0';
+  return true;
 }
 
 /**
@@ -582,7 +658,7 @@ get_d2dserverlist(oc_request_t *request, oc_interface_mask_t interfaces,
               g_d2dserverlist_RESOURCE_PROPERTY_NAME_d2dserverlist);
     oc_rep_set_key(oc_rep_object(root), "dis");
     oc_rep_begin_array(oc_rep_object(root), dis);
-    for (int i = 0; i < MAX_ARRAY; i++) {
+    for (int i = 0; i < MAX_DISCOVERED_SERVER; i++) {
       if (strlen(g_d2dserverlist_d2dserverlist[i].di) > 0) {
         oc_rep_add_text_string(dis, g_d2dserverlist_d2dserverlist[i].di);
       }
@@ -597,7 +673,7 @@ get_d2dserverlist(oc_request_t *request, oc_interface_mask_t interfaces,
               g_d2dserverlist_RESOURCE_PROPERTY_NAME_d2dserverlist);
     oc_rep_set_key(oc_rep_object(root), "dis");
     oc_rep_begin_array(oc_rep_object(root), dis);
-    for (int i = 0; i < MAX_ARRAY; i++) {
+    for (int i = 0; i < MAX_DISCOVERED_SERVER; i++) {
       if (strlen(g_d2dserverlist_d2dserverlist[i].di) > 0) {
         oc_rep_add_text_string(dis, g_d2dserverlist_d2dserverlist[i].di);
       }
@@ -611,6 +687,12 @@ get_d2dserverlist(oc_request_t *request, oc_interface_mask_t interfaces,
   }
   oc_rep_end_root_object();
 
+  if (oc_rep_get_cbor_errno() != CborNoError) {
+    // e.g. the list does not fit the response buffer
+    OC_PRINTF("ERROR: cannot encode d2dserverlist\n");
+    oc_send_response(request, OC_STATUS_INTERNAL_SERVER_ERROR);
+    return;
+  }
   oc_send_response(request, OC_STATUS_OK);
   OC_PRINTF("-- End get_d2dserverlist\n");
 }
@@ -625,12 +707,35 @@ get_d2dserverlist(oc_request_t *request, oc_interface_mask_t interfaces,
 STATIC bool
 if_di_exist(const char *di, int di_len)
 {
-  for (int i = 0; i < MAX_ARRAY; i++) {
-    if (strncmp(g_d2dserverlist_d2dserverlist[i].di, di, di_len) == 0) {
+  if (di == NULL || di_len <= 0 || di_len >= MAX_PAYLOAD_STRING) {
+    return false;
+  }
+
+  for (int i = 0; i < MAX_DISCOVERED_SERVER; i++) {
+    size_t stored_len = strlen(g_d2dserverlist_d2dserverlist[i].di);
+    if (stored_len == (size_t)di_len &&
+        strncmp(g_d2dserverlist_d2dserverlist[i].di, di, (size_t)di_len) == 0) {
       return true;
     }
   }
   return false;
+}
+
+STATIC int
+find_di_index(const char *di, int di_len)
+{
+  if (di == NULL || di_len <= 0 || di_len >= MAX_PAYLOAD_STRING) {
+    return -1;
+  }
+
+  for (int i = 0; i < MAX_DISCOVERED_SERVER; i++) {
+    size_t stored_len = strlen(g_d2dserverlist_d2dserverlist[i].di);
+    if (stored_len == (size_t)di_len &&
+        strncmp(g_d2dserverlist_d2dserverlist[i].di, di, (size_t)di_len) == 0) {
+      return i;
+    }
+  }
+  return -1;
 }
 
 /**
@@ -644,10 +749,19 @@ if_di_exist(const char *di, int di_len)
 STATIC bool
 remove_di(const char *di, int len)
 {
-  for (int i = 0; i < MAX_ARRAY; i++) {
+  if (di == NULL || len <= 0 || len >= MAX_PAYLOAD_STRING) {
+    return false;
+  }
+
+  for (int i = 0; i < MAX_DISCOVERED_SERVER; i++) {
     OC_PRINTF("   %s %.*s ", g_d2dserverlist_d2dserverlist[i].di, len, di);
-    if (strncmp(g_d2dserverlist_d2dserverlist[i].di, di, len) == 0) {
-      strcpy(g_d2dserverlist_d2dserverlist[i].di, "");
+    size_t stored_len = strlen(g_d2dserverlist_d2dserverlist[i].di);
+    if (stored_len == (size_t)len &&
+        strncmp(g_d2dserverlist_d2dserverlist[i].di, di, (size_t)len) == 0) {
+      g_d2dserverlist_d2dserverlist[i].di[0] = '\0';
+      // the endpoint of the device is stored in the same slot
+      free(discovered_server[i]);
+      discovered_server[i] = NULL;
       return true;
     }
   }
@@ -655,18 +769,27 @@ remove_di(const char *di, int len)
 }
 
 /**
- * find the resource with an url that starts with the di
+ * find the resource of the device: its url is "/<di>" or starts with "/<di>/"
  *
  * @param di di to be checked (not NULL terminated)
+ * @param di_len length of di
  * @return return the resource or NULL
  */
 STATIC oc_resource_t *
-find_resource(const char *di)
+find_resource(const char *di, int di_len)
 {
+  if (di == NULL || di_len <= 0) {
+    return NULL;
+  }
+
   oc_resource_t *res = oc_ri_get_app_resources();
   while (res != NULL) {
-    if (strncmp(di, oc_string(res->uri), strlen(di)) == 0)
+    const char *uri = oc_string(res->uri);
+    if (uri != NULL && strlen(uri) > (size_t)di_len && uri[0] == '/' &&
+        strncmp(uri + 1, di, (size_t)di_len) == 0 &&
+        (uri[di_len + 1] == '/' || uri[di_len + 1] == '\0')) {
       return res;
+    }
     res = res->next;
   }
   return res;
@@ -681,15 +804,20 @@ find_resource(const char *di)
 STATIC bool
 unregister_resources(const char *di, int len)
 {
-  (void)len;
+  if (di == NULL || len <= 0) {
+    return false;
+  }
+
   oc_resource_t *res = NULL;
 
-  res = find_resource(di);
+  res = find_resource(di, len);
   while (res != NULL) {
+    // unpublish the resource from the cloud before it is freed
+    oc_cloud_delete_resource(res);
     // delete the resource
     oc_ri_delete_resource(res);
     // get a next one if exist
-    res = find_resource(di);
+    res = find_resource(di, len);
   }
   return true;
 }
@@ -718,6 +846,7 @@ post_d2dserverlist(oc_request_t *request, oc_interface_mask_t interfaces,
   (void)interfaces;
   (void)user_data;
   bool error_state = true;
+  bool should_issue_discovery = false;
   OC_PRINTF("-- Begin post_d2dserverlist:\n");
   int stored_index = 0;
   // oc_rep_t* rep = request->request_payload;
@@ -740,20 +869,31 @@ post_d2dserverlist(oc_request_t *request, oc_interface_mask_t interfaces,
   int _di_len =
     oc_get_query_value_v1(request, "di", CHAR_ARRAY_LEN("di"), &_di);
   if (_di_len != -1) {
-    /* input check
-     * ^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$
-     */
+    // the di is matched against the resource paths, accept only a device ID
+    char di_buf[OC_UUID_LEN];
+    if (!normalize_uuid(_di, _di_len, di_buf)) {
+      OC_PRINTF(" invalid di (%.*s)\n", _di_len > 0 ? _di_len : 0,
+                _di != NULL ? _di : "");
+      oc_send_response(request, OC_STATUS_BAD_OPTION);
+      return;
+    }
+    _di = di_buf;
+
     OC_PRINTF("  query value 'di': %.*s\n", _di_len, _di);
     if (if_di_exist(_di, _di_len) == false) {
       // di value is not listed yet, so add it
-      strncpy(g_d2dserverlist_di, _di, _di_len);
+      memcpy(g_d2dserverlist_di, _di, (size_t)_di_len);
+      g_d2dserverlist_di[_di_len] = '\0';
       OC_PRINTF(" New di %s\n", g_d2dserverlist_di);
       error_state = false;
 
       stored_index = find_empty_slot();
       if (stored_index >= 0) {
-        strncpy(g_d2dserverlist_d2dserverlist[stored_index].di, _di, _di_len);
+        memcpy(g_d2dserverlist_d2dserverlist[stored_index].di, _di,
+               (size_t)_di_len);
+        g_d2dserverlist_d2dserverlist[stored_index].di[_di_len] = '\0';
         stored = true;
+        should_issue_discovery = true;
         OC_PRINTF(" storing at %d \n", stored_index);
         list_udn();
       } else {
@@ -764,6 +904,9 @@ post_d2dserverlist(oc_request_t *request, oc_interface_mask_t interfaces,
       OC_PRINTF(" DI exist, no error, returning existing list\n");
       error_state = false;
       stored = true;
+      stored_index = find_di_index(_di, _di_len);
+      // discover the device again, e.g. when its endpoint has changed
+      should_issue_discovery = stored_index >= 0;
       list_udn();
     }
   }
@@ -780,7 +923,7 @@ post_d2dserverlist(oc_request_t *request, oc_interface_mask_t interfaces,
 
     oc_rep_set_key(oc_rep_object(root), "dis");
     oc_rep_begin_array(oc_rep_object(root), dis);
-    for (int i = 0; i < MAX_ARRAY; i++) {
+    for (int i = 0; i < MAX_DISCOVERED_SERVER; i++) {
       if (strlen(g_d2dserverlist_d2dserverlist[i].di) > 0) {
         oc_rep_add_text_string(dis, g_d2dserverlist_d2dserverlist[i].di);
         OC_PRINTF("      DI: '%s'\n", g_d2dserverlist_d2dserverlist[i].di);
@@ -789,10 +932,18 @@ post_d2dserverlist(oc_request_t *request, oc_interface_mask_t interfaces,
     oc_rep_end_array(oc_rep_object(root), dis);
     oc_rep_end_root_object();
     if (stored == true) {
-      oc_send_response(request, OC_STATUS_CHANGED);
+      if (oc_rep_get_cbor_errno() != CborNoError) {
+        // e.g. the list does not fit the response buffer, the di is stored
+        OC_PRINTF("ERROR: cannot encode d2dserverlist\n");
+        oc_send_response(request, OC_STATUS_INTERNAL_SERVER_ERROR);
+      } else {
+        oc_send_response(request, OC_STATUS_CHANGED);
+      }
 
       /* do a new discovery so that the new device will be added */
-      issue_requests(g_d2dserverlist_d2dserverlist[stored_index].di);
+      if (should_issue_discovery && stored_index >= 0) {
+        issue_requests(g_d2dserverlist_d2dserverlist[stored_index].di);
+      }
     } else {
       OC_PRINTF("MAX array exceeded, not stored, returing error \n");
       oc_send_response(request, OC_STATUS_INTERNAL_SERVER_ERROR);
@@ -830,9 +981,14 @@ delete_d2dserverlist(oc_request_t *request, oc_interface_mask_t interfaces,
   int _di_len =
     oc_get_query_value_v1(request, "di", CHAR_ARRAY_LEN("di"), &_di);
   if (_di_len != -1) {
-    /* input check
-     * ^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$
-     */
+    char di_buf[OC_UUID_LEN];
+    if (!normalize_uuid(_di, _di_len, di_buf)) {
+      OC_PRINTF(" invalid di (%.*s)\n", _di_len > 0 ? _di_len : 0,
+                _di != NULL ? _di : "");
+      oc_send_response(request, OC_STATUS_BAD_OPTION);
+      return;
+    }
+    _di = di_buf;
 
     /* TODO: use the query value to tailer the response*/
     OC_PRINTF(" query value 'di': %.*s\n", _di_len, _di);
@@ -1061,6 +1217,107 @@ is_vertical(char *resource_type)
 }
 
 /**
+ * The separate response of a request forwarded to a local device.
+ * It is freed after the response is sent.
+ */
+typedef struct proxy_response_t
+{
+  oc_separate_response_t response;
+} proxy_response_t;
+
+/**
+ * Allocates the separate response of the request; responds with an error if
+ * the allocation fails.
+ *
+ * The separate response is indicated only after the request to the local
+ * device is dispatched (see accept_proxy_response), so a dispatch failure
+ * can be answered directly.
+ *
+ * @param request the request from the cloud
+ * @return the separate response or NULL
+ */
+STATIC proxy_response_t *
+new_proxy_response(oc_request_t *request)
+{
+  proxy_response_t *delay_response =
+    (proxy_response_t *)calloc(1, sizeof(proxy_response_t));
+  if (delay_response == NULL) {
+    OC_PRINTF("ERROR: Could not allocate delayed response\n");
+    oc_send_response(request, OC_STATUS_INTERNAL_SERVER_ERROR);
+  }
+  return delay_response;
+}
+
+/**
+ * The request to the local device was dispatched, the response of the local
+ * device is sent as the separate response.
+ *
+ * @param request the request from the cloud
+ * @param delay_response the separate response
+ */
+STATIC void
+accept_proxy_response(oc_request_t *request, proxy_response_t *delay_response)
+{
+  oc_set_separate_response_buffer(&delay_response->response);
+  oc_indicate_separate_response(request, &delay_response->response);
+}
+
+/**
+ * The request to the local device could not be dispatched, responds with an
+ * error and frees the separate response.
+ *
+ * @param request the request from the cloud
+ * @param delay_response the separate response, not indicated
+ */
+STATIC void
+reject_proxy_response(oc_request_t *request, proxy_response_t *delay_response)
+{
+  free(delay_response);
+  oc_send_response(request, OC_STATUS_INTERNAL_SERVER_ERROR);
+}
+
+/**
+ * Sends the response of the local device as the separate response and frees
+ * the separate response.
+ *
+ * @param data the client response, the user data is the separate response
+ */
+STATIC void
+send_local_response(const oc_client_response_t *data)
+{
+  proxy_response_t *delay_response = (proxy_response_t *)data->user_data;
+  if (delay_response == NULL) {
+    return;
+  }
+  oc_separate_response_t *response = &delay_response->response;
+  if (!response->active) {
+    // not accepted by the stack, there is nobody to respond to; this releases
+    // the separate response
+    oc_send_separate_response(response, OC_STATUS_SERVICE_UNAVAILABLE);
+    free(delay_response);
+    return;
+  }
+  // start with an empty payload
+  oc_set_separate_response_buffer(response);
+  oc_status_t code = data->code;
+  if (code == OC_REQUEST_TIMEOUT || code == OC_TRANSACTION_TIMEOUT) {
+    code = OC_STATUS_GATEWAY_TIMEOUT;
+  } else if (code >= __NUM_OC_STATUS_CODES__) {
+    // the local request failed (e.g. the connection was closed), the internal
+    // codes cannot be sent in a response
+    code = OC_STATUS_BAD_GATEWAY;
+  } else if (data->_payload_len > get_separate_response_buffer_size()) {
+    OC_PRINTF("ERROR: payload too large for separate response buffer\n");
+    code = OC_STATUS_BAD_GATEWAY;
+  } else if (data->_payload != NULL && data->_payload_len > 0) {
+    memcpy(response->buffer, data->_payload, data->_payload_len);
+    response->len = data->_payload_len;
+  }
+  oc_send_separate_response(response, code);
+  free(delay_response);
+}
+
+/**
  * Call back for the "GET" to the local device
  * note that the user data contains the delayed response information
  *
@@ -1072,15 +1329,7 @@ get_local_resource_response(oc_client_response_t *data)
   OC_PRINTF(" <== get_local_resource_response: \n");
   OC_PRINTF(" RESPONSE: ");
   print_rep(data->payload, false);
-
-  oc_separate_response_t *delay_response =
-    (oc_separate_response_t *)data->user_data;
-  memcpy(delay_response->buffer, data->_payload, (int)data->_payload_len);
-  delay_response->len = data->_payload_len;
-  oc_send_separate_response(delay_response, data->code);
-
-  // delete the allocated memory in get_resource
-  free(delay_response);
+  send_local_response(data);
 }
 
 /**
@@ -1102,6 +1351,7 @@ get_resource(oc_request_t *request, oc_interface_mask_t interfaces,
   size_t url_len = oc_string_len(request->resource->uri);
   if (url_len >= ARRAY_SIZE(url)) {
     OC_PRINTF("ERROR: URI buffer too small");
+    oc_send_response(request, OC_STATUS_INTERNAL_SERVER_ERROR);
     return;
   }
   strncpy(url, oc_string(request->resource->uri), url_len);
@@ -1111,12 +1361,13 @@ get_resource(oc_request_t *request, oc_interface_mask_t interfaces,
   char local_udn[OC_UUID_LEN * 2] = { 0 };
   if (!url_to_udn(url, local_udn, ARRAY_SIZE(local_udn))) {
     OC_PRINTF("ERROR: Could not extract udn from url");
+    oc_send_response(request, OC_STATUS_BAD_REQUEST);
     return;
   }
   char local_url[MAX_URI_LENGTH * 2] = { 0 };
-  if (!url_to_local_url(url, ARRAY_SIZE(url), local_url,
-                        ARRAY_SIZE(local_url))) {
+  if (!url_to_local_url(url, url_len, local_url, ARRAY_SIZE(local_url))) {
     OC_PRINTF("ERROR: Could not extract local url from url");
+    oc_send_response(request, OC_STATUS_BAD_REQUEST);
     return;
   }
   OC_PRINTF("      local udn: %s\n", local_udn);
@@ -1126,6 +1377,7 @@ get_resource(oc_request_t *request, oc_interface_mask_t interfaces,
   if (request->query_len > 0) {
     if (request->query_len >= ARRAY_SIZE(query_as_string)) {
       OC_PRINTF("ERROR: Query buffer too small");
+      oc_send_response(request, OC_STATUS_BAD_REQUEST);
       return;
     }
     strncpy(query_as_string, request->query, request->query_len);
@@ -1133,21 +1385,29 @@ get_resource(oc_request_t *request, oc_interface_mask_t interfaces,
     OC_PRINTF("      query    : %s\n", query_as_string);
   }
 
-  oc_separate_response_t *delay_response =
-    malloc(sizeof(oc_separate_response_t));
-  memset(delay_response, 0, sizeof(oc_separate_response_t));
-
-  oc_set_separate_response_buffer(delay_response);
-  oc_indicate_separate_response(request, delay_response);
-
   oc_endpoint_t *local_server = is_udn_listed(local_udn);
-  oc_do_get(local_url, local_server, query_as_string,
-            &get_local_resource_response, LOW_QOS, delay_response);
+  if (local_server == NULL) {
+    OC_PRINTF("ERROR: Could not find local server endpoint\n");
+    oc_send_response(request, OC_STATUS_NOT_FOUND);
+    return;
+  }
+
+  proxy_response_t *delay_response = new_proxy_response(request);
+  if (delay_response == NULL) {
+    return;
+  }
+  if (!oc_do_get(local_url, local_server, query_as_string,
+                 &get_local_resource_response, LOW_QOS, delay_response)) {
+    OC_PRINTF("ERROR: Could not send GET request\n");
+    reject_proxy_response(request, delay_response);
+    return;
+  }
+  accept_proxy_response(request, delay_response);
   OC_PRINTF("       DISPATCHED\n");
 }
 
 /**
- * Call back for the "POST" to the proxy device
+ * Call back for the "POST" to the local device
  * note that the user data contains the delayed response information
  *
  * @param data the client response
@@ -1158,22 +1418,15 @@ post_local_resource_response(oc_client_response_t *data)
   OC_PRINTF(" <== post_local_resource_response: \n");
   OC_PRINTF(" RESPONSE: ");
   print_rep(data->payload, false);
-
-  oc_separate_response_t *delay_response =
-    (oc_separate_response_t *)data->user_data;
-  memcpy(delay_response->buffer, data->_payload, (int)data->_payload_len);
-  delay_response->len = data->_payload_len;
-  oc_send_separate_response(delay_response, data->code);
-
-  // delete the allocated memory in post_resource
-  free(delay_response);
+  send_local_response(data);
 }
 
 /**
- * Call back for the "POST" to the proxy device
+ * Call back for the "POST" from the cloud
+ * will invoke a POST to the local device
  *
  * @param request the request
- * @param interfaces The interfaces for the GET call
+ * @param interfaces The interfaces for the POST call
  * @param user_data the user data supplied with the callback
  */
 STATIC void
@@ -1187,6 +1440,7 @@ post_resource(oc_request_t *request, oc_interface_mask_t interfaces,
   size_t url_len = oc_string_len(request->resource->uri);
   if (url_len >= ARRAY_SIZE(url)) {
     OC_PRINTF("ERROR: URI buffer too small");
+    oc_send_response(request, OC_STATUS_INTERNAL_SERVER_ERROR);
     return;
   }
   strncpy(url, oc_string(request->resource->uri), url_len);
@@ -1196,12 +1450,13 @@ post_resource(oc_request_t *request, oc_interface_mask_t interfaces,
   char local_udn[OC_UUID_LEN * 2] = { 0 };
   if (!url_to_udn(url, local_udn, ARRAY_SIZE(local_udn))) {
     OC_PRINTF("ERROR: Could not extract udn from url");
+    oc_send_response(request, OC_STATUS_BAD_REQUEST);
     return;
   }
   char local_url[MAX_URI_LENGTH * 2] = { 0 };
-  if (!url_to_local_url(url, ARRAY_SIZE(url), local_url,
-                        ARRAY_SIZE(local_url))) {
+  if (!url_to_local_url(url, url_len, local_url, ARRAY_SIZE(local_url))) {
     OC_PRINTF("ERROR: Could not extract local url from url");
+    oc_send_response(request, OC_STATUS_BAD_REQUEST);
     return;
   }
   OC_PRINTF("      local udn: %s\n", local_udn);
@@ -1211,6 +1466,7 @@ post_resource(oc_request_t *request, oc_interface_mask_t interfaces,
   if (request->query_len > 0) {
     if (request->query_len >= ARRAY_SIZE(query_as_string)) {
       OC_PRINTF("ERROR: Query buffer too small");
+      oc_send_response(request, OC_STATUS_BAD_REQUEST);
       return;
     }
     strncpy(query_as_string, request->query, request->query_len);
@@ -1228,25 +1484,31 @@ post_resource(oc_request_t *request, oc_interface_mask_t interfaces,
   OC_PRINTF("     REQUEST data: \n");
   print_rep(request->request_payload, false);
 
-  oc_separate_response_t *delay_response =
-    malloc(sizeof(oc_separate_response_t));
-  memset(delay_response, 0, sizeof(oc_separate_response_t));
-  oc_set_separate_response_buffer(delay_response);
-  oc_indicate_separate_response(request, delay_response);
-
   oc_endpoint_t *local_server = is_udn_listed(local_udn);
+  if (local_server == NULL) {
+    OC_PRINTF("ERROR: Could not find local server endpoint\n");
+    oc_send_response(request, OC_STATUS_NOT_FOUND);
+    return;
+  }
+
+  proxy_response_t *delay_response = new_proxy_response(request);
+  if (delay_response == NULL) {
+    return;
+  }
   if (!oc_init_post(local_url, local_server, query_as_string,
                     &post_local_resource_response, LOW_QOS, delay_response)) {
     OC_PRINTF("ERROR: Could not init POST request\n");
+    reject_proxy_response(request, delay_response);
     return;
   }
   // copy over the data
   oc_rep_encode_raw(payload, len);
   if (!oc_do_post()) {
     OC_PRINTF("ERROR: Could not send POST request\n");
+    reject_proxy_response(request, delay_response);
     return;
   }
-  OC_PRINTF("Sent POST request\n");
+  accept_proxy_response(request, delay_response);
   OC_PRINTF("       DISPATCHED\n");
 }
 
@@ -1262,15 +1524,7 @@ delete_local_resource_response(oc_client_response_t *data)
   OC_PRINTF(" <== delete_local_resource_response: \n");
   OC_PRINTF(" RESPONSE: ");
   print_rep(data->payload, false);
-
-  oc_separate_response_t *delay_response =
-    (oc_separate_response_t *)data->user_data;
-  memcpy(delay_response->buffer, data->_payload, (int)data->_payload_len);
-  delay_response->len = data->_payload_len;
-  oc_send_separate_response(delay_response, data->code);
-
-  // delete the allocated memory in delete_resource
-  // free(delay_response);
+  send_local_response(data);
 }
 
 /**
@@ -1278,7 +1532,7 @@ delete_local_resource_response(oc_client_response_t *data)
  * will invoke a DELETE to the local device
  *
  * @param request the request
- * @param interfaces The interfaces for the GET call
+ * @param interfaces The interfaces for the DELETE call
  * @param user_data the user data supplied with the callback
  */
 STATIC void
@@ -1292,6 +1546,7 @@ delete_resource(oc_request_t *request, oc_interface_mask_t interfaces,
   size_t url_len = oc_string_len(request->resource->uri);
   if (url_len >= ARRAY_SIZE(url)) {
     OC_PRINTF("ERROR: URI buffer too small");
+    oc_send_response(request, OC_STATUS_INTERNAL_SERVER_ERROR);
     return;
   }
   strncpy(url, oc_string(request->resource->uri), url_len);
@@ -1301,12 +1556,13 @@ delete_resource(oc_request_t *request, oc_interface_mask_t interfaces,
   char local_udn[OC_UUID_LEN * 2] = { 0 };
   if (!url_to_udn(url, local_udn, ARRAY_SIZE(local_udn))) {
     OC_PRINTF("ERROR: Could not extract udn from url");
+    oc_send_response(request, OC_STATUS_BAD_REQUEST);
     return;
   }
   char local_url[MAX_URI_LENGTH * 2] = { 0 };
-  if (!url_to_local_url(url, ARRAY_SIZE(url), local_url,
-                        ARRAY_SIZE(local_url))) {
+  if (!url_to_local_url(url, url_len, local_url, ARRAY_SIZE(local_url))) {
     OC_PRINTF("ERROR: Could not extract local url from url");
+    oc_send_response(request, OC_STATUS_BAD_REQUEST);
     return;
   }
   OC_PRINTF("      local udn: %s\n", local_udn);
@@ -1316,6 +1572,7 @@ delete_resource(oc_request_t *request, oc_interface_mask_t interfaces,
   if (request->query_len > 0) {
     if (request->query_len >= ARRAY_SIZE(query_as_string)) {
       OC_PRINTF("ERROR: Query buffer too small");
+      oc_send_response(request, OC_STATUS_BAD_REQUEST);
       return;
     }
     strncpy(query_as_string, request->query, request->query_len);
@@ -1323,14 +1580,24 @@ delete_resource(oc_request_t *request, oc_interface_mask_t interfaces,
     OC_PRINTF("      query    : %s\n", query_as_string);
   }
 
-  oc_separate_response_t *delay_response =
-    malloc(sizeof(oc_separate_response_t));
-  memset(delay_response, 0, sizeof(oc_separate_response_t));
-  oc_set_separate_response_buffer(delay_response);
-  oc_indicate_separate_response(request, delay_response);
   oc_endpoint_t *local_server = is_udn_listed(local_udn);
-  oc_do_delete(local_url, local_server, query_as_string,
-               &delete_local_resource_response, LOW_QOS, delay_response);
+  if (local_server == NULL) {
+    OC_PRINTF("ERROR: Could not find local server endpoint\n");
+    oc_send_response(request, OC_STATUS_NOT_FOUND);
+    return;
+  }
+
+  proxy_response_t *delay_response = new_proxy_response(request);
+  if (delay_response == NULL) {
+    return;
+  }
+  if (!oc_do_delete(local_url, local_server, query_as_string,
+                    &delete_local_resource_response, LOW_QOS, delay_response)) {
+    OC_PRINTF("ERROR: Could not send DELETE request\n");
+    reject_proxy_response(request, delay_response);
+    return;
+  }
+  accept_proxy_response(request, delay_response);
   OC_PRINTF("       DISPATCHED\n");
 }
 
@@ -1369,7 +1636,10 @@ discovery(const char *anchor, const char *uri, oc_string_array_t types,
   }
 
   char this_udn[200] = { 0 };
-  anchor_to_udn(anchor, this_udn, ARRAY_SIZE(this_udn));
+  if (!anchor_to_udn(anchor, this_udn, ARRAY_SIZE(this_udn))) {
+    OC_PRINTF("  discovery: invalid anchor format\n");
+    return OC_CONTINUE_DISCOVERY;
+  }
 
   bool is_added_current_device = false;
   if (strcmp(this_udn, d2d_udn) == 0) {
@@ -1388,7 +1658,6 @@ discovery(const char *anchor, const char *uri, oc_string_array_t types,
   OC_PRINTF("     -- (a) '%s' (uri) '%s'\n", anchor, uri);
 
   size_t uri_len = strlen(uri);
-  uri_len = (uri_len >= MAX_URI_LENGTH) ? MAX_URI_LENGTH - 1 : uri_len;
 
   int nr_resource_types = (int)oc_string_array_get_allocated_size(types);
   for (int i = 0; i < nr_resource_types; i++) {
@@ -1428,13 +1697,18 @@ discovery(const char *anchor, const char *uri, oc_string_array_t types,
         // make a copy, so that we can store it in the array to find it back
         // later.
         oc_endpoint_t *copy = (oc_endpoint_t *)malloc(sizeof(oc_endpoint_t));
-        oc_endpoint_copy(copy, ep);
-        // add new server to the list
-        OC_PRINTF("  discovery: UPDATING UDN '%s'\n", this_udn);
-        /* free existing endpoint */
-        free(discovered_server[index]);
-        /* add the newly copied endpoint*/
-        discovered_server[index] = copy;
+        if (copy != NULL) {
+          oc_endpoint_copy(copy, ep);
+          // add new server to the list
+          OC_PRINTF("  discovery: UPDATING UDN '%s'\n", this_udn);
+          /* free existing endpoint */
+          free(discovered_server[index]);
+          /* add the newly copied endpoint*/
+          discovered_server[index] = copy;
+        } else {
+          OC_PRINTF("  discovery: cannot allocate endpoint of '%s'\n",
+                    this_udn);
+        }
       } else {
         if (is_added_current_device) {
           index = find_empty_slot();
@@ -1443,12 +1717,17 @@ discovery(const char *anchor, const char *uri, oc_string_array_t types,
             // later.
             oc_endpoint_t *copy =
               (oc_endpoint_t *)malloc(sizeof(oc_endpoint_t));
-            oc_endpoint_copy(copy, ep);
-            // add new server to the list
-            OC_PRINTF("  discovery: ADDING UDN '%s'\n", this_udn);
-            discovered_server[index] = copy;
-            udn_to_di(this_udn, &g_d2dserverlist_d2dserverlist[index].di[0],
-                      ARRAY_SIZE(g_d2dserverlist_d2dserverlist[index].di));
+            if (copy != NULL) {
+              oc_endpoint_copy(copy, ep);
+              // add new server to the list
+              OC_PRINTF("  discovery: ADDING UDN '%s'\n", this_udn);
+              discovered_server[index] = copy;
+              udn_to_di(this_udn, &g_d2dserverlist_d2dserverlist[index].di[0],
+                        ARRAY_SIZE(g_d2dserverlist_d2dserverlist[index].di));
+            } else {
+              OC_PRINTF("  discovery: cannot allocate endpoint of '%s'\n",
+                        this_udn);
+            }
           } else {
             OC_PRINTF("  discovery: NO SPACE TO STORE: '%s'\n", this_udn);
           }
@@ -1456,6 +1735,11 @@ discovery(const char *anchor, const char *uri, oc_string_array_t types,
       }
     } /* ep is NULL */
 
+    if (uri_len >= MAX_URI_LENGTH) {
+      // a truncated path would be registered for a different resource
+      OC_PRINTF("   discovery: Skipping oversized path (uri=%zu)\n", uri_len);
+      continue;
+    }
     char url[MAX_URI_LENGTH];
     // make uri as url NULL terminated
     memcpy(url, uri, uri_len);
@@ -1463,11 +1747,30 @@ discovery(const char *anchor, const char *uri, oc_string_array_t types,
 
     // make extended url with local UDN as prefix
     char udn_url[200];
-    strcpy(udn_url, "/");
-    strcat(udn_url, this_udn);
-    strcat(udn_url, url);
+    size_t this_udn_len = strlen(this_udn);
+    size_t udn_url_len = this_udn_len + uri_len + 2; // '/' + '\0'
+    if (udn_url_len > sizeof(udn_url)) {
+      OC_PRINTF(
+        "   discovery: Skipping oversized local path (udn=%zu, uri=%zu)\n",
+        this_udn_len, uri_len);
+      continue;
+    }
+    size_t udn_url_offset = 0;
+    udn_url[udn_url_offset++] = '/';
+    memcpy(udn_url + udn_url_offset, this_udn, this_udn_len);
+    udn_url_offset += this_udn_len;
+    memcpy(udn_url + udn_url_offset, url, uri_len);
+    udn_url_offset += uri_len;
+    udn_url[udn_url_offset] = '\0';
 
     if (is_added_current_device) {
+      int ep_index = is_udn_listed_index(this_udn);
+      if (ep_index < 0 || discovered_server[ep_index] == NULL) {
+        // without a stored endpoint the proxy cannot forward requests
+        OC_PRINTF("   discovery: No endpoint for '%s', not registering\n",
+                  this_udn);
+        continue;
+      }
       OC_PRINTF("   discovery: Register Resource with local path \"%s\"\n",
                 udn_url);
       oc_resource_t *new_resource =
@@ -1535,11 +1838,17 @@ discovery(const char *anchor, const char *uri, oc_string_array_t types,
       // device
       oc_resource_set_discoverable(new_resource, false);
       // add the resource to the device
-      bool add_err = oc_add_resource(new_resource);
+      if (!oc_add_resource(new_resource)) {
+        // e.g. the path is already registered; do not publish an object the
+        // proxy does not serve
+        OC_PRINTF("   discovery: cannot add resource '%s'\n", udn_url);
+        oc_delete_resource(new_resource);
+        continue;
+      }
       // add the resource to the cloud
       int retval = oc_cloud_add_resource(new_resource);
-      OC_PRINTF("   discovery ADDED resource '%s' to cloud : %d\n",
-                (char *)btoa(add_err), retval);
+      OC_PRINTF("   discovery ADDED resource '%s' to cloud : %d\n", udn_url,
+                retval);
 
     } /* adding current device, e.g. add the resource to the cloud RD */
   } /* if loop */
@@ -1565,9 +1874,16 @@ doxm_discovery_cb(oc_client_response_t *response)
 void
 issue_requests(char *current_udn)
 {
+  if (current_udn == NULL) {
+    return;
+  }
 #ifdef OC_DOXM_UUID_FILTER
-  char query[12 + OC_UUID_LEN] = "deviceuuid=";
-  strcat(query, current_udn);
+  char query[12 + OC_UUID_LEN] = { 0 };
+  int query_len = snprintf(query, sizeof(query), "deviceuuid=%s", current_udn);
+  if (query_len < 0 || query_len >= (int)sizeof(query)) {
+    OC_PRINTF("issue_requests: deviceuuid query too long\n");
+    return;
+  }
 
   oc_do_site_local_ipv6_multicast("/oic/sec/doxm", query, doxm_discovery_cb,
                                   current_udn);
