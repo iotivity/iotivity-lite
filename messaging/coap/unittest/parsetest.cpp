@@ -126,6 +126,41 @@ TEST_F(TestCoapParse, TCP_FailTruncated)
   EXPECT_EQ(BAD_REQUEST_4_00, ParseTCP({ 0x10, 0x01, 0xd0 }));
 }
 
+TEST_F(TestCoapParse, TCP_ExtendedLength)
+{
+  // 1 byte extended length: 13 + 0
+  Bytes data{ 0xd0, 0x00, 0x01, 0xff };
+  data.resize(data.size() + 12, 'a');
+  EXPECT_EQ(COAP_NO_ERROR, ParseTCP(data));
+  // 2 bytes extended length: 269 + 0
+  data = { 0xe0, 0x00, 0x00, 0x01, 0xff };
+  data.resize(data.size() + 268, 'a');
+  EXPECT_EQ(COAP_NO_ERROR, ParseTCP(data));
+  // token and options are counted out of the declared length
+  data = { 0x24, 0x01, 0x01, 0x02, 0x03, 0x04, 0xb1, 'a' };
+  EXPECT_EQ(COAP_NO_ERROR, ParseTCP(data));
+}
+
+TEST_F(TestCoapParse, TCP_FailDeclaredLength)
+{
+  // declared length 1, no data
+  EXPECT_EQ(BAD_REQUEST_4_00, ParseTCP({ 0x10, 0x01 }));
+  // declared length 13, only 12 bytes
+  Bytes data{ 0xd0, 0x00, 0x01, 0xff };
+  data.resize(data.size() + 11, 'a');
+  EXPECT_EQ(BAD_REQUEST_4_00, ParseTCP(data));
+  // maximal 4 bytes extended length
+  EXPECT_EQ(BAD_REQUEST_4_00,
+            ParseTCP({ 0xf0, 0xff, 0xff, 0xff, 0xff, 0x01, 0xff, 'a' }));
+}
+
+TEST_F(TestCoapParse, TCP_FailDataAfterMessage)
+{
+  // the data must contain only the declared message
+  EXPECT_EQ(BAD_REQUEST_4_00, ParseTCP({ 0x00, 0x01, 0xd0 }));
+  EXPECT_EQ(BAD_REQUEST_4_00, ParseTCP({ 0x00, 0x01, 0x00, 0x01 }));
+}
+
 TEST_F(TestCoapParse, TCP_LengthHeaderSize)
 {
   EXPECT_EQ(1, coap_tcp_get_length_header_size(0x00));
@@ -235,6 +270,41 @@ TEST_F(TestCoapParseWithServer, IsOSCOREMessage_FailTruncated)
     oc_message_unref(msg);
   }
 }
+
+#ifdef OC_TCP
+TEST_F(TestCoapParseWithServer, IsOSCOREMessageTCP)
+{
+  // OSCORE option (number 9) with flags 0x00 followed by Uri-Path "a"
+  oc_message_t *msg = NewMessage({ 0x40, 0x01, 0x91, 0x00, 0x21, 'a' }, TCP);
+  ASSERT_NE(nullptr, msg);
+  EXPECT_TRUE(oscore_is_oscore_message(msg));
+  oc_message_unref(msg);
+}
+
+TEST_F(TestCoapParseWithServer, IsOSCOREMessageTCP_FailDeclaredLength)
+{
+  std::vector<Bytes> messages = {
+    // declared length 4, only 2 bytes
+    { 0x40, 0x01, 0x91, 0x00 },
+    // maximal 4 bytes extended length
+    { 0xf0, 0xff, 0xff, 0xff, 0xff, 0x01, 0x91, 0x00 },
+  };
+  for (const auto &data : messages) {
+    oc_message_t *msg = NewMessage(data, TCP);
+    ASSERT_NE(nullptr, msg);
+    EXPECT_FALSE(oscore_is_oscore_message(msg));
+    coap_packet_t packet{};
+    EXPECT_NE(COAP_NO_ERROR, oscore_parse_outer_message(msg, &packet));
+    oc_message_unref(msg);
+  }
+
+  // the OSCORE option is behind the declared message
+  oc_message_t *msg = NewMessage({ 0x00, 0x01, 0x91, 0x00 }, TCP);
+  ASSERT_NE(nullptr, msg);
+  EXPECT_FALSE(oscore_is_oscore_message(msg));
+  oc_message_unref(msg);
+}
+#endif /* OC_TCP */
 
 #endif /* OC_SECURITY && OC_OSCORE */
 

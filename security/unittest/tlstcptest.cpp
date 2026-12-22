@@ -36,6 +36,7 @@
 #if defined(MBEDTLS_NET_C) && defined(MBEDTLS_TIMING_C) && !defined(__MINGW32__)
 
 #include <array>
+#include <string>
 #include <atomic>
 #include <thread>
 #include <vector>
@@ -62,8 +63,15 @@ public:
 // several CoAP messages in one TLS record are processed one by one
 TEST_F(TestTLSTCPWithServer, PipelinedMessages)
 {
-  auto epOpt =
-    oc::TestDevice::GetEndpoint(kDeviceID, SECURED | TCP, /*exclude*/ 0);
+#ifdef OC_IPV4
+  // IPv6 loopback is not available in all environments
+  unsigned flags = SECURED | TCP | IPV4;
+  std::string host = "127.0.0.1";
+#else  /* !OC_IPV4 */
+  unsigned flags = SECURED | TCP | IPV6;
+  std::string host = "::1";
+#endif /* OC_IPV4 */
+  auto epOpt = oc::TestDevice::GetEndpoint(kDeviceID, flags, /*exclude*/ 0);
   ASSERT_TRUE(epOpt.has_value());
   auto ep = std::move(*epOpt);
 
@@ -79,9 +87,9 @@ TEST_F(TestTLSTCPWithServer, PipelinedMessages)
 
   std::atomic<bool> done{ false };
   std::vector<uint8_t> received{};
-  std::thread client{ [&tls, &ep, &done, &received] {
+  std::thread client{ [&tls, &ep, &host, &done, &received] {
     if (!tls.ConnectWithHandshake(
-          "::1", static_cast<uint16_t>(oc_endpoint_port(&ep)))) {
+          host, static_cast<uint16_t>(oc_endpoint_port(&ep)))) {
       done.store(true);
       return;
     }

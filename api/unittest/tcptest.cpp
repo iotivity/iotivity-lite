@@ -118,7 +118,7 @@ public:
     size_t buffer_len = coap_oscore_serialize_message(
       &packet, &buffer[0], buffer.size(), true, true, oscore);
     ASSERT_LT(0, buffer_len);
-    ValidateMessage(exp, secure, &buffer[0], buffer.size());
+    ValidateMessage(exp, secure, &buffer[0], buffer_len);
   }
 
   static void ValidateHeaderLength(long exp, bool secure, const uint8_t *data,

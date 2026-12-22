@@ -71,6 +71,7 @@
 
 #include <assert.h>
 #include <stdio.h>
+#include <limits.h>
 #include <string.h>
 #include <inttypes.h>
 
@@ -1093,6 +1094,10 @@ coap_oscore_parse_options(coap_packet_t *packet, const uint8_t *data,
     }
     current_option += option - current_option;
 
+    if (option_delta > UINT_MAX - option_number) {
+      COAP_WRN("Invalid option - option number overflow");
+      return BAD_REQUEST_4_00;
+    }
     option_number += option_delta;
 
     if (option_number <= COAP_OPTION_SIZE1) {
@@ -1216,7 +1221,7 @@ coap_tcp_parse_message_length(const uint8_t *data, size_t data_size,
   uint8_t tcp_len =
     (COAP_TCP_HEADER_LEN_MASK & data[0]) >> COAP_TCP_HEADER_LEN_POSITION;
 
-  size_t length = 0;
+  uint64_t length = 0;
   uint8_t extended_bytes = 0;
   if (tcp_len < COAP_TCP_EXTENDED_LENGTH_1) {
     length = tcp_len;
@@ -1228,7 +1233,7 @@ coap_tcp_parse_message_length(const uint8_t *data, size_t data_size,
     }
     for (uint8_t i = 1; i <= extended_bytes; ++i) {
       length |=
-        ((uint32_t)(0x000000FF & data[i]) << (8 * (extended_bytes - i)));
+        ((uint64_t)(0x000000FF & data[i]) << (8 * (extended_bytes - i)));
     }
 
     if (COAP_TCP_EXTENDED_LENGTH_1 == tcp_len) {
@@ -1241,9 +1246,18 @@ coap_tcp_parse_message_length(const uint8_t *data, size_t data_size,
     }
   }
 
-  COAP_DBG("message_length : %zd, num_extended_length_bytes : %u", length,
-           extended_bytes);
-  *message_length = length;
+  // the total size of the message (header, token and the length) must be
+  // representable, also on 32-bit targets
+  if (length > (uint64_t)LONG_MAX -
+                 (COAP_TCP_DEFAULT_HEADER_LEN +
+                  COAP_TCP_MAX_EXTENDED_LENGTH_LEN + COAP_TOKEN_LEN)) {
+    COAP_ERR("invalid TCP message length");
+    return false;
+  }
+
+  COAP_DBG("message_length : %zu, num_extended_length_bytes : %u",
+           (size_t)length, extended_bytes);
+  *message_length = (size_t)length;
   *num_extended_length_bytes = extended_bytes;
   return true;
 }
@@ -1482,13 +1496,13 @@ coap_status_t
 coap_udp_parse_message(coap_packet_t *packet, uint8_t *data, size_t data_len,
                        bool validate)
 {
+  /* initialize packet */
+  memset(packet, 0, sizeof(coap_packet_t));
   if (data_len > UINT16_MAX) {
     COAP_WRN("message size(%zu) exceeds limit for UDP message(%u)", data_len,
              (unsigned)UINT16_MAX);
     return BAD_REQUEST_4_00;
   }
-  /* initialize packet */
-  memset(packet, 0, sizeof(coap_packet_t));
   if (data_len < COAP_HEADER_LEN) {
     COAP_WRN("message size(%zu) is smaller than the CoAP header", data_len);
     return BAD_REQUEST_4_00;
@@ -1573,14 +1587,13 @@ coap_status_t
 coap_tcp_parse_message(coap_packet_t *packet, uint8_t *data, size_t data_len,
                        bool validate)
 {
+  /* initialize packet */
+  memset(packet, 0, sizeof(coap_packet_t));
   if (data_len > UINT32_MAX) {
     COAP_WRN("message size(%zu) exceeds limit for TCP message(%lu)", data_len,
              (long unsigned)UINT32_MAX);
     return BAD_REQUEST_4_00;
   }
-
-  /* initialize packet */
-  memset(packet, 0, sizeof(coap_packet_t));
   if (data_len == 0) {
     return BAD_REQUEST_4_00;
   }
@@ -1605,8 +1618,10 @@ coap_tcp_parse_message(coap_packet_t *packet, uint8_t *data, size_t data_len,
     return BAD_REQUEST_4_00;
   }
   size_t header_len = COAP_TCP_DEFAULT_HEADER_LEN + num_extended_length_bytes;
-  if (data_len < header_len || data_len - header_len < packet->token_len) {
-    COAP_WRN("CoAP header or token exceeds the message");
+  size_t frame_len = header_len + packet->token_len + message_length;
+  if (data_len != frame_len) {
+    COAP_WRN("message size(%zu) differs from its declared size(%zu)", data_len,
+             frame_len);
     return BAD_REQUEST_4_00;
   }
   packet->code = packet->buffer[1 + num_extended_length_bytes];

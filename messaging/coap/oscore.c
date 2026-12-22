@@ -27,6 +27,7 @@
 #include "options_internal.h"
 #include "signal_internal.h"
 #include "oc_ri.h"
+#include <limits.h>
 #include <stdint.h>
 
 void
@@ -444,14 +445,20 @@ oscore_parse_inner_message(uint8_t *data, size_t data_len,
 }
 
 /* Return the length of the CoAP header including the token, or 0 if the
- * message is shorter */
+ * message is shorter or (for TCP) its size differs from the declared size */
 static size_t
-oscore_get_header_length(const oc_message_t *msg)
+oscore_get_header_length(const oc_message_t *msg, size_t *frame_len)
 {
   if (msg->length == 0) {
     return 0;
   }
   size_t header_len = COAP_HEADER_LEN;
+  size_t token_len = (COAP_HEADER_TOKEN_LEN_MASK & msg->data[0]) >>
+                     COAP_HEADER_TOKEN_LEN_POSITION;
+  if (token_len > COAP_TOKEN_LEN) {
+    return 0;
+  }
+  size_t len = msg->length;
 #ifdef OC_TCP
   if ((msg->endpoint.flags & TCP) != 0) {
     /* Calculate CoAP_TCP header length */
@@ -462,13 +469,17 @@ oscore_get_header_length(const oc_message_t *msg)
       return 0;
     }
     header_len = COAP_TCP_DEFAULT_HEADER_LEN + num_extended_length_bytes;
+    len = header_len + token_len + message_length;
+    if (msg->length != len) {
+      return 0;
+    }
   }
 #endif /* OC_TCP */
-  size_t token_len = (COAP_HEADER_TOKEN_LEN_MASK & msg->data[0]) >>
-                     COAP_HEADER_TOKEN_LEN_POSITION;
-  if (token_len > COAP_TOKEN_LEN || msg->length < header_len ||
-      msg->length - header_len < token_len) {
+  if (len < header_len || len - header_len < token_len) {
     return 0;
+  }
+  if (frame_len != NULL) {
+    *frame_len = len;
   }
   return header_len + token_len;
 }
@@ -477,12 +488,13 @@ bool
 oscore_is_oscore_message(const oc_message_t *msg)
 {
   /* Determine exact location of the CoAP options in the packet buffer */
-  size_t header_len = oscore_get_header_length(msg);
+  size_t frame_len = 0;
+  size_t header_len = oscore_get_header_length(msg, &frame_len);
   if (header_len == 0) {
     return false;
   }
   const uint8_t *current_option = msg->data + header_len;
-  const uint8_t *end = msg->data + msg->length;
+  const uint8_t *end = msg->data + frame_len;
 
   /* Parse outer options */
   unsigned int option_number = 0;
@@ -495,7 +507,8 @@ oscore_is_oscore_message(const oc_message_t *msg)
     }
 
     if (!coap_parse_option_header(&current_option, end, &option_delta,
-                                  &option_length)) {
+                                  &option_length) ||
+        option_delta > UINT_MAX - option_number) {
       return false;
     }
 
@@ -517,7 +530,8 @@ oscore_parse_outer_message(oc_message_t *msg, coap_packet_t *packet)
 {
   /* initialize packet */
   memset(packet, 0, sizeof(coap_packet_t));
-  if (oscore_get_header_length(msg) == 0) {
+  size_t frame_len = 0;
+  if (oscore_get_header_length(msg, &frame_len) == 0) {
     COAP_WRN("invalid CoAP header");
     return BAD_REQUEST_4_00;
   }
@@ -581,7 +595,7 @@ oscore_parse_outer_message(oc_message_t *msg, coap_packet_t *packet)
 
   /* Parse outer options */
   coap_status_t ret = coap_oscore_parse_options(
-    packet, msg->data, msg->length, current_option, false, true, true, false);
+    packet, msg->data, frame_len, current_option, false, true, true, false);
   if (COAP_NO_ERROR != ret) {
     COAP_DBG("coap_oscore_parse_options failed! %d", ret);
     return ret;
