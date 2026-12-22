@@ -106,13 +106,9 @@ free_rep_internal(oc_rep_t *rep_value)
   oc_memb_free(g_rep_objects, rep_value);
 }
 
-void
-oc_free_rep(oc_rep_t *rep)
+static void
+rep_free_value(oc_rep_t *rep)
 {
-  if (rep == NULL) {
-    return;
-  }
-  oc_free_rep(rep->next);
   switch (rep->type) {
   case OC_REP_BYTE_STRING_ARRAY:
   case OC_REP_STRING_ARRAY:
@@ -144,6 +140,17 @@ oc_free_rep(oc_rep_t *rep)
     oc_free_string(&rep->name);
   }
   free_rep_internal(rep);
+}
+
+void
+oc_free_rep(oc_rep_t *rep)
+{
+  // free the list in a loop, only the nested objects are freed recursively
+  while (rep != NULL) {
+    oc_rep_t *next = rep->next;
+    rep_free_value(rep);
+    rep = next;
+  }
 }
 
 const oc_rep_t *

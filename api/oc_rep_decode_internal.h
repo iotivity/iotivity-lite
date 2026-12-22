@@ -28,6 +28,13 @@
 extern "C" {
 #endif
 
+#ifndef OC_REP_MAX_NESTING_DEPTH
+/** Maximal depth of nested objects and arrays (including the root object or
+ * array) accepted by the decoders, the decoders are recursive and the limit
+ * protects the stack */
+#define OC_REP_MAX_NESTING_DEPTH (16)
+#endif /* OC_REP_MAX_NESTING_DEPTH */
+
 typedef enum {
   OC_REP_CBOR_DECODER = 0 /* default decoder */,
 #ifdef OC_JSON_ENCODER

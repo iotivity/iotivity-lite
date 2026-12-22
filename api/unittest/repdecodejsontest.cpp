@@ -20,6 +20,7 @@
 
 #ifdef OC_JSON_ENCODER
 
+#include "api/oc_rep_decode_internal.h"
 #include "api/oc_rep_decode_json_internal.h"
 #include "api/oc_rep_encode_json_internal.h"
 #include "api/oc_rep_internal.h"
@@ -456,6 +457,56 @@ TEST_F(TestRepDecodeJson, Decode_InvalidJson)
   oc_rep_parse_result_t result{};
   ASSERT_NE(CborNoError,
             oc_rep_parse_json(jsonObj.data(), jsonObj.size(), &result));
+}
+
+TEST_F(TestRepDecodeJson, DecodeRootObjectArray_InvalidKey)
+{
+  for (const char *json : {
+         R"([{2:3}])",
+         R"([{"a":1},{2:3}])",
+         R"([{"a":[{2:3}]}])",
+       }) {
+    auto jsonObj = oc::GetVector<uint8_t>(json, true);
+    oc_rep_parse_result_t result{};
+    EXPECT_NE(CborNoError,
+              oc_rep_parse_json(jsonObj.data(), jsonObj.size(), &result))
+      << json;
+  }
+}
+
+TEST_F(TestRepDecodeJson, DecodeRootArray_Invalid)
+{
+  for (const char *json : {
+         R"([]x)",
+         R"([{}]x)",
+       }) {
+    auto jsonObj = oc::GetVector<uint8_t>(json, true);
+    oc_rep_parse_result_t result{};
+    int err = oc_rep_parse_json(jsonObj.data(), jsonObj.size(), &result);
+    if (err == CborNoError && result.type == OC_REP_PARSE_RESULT_REP) {
+      oc_free_rep(result.rep);
+    }
+  }
+}
+
+TEST_F(TestRepDecodeJson, DecodeNested)
+{
+  auto nested = [](size_t depth) {
+    std::string json{};
+    for (size_t i = 0; i < depth; ++i) {
+      json += R"({"a":)";
+    }
+    json += "1";
+    json += std::string(depth, '}');
+    return json;
+  };
+  oc_rep_parse_result_t result{};
+  auto json = oc::GetVector<uint8_t>(nested(OC_REP_MAX_NESTING_DEPTH), true);
+  ASSERT_EQ(CborNoError, oc_rep_parse_json(json.data(), json.size(), &result));
+  oc_free_rep(result.rep);
+  json = oc::GetVector<uint8_t>(nested(1000), true);
+  EXPECT_EQ(CborErrorNestingTooDeep,
+            oc_rep_parse_json(json.data(), json.size(), &result));
 }
 
 #endif /* OC_JSON_ENCODER */

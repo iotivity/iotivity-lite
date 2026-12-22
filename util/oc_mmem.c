@@ -42,6 +42,7 @@
 #include "util/oc_mem_trace_internal.h"
 #endif /* OC_MEMORY_TRACE */
 
+#include <limits.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
@@ -97,9 +98,18 @@ _oc_mmem_alloc(
   }
 
   const uint8_t type_size = memm_type_size(pool_type);
+  if (type_size == 0 || size > (size_t)INT_MAX / type_size) {
+    OC_ERR("allocation size overflow");
+    return 0;
+  }
   size_t bytes_allocated = size * type_size;
 #ifdef OC_DYNAMIC_ALLOCATION
-  m->ptr = malloc(size * type_size);
+  m->ptr = malloc(bytes_allocated);
+  if (m->ptr == NULL && bytes_allocated > 0) {
+    OC_ERR("insufficient memory");
+    m->size = 0;
+    return 0;
+  }
   m->size = size;
 #else  /* !OC_DYNAMIC_ALLOCATION */
   switch (pool_type) {

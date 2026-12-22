@@ -42,6 +42,7 @@ extern "C" {
 #define OC_SCHEME_COAPS_TCP "coaps+tcp://"
 
 #define OC_SCHEME_OCF "ocf://"
+#define OC_SCHEME_OCF_LEN (sizeof(OC_SCHEME_OCF) - 1)
 
 typedef enum {
   OC_IPV6_ADDR_SCOPE_LOCAL = 0x01,

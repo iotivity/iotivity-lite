@@ -1371,7 +1371,7 @@ oc_discovery_process_payload(const uint8_t *payload, size_t len,
    * its first object. It is traversed in the following loop to obtain a
    * handle to its array of links.
    */
-  if (rep != NULL && rep->value.object != NULL) {
+  if (rep != NULL && rep->type == OC_REP_OBJECT && rep->value.object != NULL) {
     rep = rep->value.object;
   }
 
@@ -1394,10 +1394,19 @@ oc_discovery_process_payload(const uint8_t *payload, size_t len,
   }
 
   while (links != NULL) {
-    /* Reset bm in every round as this can be omitted if 0. */
+    if (links->type != OC_REP_OBJECT) {
+      links = links->next;
+      continue;
+    }
+    /* Reset the values in every round as they can be omitted. */
     oc_uuid_t di;
+    memset(&di, 0, sizeof(di));
     oc_resource_properties_t bm = 0;
     oc_endpoint_t *eps_list = NULL;
+    anchor = NULL;
+    uri = NULL;
+    types = NULL;
+    iface_mask = 0;
     oc_rep_t *link = links->value.object;
 
     while (link != NULL) {
@@ -1406,7 +1415,13 @@ oc_discovery_process_payload(const uint8_t *payload, size_t len,
         if (oc_string_len(link->name) == 6 &&
             memcmp(oc_string(link->name), "anchor", 6) == 0) {
           anchor = &link->value.string;
-          oc_str_to_uuid(oc_string(*anchor) + 6, &di);
+          // anchor is "ocf://<di>"
+          if (oc_string_len(*anchor) > OC_SCHEME_OCF_LEN &&
+              memcmp(oc_string(*anchor), OC_SCHEME_OCF, OC_SCHEME_OCF_LEN) ==
+                0) {
+            oc_str_to_uuid_v1(oc_string(*anchor) + OC_SCHEME_OCF_LEN,
+                              oc_string_len(*anchor) - OC_SCHEME_OCF_LEN, &di);
+          }
         } else if (oc_string_len(link->name) == 4 &&
                    memcmp(oc_string(link->name), "href", 4) == 0) {
           uri = &link->value.string;
