@@ -251,6 +251,22 @@ void coap_send_message(oc_message_t *message) OC_NONNULL();
  * first BAD_REQUEST
  * @return coap_status_t
  */
+/**
+ * @brief Parse the header of an option (delta and length, including the
+ * extended values) and check that the option value fits in the message.
+ *
+ * @param[in,out] current position of the option header, moved to the option
+ * value on success (cannot be NULL)
+ * @param end end of the message data (cannot be NULL)
+ * @param[out] option_delta option delta (cannot be NULL)
+ * @param[out] option_length length of the option value (cannot be NULL)
+ * @return true on success
+ * @return false the header is invalid or exceeds the message
+ */
+bool coap_parse_option_header(const uint8_t **current, const uint8_t *end,
+                              unsigned int *option_delta, size_t *option_length)
+  OC_NONNULL();
+
 coap_status_t coap_oscore_parse_options(coap_packet_t *packet,
                                         const uint8_t *data, size_t data_len,
                                         uint8_t *current_option, bool inner,
@@ -294,6 +310,10 @@ void coap_tcp_init_message(coap_packet_t *packet, uint8_t code) OC_NONNULL();
 void coap_tcp_set_header_length(coap_packet_t *packet,
                                 uint8_t num_extended_length_bytes, uint8_t len,
                                 size_t extended_len) OC_NONNULL();
+
+/** @brief Get the number of bytes (the first byte and the extended length
+ * bytes) needed to calculate the size of a CoAP TCP message */
+size_t coap_tcp_get_length_header_size(uint8_t first_byte);
 
 /** @brief Examine data as if it contains a valid CoAP TCP message header and
  * extract the total message size

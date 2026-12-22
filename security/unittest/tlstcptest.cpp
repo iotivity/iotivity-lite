@@ -1,0 +1,122 @@
+/******************************************************************
+ *
+ * Copyright (c) 2026 plgd.dev s.r.o.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License"),
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ ******************************************************************/
+
+#include "oc_config.h"
+
+#if defined(OC_SECURITY) && defined(OC_TCP)
+
+#include "api/oc_endpoint_internal.h"
+#include "messaging/coap/signal_internal.h"
+#include "port/oc_log_internal.h"
+#include "security/oc_pstat_internal.h"
+#include "security/oc_tls_internal.h"
+#include "tests/gtest/Device.h"
+#include "tests/gtest/tls/DTLS.h"
+#include "tests/gtest/tls/DTLSClient.h"
+
+#include "gtest/gtest.h"
+
+#include "mbedtls/build_info.h"
+
+#if defined(MBEDTLS_NET_C) && defined(MBEDTLS_TIMING_C) && !defined(__MINGW32__)
+
+#include <array>
+#include <atomic>
+#include <thread>
+#include <vector>
+
+static constexpr size_t kDeviceID{ 0 };
+
+class TestTLSTCPWithServer : public testing::Test {
+public:
+  static void SetUpTestCase()
+  {
+    ASSERT_TRUE(oc::TestDevice::StartServer());
+    oc_sec_get_pstat(kDeviceID)->s = OC_DOS_RFNOP;
+  }
+
+  static void TearDownTestCase() { oc::TestDevice::StopServer(); }
+
+  void TearDown() override
+  {
+    oc_tls_close_peers(nullptr, nullptr);
+    oc::TestDevice::Reset();
+  }
+};
+
+// several CoAP messages in one TLS record are processed one by one
+TEST_F(TestTLSTCPWithServer, PipelinedMessages)
+{
+  auto epOpt =
+    oc::TestDevice::GetEndpoint(kDeviceID, SECURED | TCP, /*exclude*/ 0);
+  ASSERT_TRUE(epOpt.has_value());
+  auto ep = std::move(*epOpt);
+
+  oc::tls::PreSharedKey psk = {
+    0xD1, 0xD0, 0xDB, 0x1F, 0x8B, 0xB2, 0x40, 0x55,
+    0x9B, 0x07, 0xB8, 0x76, 0x50, 0x7E, 0x25, 0xCF,
+  };
+  auto hint = oc::tls::AddPresharedKey(kDeviceID, psk);
+  ASSERT_TRUE(hint.has_value());
+
+  oc::tls::DTLSClient tls{ /*stream*/ true };
+  tls.SetPresharedKey(psk, *hint);
+
+  std::atomic<bool> done{ false };
+  std::vector<uint8_t> received{};
+  std::thread client{ [&tls, &ep, &done, &received] {
+    if (!tls.ConnectWithHandshake(
+          "::1", static_cast<uint16_t>(oc_endpoint_port(&ep)))) {
+      done.store(true);
+      return;
+    }
+    // two empty 7.02 Ping signal messages in one write
+    std::array<uint8_t, 4> pings = { 0x00, PING_7_02, 0x00, PING_7_02 };
+    if (mbedtls_ssl_write(tls.GetSSLContext(), pings.data(), pings.size()) !=
+        static_cast<int>(pings.size())) {
+      done.store(true);
+      return;
+    }
+    // expect two 7.03 Pong signal messages
+    std::array<uint8_t, 64> buf{};
+    while (received.size() < 4) {
+      int ret = mbedtls_ssl_read(tls.GetSSLContext(), buf.data(), buf.size());
+      if (ret == MBEDTLS_ERR_SSL_WANT_READ ||
+          ret == MBEDTLS_ERR_SSL_WANT_WRITE) {
+        continue;
+      }
+      if (ret <= 0) {
+        break;
+      }
+      received.insert(received.end(), buf.begin(), buf.begin() + ret);
+    }
+    done.store(true);
+  } };
+
+  while (!done.load()) {
+    oc::TestDevice::PoolEventsMs(50);
+  }
+  client.join();
+
+  std::vector<uint8_t> pongs = { 0x00, PONG_7_03, 0x00, PONG_7_03 };
+  EXPECT_EQ(pongs, received);
+}
+
+#endif /* MBEDTLS_NET_C && MBEDTLS_TIMING_C && !__MINGW32__ */
+
+#endif /* OC_SECURITY && OC_TCP */

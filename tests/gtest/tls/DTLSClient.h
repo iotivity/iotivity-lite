@@ -45,7 +45,8 @@ namespace oc::tls {
 
 class DTLSClient : public MbedTLSService {
 public:
-  DTLSClient();
+  /// @param stream use TLS over TCP instead of DTLS over UDP
+  explicit DTLSClient(bool stream = false);
   ~DTLSClient();
 
   DTLSClient(DTLSClient &) = delete;
@@ -80,6 +81,7 @@ private:
   mbedtls_ssl_cookie_ctx cookieCtx_;
   mbedtls_timing_delay_context timer_;
 
+  bool stream_{ false };
   PreSharedKey psk_{};
   IdentityHint hint_{};
   std::vector<int> ciphers_{};

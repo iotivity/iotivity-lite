@@ -1005,6 +1005,53 @@ coap_oscore_parse_option(coap_packet_t *packet, uint8_t *current_option,
   return COAP_NO_ERROR;
 }
 
+static bool
+coap_parse_option_extended_value(const uint8_t **current, const uint8_t *end,
+                                 size_t *value)
+{
+  if (*value == 13) {
+    if (end - *current < 1) {
+      return false;
+    }
+    *value += (*current)[0];
+    *current += 1;
+  } else if (*value == 14) {
+    if (end - *current < 2) {
+      return false;
+    }
+    *value += 255 + (((size_t)(*current)[0]) << 8) + (*current)[1];
+    *current += 2;
+  } else if (*value == 15) {
+    // reserved for the payload marker
+    return false;
+  }
+  return true;
+}
+
+bool
+coap_parse_option_header(const uint8_t **current, const uint8_t *end,
+                         unsigned int *option_delta, size_t *option_length)
+{
+  const uint8_t *cur = *current;
+  if (cur >= end) {
+    return false;
+  }
+  size_t delta = cur[0] >> 4;
+  size_t length = cur[0] & 0x0F;
+  ++cur;
+  if (!coap_parse_option_extended_value(&cur, end, &delta) ||
+      !coap_parse_option_extended_value(&cur, end, &length)) {
+    return false;
+  }
+  if (length > (size_t)(end - cur)) {
+    return false;
+  }
+  *current = cur;
+  *option_delta = (unsigned int)delta;
+  *option_length = length;
+  return true;
+}
+
 coap_status_t
 coap_oscore_parse_options(coap_packet_t *packet, const uint8_t *data,
                           size_t data_len, uint8_t *current_option, bool inner,
@@ -1038,31 +1085,13 @@ coap_oscore_parse_options(coap_packet_t *packet, const uint8_t *data,
       break;
     }
 
-    option_delta = current_option[0] >> 4;
-    option_length = current_option[0] & 0x0F;
-    ++current_option;
-
-    if (option_delta == 13) {
-      option_delta += current_option[0];
-      ++current_option;
-    } else if (option_delta == 14) {
-      option_delta += 255;
-      option_delta += current_option[0] << 8;
-      ++current_option;
-      option_delta += current_option[0];
-      ++current_option;
+    const uint8_t *option = current_option;
+    if (!coap_parse_option_header(&option, data + data_len, &option_delta,
+                                  &option_length)) {
+      COAP_WRN("Invalid option - option header exceeds packet length");
+      return BAD_REQUEST_4_00;
     }
-
-    if (option_length == 13) {
-      option_length += current_option[0];
-      ++current_option;
-    } else if (option_length == 14) {
-      option_length += 255;
-      option_length += current_option[0] << 8;
-      ++current_option;
-      option_length += current_option[0];
-      ++current_option;
-    }
+    current_option += option - current_option;
 
     option_number += option_delta;
 
@@ -1070,10 +1099,6 @@ coap_oscore_parse_options(coap_packet_t *packet, const uint8_t *data,
       COAP_DBG("OPTION %u (delta %u, len %zu):", option_number, option_delta,
                option_length);
       SET_OPTION(packet, option_number);
-    }
-    if (current_option + option_length > data + data_len) {
-      COAP_WRN("Invalid option - option length exceeds packet length");
-      return BAD_REQUEST_4_00;
     }
     coap_status_t s =
       coap_oscore_parse_option(packet, current_option, inner, outer, oscore,
@@ -1464,6 +1489,10 @@ coap_udp_parse_message(coap_packet_t *packet, uint8_t *data, size_t data_len,
   }
   /* initialize packet */
   memset(packet, 0, sizeof(coap_packet_t));
+  if (data_len < COAP_HEADER_LEN) {
+    COAP_WRN("message size(%zu) is smaller than the CoAP header", data_len);
+    return BAD_REQUEST_4_00;
+  }
   /* pointer to packet bytes */
   packet->buffer = data;
   packet->transport_type = COAP_TRANSPORT_UDP;
@@ -1486,6 +1515,10 @@ coap_udp_parse_message(coap_packet_t *packet, uint8_t *data, size_t data_len,
     COAP_WRN("Token Length must not be more than 8");
     return BAD_REQUEST_4_00;
   }
+  if (data_len - COAP_HEADER_LEN < packet->token_len) {
+    COAP_WRN("Token exceeds the message");
+    return BAD_REQUEST_4_00;
+  }
 
   uint8_t *current_option = data + COAP_HEADER_LEN;
 
@@ -1506,6 +1539,17 @@ coap_udp_parse_message(coap_packet_t *packet, uint8_t *data, size_t data_len,
 }
 
 #ifdef OC_TCP
+
+size_t
+coap_tcp_get_length_header_size(uint8_t first_byte)
+{
+  uint8_t tcp_len =
+    (COAP_TCP_HEADER_LEN_MASK & first_byte) >> COAP_TCP_HEADER_LEN_POSITION;
+  if (tcp_len < COAP_TCP_EXTENDED_LENGTH_1) {
+    return 1;
+  }
+  return 1 + ((size_t)1 << (tcp_len - COAP_TCP_EXTENDED_LENGTH_1));
+}
 
 long
 coap_tcp_get_packet_size(const uint8_t *data, size_t data_size)
@@ -1537,6 +1581,9 @@ coap_tcp_parse_message(coap_packet_t *packet, uint8_t *data, size_t data_len,
 
   /* initialize packet */
   memset(packet, 0, sizeof(coap_packet_t));
+  if (data_len == 0) {
+    return BAD_REQUEST_4_00;
+  }
 
   /* pointer to packet bytes */
   packet->buffer = data;
@@ -1553,12 +1600,16 @@ coap_tcp_parse_message(coap_packet_t *packet, uint8_t *data, size_t data_len,
   packet->mid = 0;
   packet->token_len = (COAP_HEADER_TOKEN_LEN_MASK & packet->buffer[0]) >>
                       COAP_HEADER_TOKEN_LEN_POSITION;
-  packet->code = packet->buffer[1 + num_extended_length_bytes];
-
   if (packet->token_len > COAP_TOKEN_LEN) {
     COAP_DBG("Token Length must not be more than 8");
     return BAD_REQUEST_4_00;
   }
+  size_t header_len = COAP_TCP_DEFAULT_HEADER_LEN + num_extended_length_bytes;
+  if (data_len < header_len || data_len - header_len < packet->token_len) {
+    COAP_WRN("CoAP header or token exceeds the message");
+    return BAD_REQUEST_4_00;
+  }
+  packet->code = packet->buffer[1 + num_extended_length_bytes];
 
   uint8_t *current_option =
     data + COAP_TCP_DEFAULT_HEADER_LEN + num_extended_length_bytes;

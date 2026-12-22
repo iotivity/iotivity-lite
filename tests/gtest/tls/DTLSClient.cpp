@@ -80,8 +80,9 @@ DTLSClient::ConfPSKCb(void *data, mbedtls_ssl_context *ssl,
   return 0;
 }
 
-DTLSClient::DTLSClient()
+DTLSClient::DTLSClient(bool stream)
   : service_{ this, nullptr }
+  , stream_{ stream }
   , ciphers_{
     MBEDTLS_TLS_ECDHE_PSK_WITH_AES_128_CBC_SHA256,
 #ifdef OC_PKI
@@ -126,7 +127,8 @@ DTLSClient::DTLSClient()
   }
 
   if ((mbedtls_ssl_config_defaults(&config_, MBEDTLS_SSL_IS_CLIENT,
-                                   MBEDTLS_SSL_TRANSPORT_DATAGRAM,
+                                   stream_ ? MBEDTLS_SSL_TRANSPORT_STREAM
+                                           : MBEDTLS_SSL_TRANSPORT_DATAGRAM,
                                    MBEDTLS_SSL_PRESET_DEFAULT)) != 0) {
     throw std::string("cannot configure DTLS");
   }
@@ -144,9 +146,12 @@ DTLSClient::DTLSClient()
   mbedtls_ssl_conf_rng(&config_, mbedtls_ctr_drbg_random, &ctrDrbg_);
 
   mbedtls_ssl_conf_psk_cb(&config_, ConfPSKCb, this);
-  mbedtls_ssl_conf_dtls_cookies(&config_, mbedtls_ssl_cookie_write,
-                                mbedtls_ssl_cookie_check, &cookieCtx_);
-  mbedtls_ssl_conf_handshake_timeout(&config_, 1000, 10000);
+  if (!stream_) {
+    mbedtls_ssl_conf_dtls_cookies(&config_, mbedtls_ssl_cookie_write,
+                                  mbedtls_ssl_cookie_check, &cookieCtx_);
+    mbedtls_ssl_conf_handshake_timeout(&config_, 1000, 10000);
+  }
+  mbedtls_ssl_conf_read_timeout(&config_, 10000);
   mbedtls_ssl_conf_ciphersuites(&config_, ciphers_.data());
 
   if ((mbedtls_ssl_setup(&ssl_, &config_)) != 0) {
@@ -173,7 +178,8 @@ DTLSClient::Connect(const std::string &host, uint16_t port)
 {
   std::string port_str = std::to_string(port);
   return mbedtls_net_connect(&serverFd_, host.c_str(), port_str.c_str(),
-                             MBEDTLS_NET_PROTO_UDP);
+                             stream_ ? MBEDTLS_NET_PROTO_TCP
+                                     : MBEDTLS_NET_PROTO_UDP);
 }
 
 void

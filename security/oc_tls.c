@@ -2817,36 +2817,54 @@ assert_all_roles_internal(oc_client_response_t *data)
 
 #ifdef OC_TCP
 
+static bool
+tls_tcp_allocate_recv_message(oc_tls_peer_t *peer)
+{
+  if (peer->processed_recv_message != NULL) {
+    return true;
+  }
+  peer->processed_recv_message = oc_allocate_message();
+  if (peer->processed_recv_message == NULL) {
+    return false;
+  }
+  peer->processed_recv_message->encrypted = 0;
+  memcpy(&peer->processed_recv_message->endpoint, &peer->endpoint,
+         sizeof(oc_endpoint_t));
+  return true;
+}
+
 static void
 tls_read_application_data_tcp(oc_tls_peer_t *peer)
 {
-  if (peer->processed_recv_message == NULL) {
-    peer->processed_recv_message = oc_allocate_message();
-    if (peer->processed_recv_message == NULL) {
-      return;
-    }
-    peer->processed_recv_message->encrypted = 0;
-    memcpy(&peer->processed_recv_message->endpoint, &peer->endpoint,
-           sizeof(oc_endpoint_t));
+  if (!tls_tcp_allocate_recv_message(peer)) {
+    return;
   }
   while (peer->processed_recv_message != NULL) {
     size_t want_read = 0;
     size_t total_length = 0;
-    if (peer->processed_recv_message->length < OC_TCP_DEFAULT_RECEIVE_SIZE) {
-      want_read =
-        OC_TCP_DEFAULT_RECEIVE_SIZE - peer->processed_recv_message->length;
+    size_t length = peer->processed_recv_message->length;
+    // read only the bytes of the current message: first the bytes needed to
+    // calculate its size, then the rest of the message, the decrypted data can
+    // also contain the next message
+    size_t length_header_size =
+      length > 0
+        ? coap_tcp_get_length_header_size(peer->processed_recv_message->data[0])
+        : 1;
+    if (length < length_header_size) {
+      want_read = length_header_size - length;
     } else {
-      total_length =
-        coap_tcp_get_packet_size(peer->processed_recv_message->data,
-                                 peer->processed_recv_message->length);
-      if (total_length > (size_t)OC_PDU_SIZE) {
-        OC_ERR("oc_tls_tcp: total receive length(%ld) is bigger than max pdu "
+      long packet_size =
+        coap_tcp_get_packet_size(peer->processed_recv_message->data, length);
+      if (packet_size < 0 || (size_t)packet_size > (size_t)OC_PDU_SIZE ||
+          (size_t)packet_size <= length) {
+        OC_ERR("oc_tls_tcp: invalid total receive length(%ld), max pdu "
                "size(%ld)",
-               (long)total_length, (long)OC_PDU_SIZE);
+               packet_size, (long)OC_PDU_SIZE);
         oc_tls_free_peer(peer, false, false, true);
         return;
       }
-      want_read = total_length - peer->processed_recv_message->length;
+      total_length = (size_t)packet_size;
+      want_read = total_length - length;
 #ifdef OC_HAS_FEATURE_MESSAGE_DYNAMIC_BUFFER
       oc_message_shrink_buffer(peer->processed_recv_message, total_length);
 #endif /* OC_HAS_FEATURE_MESSAGE_DYNAMIC_BUFFER */
@@ -2885,7 +2903,12 @@ tls_read_application_data_tcp(oc_tls_peer_t *peer)
         oc_message_unref(peer->processed_recv_message);
       }
       peer->processed_recv_message = NULL;
-      return;
+      // the decrypted record can contain the next message, the socket does
+      // not signal it again
+      if (mbedtls_ssl_get_bytes_avail(&peer->ssl_ctx) == 0 ||
+          !tls_tcp_allocate_recv_message(peer)) {
+        return;
+      }
     }
   }
 }
