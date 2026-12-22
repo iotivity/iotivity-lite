@@ -71,6 +71,12 @@ TEST_F(TestTLSTCPWithServer, PipelinedMessages)
   unsigned flags = SECURED | TCP | IPV6;
   std::string host = "::1";
 #endif /* OC_IPV4 */
+  // the number of TLS peers can be limited (OC_MAX_TLS_PEERS), so the peers
+  // of the previous tests must be closed
+  oc_tls_close_peers(nullptr, nullptr);
+  oc::TestDevice::PoolEventsMs(10);
+  ASSERT_EQ(0, oc_tls_num_peers(kDeviceID));
+
   auto epOpt = oc::TestDevice::GetEndpoint(kDeviceID, flags, /*exclude*/ 0);
   ASSERT_TRUE(epOpt.has_value());
   auto ep = std::move(*epOpt);
@@ -87,9 +93,11 @@ TEST_F(TestTLSTCPWithServer, PipelinedMessages)
 
   std::atomic<bool> done{ false };
   std::vector<uint8_t> received{};
-  std::thread client{ [&tls, &ep, &host, &done, &received] {
+  std::string error{};
+  std::thread client{ [&tls, &ep, &host, &done, &received, &error] {
     if (!tls.ConnectWithHandshake(
           host, static_cast<uint16_t>(oc_endpoint_port(&ep)))) {
+      error = "connect or handshake failed";
       done.store(true);
       return;
     }
@@ -97,6 +105,7 @@ TEST_F(TestTLSTCPWithServer, PipelinedMessages)
     std::array<uint8_t, 4> pings = { 0x00, PING_7_02, 0x00, PING_7_02 };
     if (mbedtls_ssl_write(tls.GetSSLContext(), pings.data(), pings.size()) !=
         static_cast<int>(pings.size())) {
+      error = "write failed";
       done.store(true);
       return;
     }
@@ -109,6 +118,7 @@ TEST_F(TestTLSTCPWithServer, PipelinedMessages)
         continue;
       }
       if (ret <= 0) {
+        error = "read failed: " + std::to_string(ret);
         break;
       }
       received.insert(received.end(), buf.begin(), buf.begin() + ret);
@@ -122,7 +132,7 @@ TEST_F(TestTLSTCPWithServer, PipelinedMessages)
   client.join();
 
   std::vector<uint8_t> pongs = { 0x00, PONG_7_03, 0x00, PONG_7_03 };
-  EXPECT_EQ(pongs, received);
+  EXPECT_EQ(pongs, received) << error;
 }
 
 #endif /* MBEDTLS_NET_C && MBEDTLS_TIMING_C && !__MINGW32__ */
