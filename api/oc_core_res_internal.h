@@ -72,8 +72,14 @@ oc_device_info_t *oc_core_add_new_device(oc_add_new_device_t cfg);
  * stored data in the same way as oc_main_init does for the devices added during
  * initialization.
  *
- * @note Only appending is supported: index must be the current number of
- * devices.
+ * The index can be:
+ *  - the number of devices: the device is appended,
+ *  - greater than the number of devices: the slots between are added as
+ *    removed devices (placeholders) and the device is appended,
+ *  - the index of a removed device: the slot is reused.
+ * The stored data are keyed by the index of the device, so a device re-added
+ * at the same index loads its stored data.
+ *
  * @note The connectivity of the device is not initialized, the caller decides
  * when to call oc_connectivity_init for it.
  * @note The cloud context is not created for the device.
@@ -82,13 +88,37 @@ oc_device_info_t *oc_core_add_new_device(oc_add_new_device_t cfg);
  * not access the device until the function returns.
  *
  * @param cfg device configuration
- * @param index index of the new device; must be equal to the number of devices
+ * @param index index of the new device
  * @return oc_device_info_t* information of the new device
- * @return NULL on failure (stack not initialized, invalid index or
- * configuration, device limit reached)
+ * @return NULL on failure (stack not initialized, index used by another
+ * device, invalid configuration, device limit reached)
  */
 oc_device_info_t *oc_core_add_new_device_at_index(oc_add_new_device_t cfg,
                                                   size_t index);
+
+/**
+ * @brief Remove a device added by oc_core_add_new_device_at_index.
+ *
+ * Deletes the application resources and the collections of the device,
+ * removes the observers and the scheduled callbacks of its resources, closes
+ * its (D)TLS sessions and frees its runtime data (core resources, device
+ * information, security and software update data). The slot of the device is
+ * kept and marked as removed, so the indexes of the other devices do not
+ * change; the slot can be reused by oc_core_add_new_device_at_index.
+ *
+ * @note The stored data of the device are not deleted, call oc_reset_device
+ * before the removal to reset them.
+ * @note The connectivity of the device must be shut down
+ * (oc_connectivity_shutdown) by the caller before the removal.
+ * @note The devices added by oc_add_device must not be removed (their cloud
+ * contexts and other data created by oc_main_init are not freed).
+ * @note Must be called from the thread running the stack.
+ *
+ * @param index index of the device
+ * @return true the device was removed
+ * @return false no such device (invalid index or already removed)
+ */
+bool oc_core_remove_device_at_index(size_t index);
 
 #endif /* OC_HAS_FEATURE_DEVICE_ADD */
 
@@ -194,6 +224,11 @@ void oc_core_device_set_name(size_t device, const char *name, size_t name_len)
 
 /** @brief Check if the value is a valid device index */
 bool oc_core_device_is_valid(size_t device);
+
+/** @brief Check if the device at the index was removed by
+ * oc_core_remove_device_at_index (or is a placeholder created by
+ * oc_core_add_new_device_at_index) */
+bool oc_core_device_is_removed(size_t device);
 
 #ifdef __cplusplus
 }

@@ -33,6 +33,7 @@
 #include "oc_sdi_internal.h"
 #include "oc_sp_internal.h"
 #include "oc_svr_internal.h"
+#include "oc_tls_internal.h"
 #include "port/oc_log_internal.h"
 
 static void
@@ -73,7 +74,7 @@ oc_sec_svr_create(void)
 #ifdef OC_HAS_FEATURE_DEVICE_ADD
 
 void
-oc_sec_svr_create_new_device(size_t device_index)
+oc_sec_svr_init_new_device(size_t device_index)
 {
   oc_sec_doxm_init_at_index(device_index);
   oc_sec_pstat_init_at_index(device_index);
@@ -82,8 +83,35 @@ oc_sec_svr_create_new_device(size_t device_index)
   oc_sec_ael_init_at_index(device_index);
   oc_sec_sp_init_at_index(device_index);
   oc_sec_sdi_init_at_index(device_index);
+}
 
+void
+oc_sec_svr_create_new_device(size_t device_index)
+{
+  oc_sec_svr_init_new_device(device_index);
   svr_create_device_resources(device_index);
+}
+
+static bool
+svr_tls_peer_of_device(const oc_tls_peer_t *peer, void *user_data)
+{
+  return peer->endpoint.device == *(const size_t *)user_data;
+}
+
+void
+oc_sec_svr_deinit_device(size_t device_index)
+{
+  oc_tls_close_peers(svr_tls_peer_of_device, &device_index);
+#ifdef OC_PKI
+  oc_sec_free_roles_for_device(device_index);
+#endif /* OC_PKI */
+  oc_sec_sdi_deinit_at_index(device_index);
+  oc_sec_sp_deinit_at_index(device_index);
+  oc_sec_ael_deinit_at_index(device_index);
+  oc_sec_cred_deinit_at_index(device_index);
+  oc_sec_acl_deinit_at_index(device_index);
+  oc_sec_pstat_deinit_at_index(device_index);
+  oc_sec_doxm_deinit_at_index(device_index);
 }
 
 #endif /* OC_HAS_FEATURE_DEVICE_ADD */

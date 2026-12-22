@@ -20,6 +20,7 @@
 
 #ifdef OC_HAS_FEATURE_ETAG
 
+#include "api/oc_core_res_internal.h"
 #include "api/oc_discovery_internal.h"
 #include "api/oc_etag_internal.h"
 #include "api/oc_helpers_internal.h"
@@ -314,6 +315,9 @@ oc_etag_dump(void)
 {
   bool success = etag_dump_platform_resources();
   for (size_t i = 0; i < oc_core_get_num_devices(); ++i) {
+    if (oc_core_device_is_removed(i)) {
+      continue;
+    }
     etag_encode_data_t encode_data = { false };
     if (oc_storage_data_save(OC_ETAG_STORE_NAME, i, etag_store_encode,
                              &encode_data) <= 0) {
@@ -467,6 +471,9 @@ oc_etag_load_from_storage(bool from_storage_only)
   }
 
   for (size_t i = 0; i < oc_core_get_num_devices(); ++i) {
+    if (oc_core_device_is_removed(i)) {
+      continue;
+    }
     bool can_update_device = etag_can_update_device(i);
     if (!from_storage_only && can_update_device) {
       // clear all resource etags of given device
@@ -494,7 +501,7 @@ oc_etag_load_from_storage(bool from_storage_only)
 
     // update empty etags of resources of all devices
     for (size_t i = 0; i < oc_core_get_num_devices(); ++i) {
-      if (!etag_can_update_device(i)) {
+      if (oc_core_device_is_removed(i) || !etag_can_update_device(i)) {
         continue;
       }
       oc_resources_iterate(i, false, true, true, true,

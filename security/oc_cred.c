@@ -107,11 +107,26 @@ cred_on_moved(void *item)
 void
 oc_sec_cred_init_at_index(size_t device_index)
 {
-  assert(device_index + 1 == oc_core_get_num_devices());
+  assert(device_index < oc_core_get_num_devices());
 #ifdef OC_DYNAMIC_ALLOCATION
-  g_devices = (oc_sec_creds_t *)oc_core_device_array_grow(
-    g_devices, sizeof(oc_sec_creds_t), device_index + 1, cred_on_moved);
+  // a removed device reuses its items
+  if (device_index + 1 == oc_core_get_num_devices()) {
+    g_devices = (oc_sec_creds_t *)oc_core_device_array_grow(
+      g_devices, sizeof(oc_sec_creds_t), device_index + 1, cred_on_moved);
+  }
 #endif /* OC_DYNAMIC_ALLOCATION */
+  memset(&g_devices[device_index], 0, sizeof(oc_sec_creds_t));
+  OC_LIST_STRUCT_INIT(&g_devices[device_index], creds);
+}
+
+static oc_event_callback_retval_t dump_cred(void *data);
+
+void
+oc_sec_cred_deinit_at_index(size_t device_index)
+{
+  assert(device_index < oc_core_get_num_devices());
+  oc_remove_delayed_callback((void *)device_index, dump_cred);
+  oc_sec_cred_clear(device_index, NULL, NULL);
   memset(&g_devices[device_index], 0, sizeof(oc_sec_creds_t));
   OC_LIST_STRUCT_INIT(&g_devices[device_index], creds);
 }

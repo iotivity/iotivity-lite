@@ -102,11 +102,24 @@ oc_sec_pstat_init(void)
 void
 oc_sec_pstat_init_at_index(size_t device_index)
 {
-  assert(device_index + 1 == oc_core_get_num_devices());
+  assert(device_index < oc_core_get_num_devices());
 #ifdef OC_DYNAMIC_ALLOCATION
-  g_pstat = (oc_sec_pstat_t *)oc_core_device_array_grow(
-    g_pstat, sizeof(oc_sec_pstat_t), device_index + 1, NULL);
+  // a removed device reuses its items
+  if (device_index + 1 == oc_core_get_num_devices()) {
+    g_pstat = (oc_sec_pstat_t *)oc_core_device_array_grow(
+      g_pstat, sizeof(oc_sec_pstat_t), device_index + 1, NULL);
+  }
 #endif /* OC_DYNAMIC_ALLOCATION */
+  memset(&g_pstat[device_index], 0, sizeof(oc_sec_pstat_t));
+}
+
+static oc_event_callback_retval_t delayed_reset(void *data);
+
+void
+oc_sec_pstat_deinit_at_index(size_t device_index)
+{
+  assert(device_index < oc_core_get_num_devices());
+  oc_remove_delayed_callback((void *)device_index, delayed_reset);
   memset(&g_pstat[device_index], 0, sizeof(oc_sec_pstat_t));
 }
 
@@ -800,6 +813,9 @@ void
 oc_reset_v1(bool force)
 {
   for (size_t device = 0; device < oc_core_get_num_devices(); device++) {
+    if (oc_core_device_is_removed(device)) {
+      continue;
+    }
     oc_reset_device_v1(device, force);
   }
 }
@@ -814,6 +830,9 @@ void
 oc_reset_devices_in_RFOTM(void)
 {
   for (size_t device = 0; device < oc_core_get_num_devices(); device++) {
+    if (oc_core_device_is_removed(device)) {
+      continue;
+    }
     if (g_pstat[device].s == OC_DOS_RFOTM) {
       oc_pstat_reset_device(device, true);
     }

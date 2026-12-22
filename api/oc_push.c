@@ -2291,6 +2291,26 @@ oc_push_init(void)
  *   (see oc_ri_shutdown())
  * - for push receivers Resource: free receiver object list here
  */
+#ifdef OC_HAS_FEATURE_DEVICE_ADD
+
+void
+oc_push_free_device(size_t device)
+{
+  oc_recvs_t *recvs_instance = (oc_recvs_t *)oc_list_head(g_recvs_list);
+  while (recvs_instance != NULL) {
+    oc_recvs_t *next = recvs_instance->next;
+    if (recvs_instance->resource->device == device) {
+      oc_list_remove(g_recvs_list, recvs_instance);
+      _purge_recv_obj_list(recvs_instance);
+      oc_delete_resource(recvs_instance->resource);
+      oc_memb_free(&g_recvs_instance_memb, recvs_instance);
+    }
+    recvs_instance = next;
+  }
+}
+
+#endif /* OC_HAS_FEATURE_DEVICE_ADD */
+
 void
 oc_push_free(void)
 {

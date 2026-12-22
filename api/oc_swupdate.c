@@ -413,15 +413,32 @@ oc_swupdate_create(void)
 #ifdef OC_HAS_FEATURE_DEVICE_ADD
 
 void
-oc_swupdate_create_new_device(size_t device_index)
+oc_swupdate_init_new_device(size_t device_index)
 {
-  assert(device_index + 1 == oc_core_get_num_devices());
+  assert(device_index < oc_core_get_num_devices());
 #ifdef OC_DYNAMIC_ALLOCATION
-  g_sw = (oc_swupdate_t *)oc_core_device_array_grow(g_sw, sizeof(oc_swupdate_t),
-                                                    device_index + 1, NULL);
+  // a removed device reuses its item
+  if (device_index + 1 == oc_core_get_num_devices()) {
+    g_sw = (oc_swupdate_t *)oc_core_device_array_grow(
+      g_sw, sizeof(oc_swupdate_t), device_index + 1, NULL);
+  }
 #endif /* OC_DYNAMIC_ALLOCATION */
   memset(&g_sw[device_index], 0, sizeof(oc_swupdate_t));
+}
+
+void
+oc_swupdate_create_new_device(size_t device_index)
+{
+  oc_swupdate_init_new_device(device_index);
   swupdate_create_resource(device_index);
+}
+
+void
+oc_swupdate_deinit_device(size_t device_index)
+{
+  assert(device_index < oc_core_get_num_devices());
+  swupdate_item_free(&g_sw[device_index]);
+  memset(&g_sw[device_index], 0, sizeof(oc_swupdate_t));
 }
 
 #endif /* OC_HAS_FEATURE_DEVICE_ADD */

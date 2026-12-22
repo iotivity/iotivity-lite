@@ -86,16 +86,27 @@ oc_sec_sp_init(void)
 void
 oc_sec_sp_init_at_index(size_t device_index)
 {
-  assert(device_index + 1 == oc_core_get_num_devices());
+  assert(device_index < oc_core_get_num_devices());
 #ifdef OC_DYNAMIC_ALLOCATION
-  g_sp = (oc_sec_sp_t *)oc_core_device_array_grow(g_sp, sizeof(oc_sec_sp_t),
-                                                  device_index + 1, NULL);
-  g_sp_mfg_default = (oc_sec_sp_t *)oc_core_device_array_grow(
-    g_sp_mfg_default, sizeof(oc_sec_sp_t), device_index + 1, NULL);
+  // a removed device reuses its items
+  if (device_index + 1 == oc_core_get_num_devices()) {
+    g_sp = (oc_sec_sp_t *)oc_core_device_array_grow(g_sp, sizeof(oc_sec_sp_t),
+                                                    device_index + 1, NULL);
+    g_sp_mfg_default = (oc_sec_sp_t *)oc_core_device_array_grow(
+      g_sp_mfg_default, sizeof(oc_sec_sp_t), device_index + 1, NULL);
+  }
 #endif /* OC_DYNAMIC_ALLOCATION */
   memset(&g_sp[device_index], 0, sizeof(oc_sec_sp_t));
   memset(&g_sp_mfg_default[device_index], 0, sizeof(oc_sec_sp_t));
   sp_default_init(device_index);
+}
+
+void
+oc_sec_sp_deinit_at_index(size_t device_index)
+{
+  assert(device_index < oc_core_get_num_devices());
+  memset(&g_sp[device_index], 0, sizeof(oc_sec_sp_t));
+  memset(&g_sp_mfg_default[device_index], 0, sizeof(oc_sec_sp_t));
 }
 
 #endif /* OC_HAS_FEATURE_DEVICE_ADD */

@@ -143,11 +143,23 @@ ael_on_moved(void *item)
 void
 oc_sec_ael_init_at_index(size_t device_index)
 {
-  assert(device_index + 1 == oc_core_get_num_devices());
+  assert(device_index < oc_core_get_num_devices());
 #ifdef OC_DYNAMIC_ALLOCATION
-  g_ael = (oc_sec_ael_t *)oc_core_device_array_grow(
-    g_ael, sizeof(oc_sec_ael_t), device_index + 1, ael_on_moved);
+  // a removed device reuses its items
+  if (device_index + 1 == oc_core_get_num_devices()) {
+    g_ael = (oc_sec_ael_t *)oc_core_device_array_grow(
+      g_ael, sizeof(oc_sec_ael_t), device_index + 1, ael_on_moved);
+  }
 #endif /* OC_DYNAMIC_ALLOCATION */
+  memset(&g_ael[device_index], 0, sizeof(oc_sec_ael_t));
+  OC_LIST_STRUCT_INIT(&g_ael[device_index], events);
+}
+
+void
+oc_sec_ael_deinit_at_index(size_t device_index)
+{
+  assert(device_index < oc_core_get_num_devices());
+  oc_sec_ael_reset(device_index);
   memset(&g_ael[device_index], 0, sizeof(oc_sec_ael_t));
   OC_LIST_STRUCT_INIT(&g_ael[device_index], events);
 }

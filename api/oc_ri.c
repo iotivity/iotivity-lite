@@ -688,6 +688,43 @@ ri_delete_all_app_resources(void)
   }
 }
 
+#ifdef OC_HAS_FEATURE_DEVICE_ADD
+
+static void
+ri_delete_app_resources_in_list_per_device(oc_list_t list, size_t device)
+{
+  oc_resource_t *res = oc_list_head(list);
+  while (res != NULL) {
+    if (res->device != device) {
+      res = res->next;
+      continue;
+    }
+    ri_delete_resource(res, false);
+    // deleting a resource can delete other resources (e.g. resources created
+    // by a factory), so start again from the head of the list
+    res = oc_list_head(list);
+  }
+}
+
+void
+oc_ri_delete_app_resources_per_device(size_t device)
+{
+#if defined(OC_COLLECTIONS) && defined(OC_COLLECTIONS_IF_CREATE)
+  oc_rt_factory_free_created_resources(device);
+#endif /* OC_COLLECTIONS && OC_COLLECTIONS_IF_CREATE */
+#ifdef OC_HAS_FEATURE_PUSH
+  oc_push_free_device(device);
+#endif /* OC_HAS_FEATURE_PUSH */
+#ifdef OC_COLLECTIONS
+  oc_collections_free_per_device(device);
+#endif /* OC_COLLECTIONS */
+  ri_delete_app_resources_in_list_per_device(g_app_resources, device);
+  ri_delete_app_resources_in_list_per_device(g_app_resources_to_be_deleted,
+                                             device);
+}
+
+#endif /* OC_HAS_FEATURE_DEVICE_ADD */
+
 #endif /* OC_SERVER */
 
 void

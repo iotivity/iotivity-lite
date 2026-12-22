@@ -149,6 +149,27 @@ oc_collection_free(oc_collection_t *collection)
   collection_free(collection, true);
 }
 
+#ifdef OC_HAS_FEATURE_DEVICE_ADD
+
+void
+oc_collections_free_per_device(size_t device)
+{
+  oc_collection_t *collection = (oc_collection_t *)oc_list_head(g_collections);
+  while (collection != NULL) {
+    oc_collection_t *next = (oc_collection_t *)collection->res.next;
+    if (collection->res.device == device) {
+      oc_notify_clear(&collection->res);
+      if (collection->res.num_observers > 0) {
+        coap_remove_observers_by_resource(&collection->res);
+      }
+      collection_free(collection, false);
+    }
+    collection = next;
+  }
+}
+
+#endif /* OC_HAS_FEATURE_DEVICE_ADD */
+
 void
 oc_collections_free_all(void)
 {

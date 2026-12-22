@@ -39,6 +39,10 @@
 #include "util/oc_macros_internal.h"
 #include "util/oc_secure_string_internal.h"
 
+#ifdef OC_SERVER
+#include "messaging/coap/observe_internal.h"
+#endif /* OC_SERVER */
+
 #if defined(OC_HAS_FEATURE_DEVICE_ADD) && defined(OC_SECURITY)
 #include "security/oc_svr_internal.h"
 #endif /* OC_HAS_FEATURE_DEVICE_ADD && OC_SECURITY */
@@ -91,6 +95,18 @@ static oc_resource_t g_core_resources[OC_NUM_CORE_PLATFORM_RESOURCES +
                                        OC_MAX_NUM_DEVICES)] = { 0 };
 static oc_device_info_t g_oc_device_info[OC_MAX_NUM_DEVICES] = { 0 };
 #endif /* !OC_DYNAMIC_ALLOCATION */
+
+#ifdef OC_HAS_FEATURE_DEVICE_ADD
+/* Devices removed by oc_core_remove_device_at_index and placeholder devices
+ * created by oc_core_add_new_device_at_index keep their slot (the index of a
+ * device never changes), the slot is only marked as removed. */
+#ifdef OC_DYNAMIC_ALLOCATION
+static bool *g_device_removed = NULL;
+static size_t g_device_removed_size = 0;
+#else  /* !OC_DYNAMIC_ALLOCATION */
+static bool g_device_removed[OC_MAX_NUM_DEVICES] = { false };
+#endif /* OC_DYNAMIC_ALLOCATION */
+#endif /* OC_HAS_FEATURE_DEVICE_ADD */
 
 static int g_res_latency = 0;
 static OC_ATOMIC_UINT32_T g_device_count = 0;
@@ -243,6 +259,15 @@ oc_core_shutdown(void)
   oc_platform_deinit();
   core_resources_deinit();
   core_devices_deinit();
+#ifdef OC_HAS_FEATURE_DEVICE_ADD
+#ifdef OC_DYNAMIC_ALLOCATION
+  free(g_device_removed);
+  g_device_removed = NULL;
+  g_device_removed_size = 0;
+#else  /* !OC_DYNAMIC_ALLOCATION */
+  memset(g_device_removed, 0, sizeof(g_device_removed));
+#endif /* OC_DYNAMIC_ALLOCATION */
+#endif /* OC_HAS_FEATURE_DEVICE_ADD */
   OC_ATOMIC_STORE32(g_device_count, 0);
 }
 
@@ -346,6 +371,21 @@ oc_core_device_is_valid(size_t device)
   return device < OC_ATOMIC_LOAD32(g_device_count);
 }
 
+bool
+oc_core_device_is_removed(size_t device)
+{
+#ifdef OC_HAS_FEATURE_DEVICE_ADD
+#ifdef OC_DYNAMIC_ALLOCATION
+  return device < g_device_removed_size && g_device_removed[device];
+#else  /* !OC_DYNAMIC_ALLOCATION */
+  return device < OC_MAX_NUM_DEVICES && g_device_removed[device];
+#endif /* OC_DYNAMIC_ALLOCATION */
+#else  /* !OC_HAS_FEATURE_DEVICE_ADD */
+  (void)device;
+  return false;
+#endif /* OC_HAS_FEATURE_DEVICE_ADD */
+}
+
 void
 oc_core_set_latency(int latency)
 {
@@ -406,7 +446,7 @@ oc_core_device_array_grow(void *array, size_t item_size, size_t count,
 
 /* Allocate the data of a new device, which must be the last device. */
 static void
-core_update_device_data(size_t device, oc_add_new_device_t cfg)
+core_alloc_device_data(size_t device)
 {
 #ifdef OC_DYNAMIC_ALLOCATION
   oc_resource_t *device_resources = (oc_resource_t *)calloc(
@@ -426,8 +466,17 @@ core_update_device_data(size_t device, oc_add_new_device_t cfg)
   g_oc_device_info = (oc_device_info_t **)oc_core_device_array_grow(
     (void *)g_oc_device_info, sizeof(oc_device_info_t *), device + 1, NULL);
   g_oc_device_info[device] = device_info;
+#else  /* !OC_DYNAMIC_ALLOCATION */
+  (void)device;
 #endif /* OC_DYNAMIC_ALLOCATION */
+}
 
+/* Allocate the data of a new device, which must be the last device, and set
+ * its information. */
+static void
+core_update_device_data(size_t device, oc_add_new_device_t cfg)
+{
+  core_alloc_device_data(device);
   core_set_device_info(core_device_info(device), cfg);
 }
 
@@ -548,6 +597,9 @@ oc_core_get_device_index(oc_uuid_t di, size_t *device)
 {
   uint32_t device_count = OC_ATOMIC_LOAD32(g_device_count);
   for (size_t i = 0; i < device_count; i++) {
+    if (oc_core_device_is_removed(i)) {
+      continue;
+    }
     if (oc_uuid_is_equal(core_device_info(i)->di, di)) {
       if (device != NULL) {
         *device = i;
@@ -560,40 +612,111 @@ oc_core_get_device_index(oc_uuid_t di, size_t *device)
 
 #ifdef OC_HAS_FEATURE_DEVICE_ADD
 
-oc_device_info_t *
-oc_core_add_new_device_at_index(oc_add_new_device_t cfg, size_t index)
+static void
+core_set_device_removed(size_t device, bool removed)
+{
+#ifdef OC_DYNAMIC_ALLOCATION
+  if (device >= g_device_removed_size) {
+    if (!removed) {
+      return;
+    }
+    g_device_removed = (bool *)oc_core_device_array_grow(
+      g_device_removed, sizeof(bool), device + 1, NULL);
+    // oc_core_device_array_grow clears only the last item
+    memset(&g_device_removed[g_device_removed_size], 0,
+           (device - g_device_removed_size) * sizeof(bool));
+    g_device_removed_size = device + 1;
+  }
+#endif /* OC_DYNAMIC_ALLOCATION */
+  g_device_removed[device] = removed;
+}
+
+/* Append a slot with the allocated (empty) data of a device at index, which
+ * must be equal to the number of devices. */
+static bool
+core_append_device_slot(uint32_t index)
+{
+  if (!core_device_count_can_increment(index)) {
+    return false;
+  }
+  bool exchanged = false;
+  OC_ATOMIC_COMPARE_AND_SWAP32(g_device_count, index, index + 1, exchanged);
+  if (!exchanged) {
+    OC_ERR("cannot add device(%u): number of devices changed concurrently",
+           (unsigned)index);
+    return false;
+  }
+  core_alloc_device_data(index);
+  return true;
+}
+
+/* Append removed devices (placeholders) up to the index, so that a device can
+ * be added at an index greater than the number of devices. A placeholder has
+ * allocated data, but no resources and no stored data are loaded. */
+static bool
+core_append_removed_devices(size_t index)
+{
+  uint32_t device_count = OC_ATOMIC_LOAD32(g_device_count);
+  while (device_count < index) {
+    if (!core_append_device_slot(device_count)) {
+      return false;
+    }
+#ifdef OC_SECURITY
+    oc_sec_svr_init_new_device(device_count);
+#endif /* OC_SECURITY */
+#ifdef OC_SOFTWARE_UPDATE
+    oc_swupdate_init_new_device(device_count);
+#endif /* OC_SOFTWARE_UPDATE */
+    core_set_device_removed(device_count, true);
+    ++device_count;
+  }
+  return true;
+}
+
+static bool
+core_add_device_check(oc_add_new_device_t cfg, size_t index)
 {
   if (cfg.uri == NULL || cfg.rt == NULL || cfg.name == NULL ||
       cfg.spec_version == NULL || cfg.data_model_version == NULL ||
       // oc_store_uri rejects the URI, the device would have no /oic/d
       oc_strnlen(cfg.uri, OC_MAX_STRING_LENGTH) >= OC_MAX_STRING_LENGTH) {
     OC_ERR("cannot add device(%zu): invalid configuration", index);
-    return NULL;
+    return false;
   }
   if (!oc_main_initialized()) {
     OC_ERR("cannot add device(%zu): the stack is not initialized", index);
+    return false;
+  }
+#ifdef OC_DYNAMIC_ALLOCATION
+  if ((uint64_t)index >= (uint64_t)MIN(SIZE_MAX, UINT32_MAX)) {
+#else  /* !OC_DYNAMIC_ALLOCATION */
+  if (index >= OC_MAX_NUM_DEVICES) {
+#endif /* OC_DYNAMIC_ALLOCATION */
+    OC_ERR("cannot add device(%zu): index out of range", index);
+    return false;
+  }
+  return true;
+}
+
+oc_device_info_t *
+oc_core_add_new_device_at_index(oc_add_new_device_t cfg, size_t index)
+{
+  if (!core_add_device_check(cfg, index)) {
     return NULL;
   }
 
-  uint32_t device_count = OC_ATOMIC_LOAD32(g_device_count);
-  if (index != device_count) {
-    OC_ERR("cannot add device(%zu): only the next free index (%u) is supported",
-           index, (unsigned)device_count);
-    return NULL;
-  }
-  if (!core_device_count_can_increment(device_count)) {
-    return NULL;
-  }
-  bool exchanged = false;
-  OC_ATOMIC_COMPARE_AND_SWAP32(g_device_count, device_count, device_count + 1,
-                               exchanged);
-  if (!exchanged) {
-    OC_ERR("cannot add device(%zu): number of devices changed concurrently",
-           index);
+  if (index < OC_ATOMIC_LOAD32(g_device_count)) {
+    if (!oc_core_device_is_removed(index)) {
+      OC_ERR("cannot add device(%zu): the index is used by another device",
+             index);
+      return NULL;
+    }
+  } else if (!core_append_removed_devices(index) ||
+             !core_append_device_slot((uint32_t)index)) {
     return NULL;
   }
 
-  core_update_device_data(index, cfg);
+  core_set_device_info(core_device_info(index), cfg);
   oc_core_set_device_resources_at_index((uint32_t)index, cfg.uri, cfg.rt);
 
 #ifdef OC_SECURITY
@@ -602,6 +725,8 @@ oc_core_add_new_device_at_index(oc_add_new_device_t cfg, size_t index)
 #ifdef OC_SOFTWARE_UPDATE
   oc_swupdate_create_new_device(index);
 #endif /* OC_SOFTWARE_UPDATE */
+  core_set_device_removed(index, false);
+
   // loading the unique ids of the device restores the stored platform UUID,
   // keep the UUID of the running platform
   oc_uuid_t pi = oc_core_get_platform_info()->pi;
@@ -609,6 +734,53 @@ oc_core_add_new_device_at_index(oc_add_new_device_t cfg, size_t index)
   oc_core_get_platform_info()->pi = pi;
 
   return core_device_info(index);
+}
+
+static void
+core_device_resources_free(size_t device)
+{
+  oc_resource_t *resources = core_device_resources(device);
+  if (resources == NULL) {
+    return;
+  }
+  for (size_t i = 0; i < OC_NUM_CORE_LOGICAL_DEVICE_RESOURCES; ++i) {
+    oc_resource_t *resource = &resources[i];
+#ifdef OC_SERVER
+    oc_notify_clear(resource);
+    if (resource->num_observers > 0) {
+      coap_remove_observers_by_resource(resource);
+    }
+#endif /* OC_SERVER */
+    oc_ri_free_resource_properties(resource);
+    memset(resource, 0, sizeof(oc_resource_t));
+  }
+}
+
+bool
+oc_core_remove_device_at_index(size_t index)
+{
+  if (!oc_core_device_is_valid(index) || oc_core_device_is_removed(index)) {
+    OC_ERR("cannot remove device(%zu): no such device", index);
+    return false;
+  }
+
+#ifdef OC_SERVER
+  oc_ri_delete_app_resources_per_device(index);
+#endif /* OC_SERVER */
+#ifdef OC_SOFTWARE_UPDATE
+  oc_swupdate_deinit_device(index);
+#endif /* OC_SOFTWARE_UPDATE */
+#ifdef OC_SECURITY
+  oc_sec_svr_deinit_device(index);
+#endif /* OC_SECURITY */
+  core_device_resources_free(index);
+
+  oc_device_info_t *info = core_device_info(index);
+  core_free_device_info_properties(info);
+  memset(info, 0, sizeof(oc_device_info_t));
+
+  core_set_device_removed(index, true);
+  return true;
 }
 
 #endif /* OC_HAS_FEATURE_DEVICE_ADD */

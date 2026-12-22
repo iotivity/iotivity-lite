@@ -72,12 +72,30 @@ void oc_swupdate_create(void);
 
 #ifdef OC_HAS_FEATURE_DEVICE_ADD
 /**
- * @brief Allocate the data and create the Software Update (SWU) resource of a
- * device added by oc_core_add_new_device_at_index.
+ * @brief Allocate (for the last device) or reset (for a removed device) the
+ * Software Update (SWU) data of a device added by
+ * oc_core_add_new_device_at_index. No resource is created.
  *
- * @param device_index index of the new device (must be the last device)
+ * @param device_index index of the device
+ */
+void oc_swupdate_init_new_device(size_t device_index);
+
+/**
+ * @brief Initialize the Software Update (SWU) data (see
+ * oc_swupdate_init_new_device) and create the SWU resource of a device added by
+ * oc_core_add_new_device_at_index.
+ *
+ * @param device_index index of the device
  */
 void oc_swupdate_create_new_device(size_t device_index);
+
+/**
+ * @brief Remove the scheduled callbacks and free the Software Update (SWU) data
+ * of a device removed by oc_core_remove_device_at_index.
+ *
+ * @param device_index index of the device
+ */
+void oc_swupdate_deinit_device(size_t device_index);
 #endif /* OC_HAS_FEATURE_DEVICE_ADD */
 
 /**

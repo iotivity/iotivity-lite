@@ -23,6 +23,8 @@
 #ifndef OC_PUSH_INTERNAL_H
 #define OC_PUSH_INTERNAL_H
 
+#include "util/oc_features.h"
+
 #include <stddef.h>
 
 #ifdef __cplusplus
@@ -32,6 +34,16 @@ extern "C" {
 void oc_push_init(void);
 
 void oc_push_free(void);
+
+#ifdef OC_HAS_FEATURE_DEVICE_ADD
+/**
+ * @brief free the push receivers of the device and delete its push receiver
+ * resource
+ *
+ * @param device index of the device
+ */
+void oc_push_free_device(size_t device);
+#endif /* OC_HAS_FEATURE_DEVICE_ADD */
 
 void oc_create_pushconf_resource(size_t device_index);
 
