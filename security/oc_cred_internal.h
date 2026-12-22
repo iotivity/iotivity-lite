@@ -24,6 +24,7 @@
 #include "oc_ri.h"
 #include "oc_uuid.h"
 #include "util/oc_compiler.h"
+#include "util/oc_features.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -90,6 +91,17 @@ oc_sec_cred_t *oc_sec_cred_remove_from_device_by_credid(int credid,
 void oc_sec_cred_default(size_t device);
 void oc_sec_cred_init(void);
 void oc_sec_cred_deinit(void);
+
+#ifdef OC_HAS_FEATURE_DEVICE_ADD
+/**
+ * @brief Allocate and initialize the credential data of a device added by
+ * oc_core_add_new_device_at_index.
+ *
+ * @param device_index index of the new device (must be the last device)
+ */
+void oc_sec_cred_init_at_index(size_t device_index);
+#endif /* OC_HAS_FEATURE_DEVICE_ADD */
+
 void oc_sec_encode_cred(size_t device, oc_interface_mask_t iface_mask,
                         bool to_storage);
 bool oc_sec_decode_cred(const oc_rep_t *rep, oc_sec_cred_t **owner,

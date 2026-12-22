@@ -19,10 +19,15 @@
 #include "api/oc_core_res_internal.h"
 #include "api/oc_ri_internal.h"
 #include "api/oc_runtime_internal.h"
+#include "api/oc_swupdate_internal.h"
 #include "oc_api.h"
 #include "oc_core_res.h"
 #include "oc_helpers.h"
 #include "port/oc_network_event_handler_internal.h"
+#include "security/oc_acl_internal.h"
+#include "security/oc_cred_internal.h"
+#include "security/oc_doxm_internal.h"
+#include "security/oc_pstat_internal.h"
 #include "tests/gtest/Device.h"
 #include "tests/gtest/RepPool.h"
 #include "util/oc_macros_internal.h"
@@ -565,3 +570,236 @@ TEST_F(TestCoreResourceWithDevice, BindDeviceResourceType_P)
 }
 
 #endif /* OC_DYNAMIC_ALLOCATION */
+
+#ifdef OC_HAS_FEATURE_DEVICE_ADD
+
+class TestCoreResourceAddDevice : public testing::Test {
+public:
+  void SetUp() override { ASSERT_TRUE(oc::TestDevice::StartServer()); }
+
+  void TearDown() override { oc::TestDevice::StopServer(); }
+
+  static oc_add_new_device_t MakeDeviceConfig()
+  {
+    oc_add_new_device_t cfg{};
+    cfg.name = kDeviceName.c_str();
+    cfg.uri = kDeviceURI.c_str();
+    cfg.rt = kDeviceType.c_str();
+    cfg.spec_version = kOCFSpecVersion.c_str();
+    cfg.data_model_version = kOCFDataModelVersion.c_str();
+    return cfg;
+  }
+
+  static std::vector<oc_resource_t *> GetCoreResources()
+  {
+    std::vector<oc_resource_t *> resources{};
+    for (size_t device = 0; device < oc_core_get_num_devices(); ++device) {
+      for (int type = OCF_P; type <= OCF_D; ++type) {
+        resources.push_back(oc_core_get_resource_by_index(type, device));
+      }
+    }
+    return resources;
+  }
+};
+
+TEST_F(TestCoreResourceAddDevice, AddDevice_F)
+{
+  size_t device_count = oc_core_get_num_devices();
+  ASSERT_LT(0, device_count);
+  // only appending is supported
+  EXPECT_EQ(nullptr, oc_core_add_new_device_at_index(MakeDeviceConfig(),
+                                                     device_count + 1));
+  EXPECT_EQ(nullptr, oc_core_add_new_device_at_index(MakeDeviceConfig(),
+                                                     device_count - 1));
+  // all required fields of the configuration must be set
+  oc_add_new_device_t cfg = MakeDeviceConfig();
+  cfg.name = nullptr;
+  EXPECT_EQ(nullptr, oc_core_add_new_device_at_index(cfg, device_count));
+  cfg = MakeDeviceConfig();
+  cfg.data_model_version = nullptr;
+  EXPECT_EQ(nullptr, oc_core_add_new_device_at_index(cfg, device_count));
+  // the URI must fit the resource URI
+  std::string uri(OC_MAX_STRING_LENGTH, 'a');
+  cfg = MakeDeviceConfig();
+  cfg.uri = uri.c_str();
+  EXPECT_EQ(nullptr, oc_core_add_new_device_at_index(cfg, device_count));
+  EXPECT_EQ(device_count, oc_core_get_num_devices());
+}
+
+// With static allocation the memory pools are sized for the devices configured
+// at build time (the unit test configuration fits only one device), so the
+// tests that add a device run only with dynamic allocation.
+#ifdef OC_DYNAMIC_ALLOCATION
+
+TEST_F(TestCoreResourceAddDevice, AddDevices)
+{
+  size_t device_count = oc_core_get_num_devices();
+  oc_add_new_device_t cfg = MakeDeviceConfig();
+  oc_uuid_t pi = oc_core_get_platform_info()->pi;
+  for (size_t i = 0; i < 3; ++i) {
+    size_t device = device_count + i;
+    std::vector<oc_resource_t *> resources = GetCoreResources();
+    std::vector<oc_device_info_t *> infos{};
+    for (size_t d = 0; d < device; ++d) {
+      infos.push_back(oc_core_get_device_info(d));
+    }
+    ASSERT_NE(nullptr, oc_core_add_new_device_at_index(cfg, device));
+    ASSERT_EQ(device + 1, oc_core_get_num_devices());
+    // the device information of the existing devices is not moved
+    for (size_t d = 0; d < device; ++d) {
+      EXPECT_EQ(infos[d], oc_core_get_device_info(d));
+    }
+    // the platform keeps its UUID
+    EXPECT_TRUE(oc_uuid_is_equal(pi, oc_core_get_platform_info()->pi));
+    std::vector<oc_resource_t *> after = GetCoreResources();
+    ASSERT_LT(resources.size(), after.size());
+    for (size_t j = 0; j < resources.size(); ++j) {
+      EXPECT_EQ(resources[j], after[j]);
+    }
+    EXPECT_NE(nullptr, oc_core_get_resource_by_index(OCF_D, device));
+#ifdef OC_SECURITY
+    for (size_t d = 0; d <= device; ++d) {
+      const oc_sec_acl_t *acl = oc_sec_get_acl(d);
+      EXPECT_EQ(&acl->subjects_list, acl->subjects);
+      const oc_sec_creds_t *cr = oc_sec_get_creds(d);
+      EXPECT_EQ(&cr->creds_list, cr->creds);
+    }
+#endif /* OC_SECURITY */
+  }
+}
+
+struct DeviceArrayItem
+{
+  const DeviceArrayItem *self;
+  int value;
+};
+
+static void
+deviceArrayItemMoved(void *item)
+{
+  auto *it = static_cast<DeviceArrayItem *>(item);
+  it->self = it;
+}
+
+TEST(TestCoreDeviceArray, Grow)
+{
+  void *array = nullptr;
+  constexpr size_t kCount = 64;
+  for (size_t count = 1; count <= kCount; ++count) {
+    array = oc_core_device_array_grow(array, sizeof(DeviceArrayItem), count,
+                                      deviceArrayItemMoved);
+    ASSERT_NE(nullptr, array);
+    auto *items = static_cast<DeviceArrayItem *>(array);
+    // the new item is zeroed
+    EXPECT_EQ(nullptr, items[count - 1].self);
+    EXPECT_EQ(0, items[count - 1].value);
+    items[count - 1].self = &items[count - 1];
+    items[count - 1].value = static_cast<int>(count);
+    // the moved items are fixed by the callback and keep their values
+    for (size_t i = 0; i < count; ++i) {
+      EXPECT_EQ(&items[i], items[i].self);
+      EXPECT_EQ(static_cast<int>(i + 1), items[i].value);
+    }
+  }
+  free(array); // NOSONAR: allocated by realloc in oc_core_device_array_grow
+}
+
+TEST_F(TestCoreResourceAddDevice, AddDevice)
+{
+  size_t device = oc_core_get_num_devices();
+
+  // the stack keeps pointers to the core resources (observers, timed
+  // callbacks), so adding a device must not move them
+  std::vector<oc_resource_t *> resources = GetCoreResources();
+#ifdef OC_SOFTWARE_UPDATE
+  oc_swupdate_action_schedule(kDevice1ID,
+                              oc_clock_time() + 3600 * OC_CLOCK_SECOND);
+  ASSERT_TRUE(oc_swupdate_action_is_scheduled(kDevice1ID));
+#endif /* OC_SOFTWARE_UPDATE */
+#ifdef OC_SECURITY
+  size_t aces = oc_list_length(oc_sec_get_acl(kDevice1ID)->subjects);
+  size_t creds = oc_list_length(oc_sec_get_creds(kDevice1ID)->creds);
+#endif /* OC_SECURITY */
+
+  oc_add_new_device_t cfg = MakeDeviceConfig();
+  const oc_device_info_t *info = oc_core_add_new_device_at_index(cfg, device);
+  ASSERT_NE(nullptr, info);
+  ASSERT_EQ(device + 1, oc_core_get_num_devices());
+  EXPECT_STREQ(kDeviceName.c_str(), oc_string(info->name));
+  size_t index = SIZE_MAX;
+  ASSERT_TRUE(oc_core_get_device_index(info->di, &index));
+  EXPECT_EQ(device, index);
+
+  std::vector<oc_resource_t *> after = GetCoreResources();
+  ASSERT_LE(resources.size(), after.size());
+  for (size_t i = 0; i < resources.size(); ++i) {
+    EXPECT_EQ(resources[i], after[i]);
+  }
+  EXPECT_NE(nullptr, oc_core_get_resource_by_index(OCF_D, device));
+  EXPECT_NE(nullptr, oc_core_get_resource_by_index(OCF_RES, device));
+
+#ifdef OC_SOFTWARE_UPDATE
+  EXPECT_TRUE(oc_swupdate_action_is_scheduled(kDevice1ID));
+  EXPECT_FALSE(oc_swupdate_action_is_scheduled(device));
+  EXPECT_NE(nullptr, oc_core_get_resource_by_index(OCF_SW_UPDATE, device));
+  // the timed callbacks of the new device are independent of the others
+  oc_swupdate_action_schedule(device, oc_clock_time() + 3600 * OC_CLOCK_SECOND);
+  EXPECT_TRUE(oc_swupdate_action_is_scheduled(device));
+  oc_swupdate_clear(oc_swupdate_get(device));
+  EXPECT_FALSE(oc_swupdate_action_is_scheduled(device));
+  EXPECT_TRUE(oc_swupdate_action_is_scheduled(kDevice1ID));
+#endif /* OC_SOFTWARE_UPDATE */
+
+#ifdef OC_SECURITY
+  for (int type = OCF_SEC_DOXM; type <= OCF_SEC_SP; ++type) {
+    EXPECT_NE(nullptr, oc_core_get_resource_by_index(type, device));
+  }
+  // lists of the existing devices must point into the grown arrays
+  const oc_sec_acl_t *acl = oc_sec_get_acl(kDevice1ID);
+  EXPECT_EQ(&acl->subjects_list, acl->subjects);
+  EXPECT_EQ(aces, oc_list_length(acl->subjects));
+  const oc_sec_creds_t *cr = oc_sec_get_creds(kDevice1ID);
+  EXPECT_EQ(&cr->creds_list, cr->creds);
+  EXPECT_EQ(creds, oc_list_length(cr->creds));
+
+  EXPECT_FALSE(oc_sec_get_doxm(device)->owned);
+  EXPECT_EQ(OC_DOS_RFOTM, oc_sec_get_pstat(device)->s);
+#endif /* OC_SECURITY */
+
+#ifndef _WIN32
+  // the device is reachable after its connectivity is initialized
+  // skipped on Windows: there the request is handled by device 0, the Windows
+  // port does not handle devices whose connectivity is initialized at runtime
+  ASSERT_EQ(0, oc_connectivity_init(device, cfg.ports));
+  // the endpoints in the list are not bound to the device (ep->device is not
+  // set), so oc::TestDevice::GetEndpoint cannot be used
+  const oc_endpoint_t *ep_ptr = oc_connectivity_get_endpoints(device);
+  unsigned flags = oc::TestDevice::defaultEndpointIncludeFlags();
+  while (ep_ptr != nullptr &&
+         ((ep_ptr->flags & flags) != flags || (ep_ptr->flags & SECURED) != 0)) {
+    ep_ptr = ep_ptr->next;
+  }
+  ASSERT_NE(nullptr, ep_ptr);
+  oc_endpoint_t ep = *ep_ptr;
+  ep.next = nullptr;
+
+  auto get_handler = [](oc_client_response_t *data) {
+    oc::TestDevice::Terminate();
+    ASSERT_EQ(OC_STATUS_OK, data->code);
+    char *name = nullptr;
+    size_t name_len = 0;
+    ASSERT_TRUE(oc_rep_get_string(data->payload, "n", &name, &name_len));
+    *static_cast<std::string *>(data->user_data) = std::string(name, name_len);
+  };
+  auto timeout = 1s;
+  std::string name{};
+  ASSERT_TRUE(oc_do_get_with_timeout("/oic/d", &ep, nullptr, timeout.count(),
+                                     get_handler, HIGH_QOS, &name));
+  oc::TestDevice::PoolEventsMsV1(timeout, true);
+  EXPECT_EQ(kDeviceName, name);
+#endif /* !_WIN32 */
+}
+
+#endif /* OC_DYNAMIC_ALLOCATION */
+
+#endif /* OC_HAS_FEATURE_DEVICE_ADD */

@@ -150,6 +150,42 @@ main_sec_clear_resources(size_t device)
 }
 #endif /* OC_SECURITY */
 
+void
+oc_main_load_device_resources(size_t device)
+{
+  (void)device;
+#ifdef OC_SECURITY
+  OC_DBG("oc_main: loading doxm(%zu)", device);
+  oc_sec_load_doxm(device);
+  const oc_sec_doxm_t *doxm = oc_sec_get_doxm(device);
+  if (!doxm->owned) {
+    OC_DBG("oc_main: clearing sec resource storages(%zu)", device);
+    main_sec_clear_resources(device);
+  }
+  oc_sec_load_unique_ids(device);
+  OC_DBG("oc_main: loading pstat(%zu)", device);
+  oc_sec_load_pstat(device);
+  OC_DBG("oc_main: loading cred(%zu)", device);
+  oc_sec_load_cred(device);
+  OC_DBG("oc_main: loading acl(%zu)", device);
+  oc_sec_load_acl(device);
+  OC_DBG("oc_main: loading sp(%zu)", device);
+  oc_sec_load_sp(device);
+  OC_DBG("oc_main: loading ael(%zu)", device);
+  oc_sec_load_ael(device);
+#ifdef OC_PKI
+  OC_DBG("oc_main: loading ECDSA keypair(%zu)", device);
+  oc_sec_load_ecdsa_keypair(device);
+#endif /* OC_PKI */
+  OC_DBG("oc_main: loading sdi(%zu)", device);
+  oc_sec_load_sdi(device);
+#endif /* OC_SECURITY */
+#ifdef OC_SOFTWARE_UPDATE
+  OC_DBG("oc_main: loading swupdate(%zu)", device);
+  oc_swupdate_load(device);
+#endif /* OC_SOFTWARE_UPDATE */
+}
+
 static void
 main_load_resources(void)
 {
@@ -158,40 +194,9 @@ main_load_resources(void)
   plgd_time_load();
 #endif /* OC_HAS_FEATURE_PLGD_TIME */
 
-#if defined(OC_SECURITY) || defined(OC_SOFTWARE_UPDATE)
-  for (size_t device = 0; device < oc_core_get_num_devices(); device++) {
-#ifdef OC_SECURITY
-    OC_DBG("oc_main_init(): loading doxm(%zu)", device);
-    oc_sec_load_doxm(device);
-    const oc_sec_doxm_t *doxm = oc_sec_get_doxm(device);
-    if (!doxm->owned) {
-      OC_DBG("oc_main_init(): clearing sec resource storages(%zu)", device);
-      main_sec_clear_resources(device);
-    }
-    oc_sec_load_unique_ids(device);
-    OC_DBG("oc_main_init(): loading pstat(%zu)", device);
-    oc_sec_load_pstat(device);
-    OC_DBG("oc_main_init(): loading cred(%zu)", device);
-    oc_sec_load_cred(device);
-    OC_DBG("oc_main_init(): loading acl(%zu)", device);
-    oc_sec_load_acl(device);
-    OC_DBG("oc_main_init(): loading sp(%zu)", device);
-    oc_sec_load_sp(device);
-    OC_DBG("oc_main_init(): loading ael(%zu)", device);
-    oc_sec_load_ael(device);
-#ifdef OC_PKI
-    OC_DBG("oc_main_init(): loading ECDSA keypair(%zu)", device);
-    oc_sec_load_ecdsa_keypair(device);
-#endif /* OC_PKI */
-    OC_DBG("oc_main_init(): loading sdi(%zu)", device);
-    oc_sec_load_sdi(device);
-#endif /* OC_SECURITY */
-#ifdef OC_SOFTWARE_UPDATE
-    OC_DBG("oc_main_init(): loading swupdate(%zu)", device);
-    oc_swupdate_load(device);
-#endif /* OC_SOFTWARE_UPDATE */
+  for (size_t device = 0; device < oc_core_get_num_devices(); ++device) {
+    oc_main_load_device_resources(device);
   }
-#endif /* OC_SECURITY || OC_SOFTWARE_UPDATE */
 }
 
 static void

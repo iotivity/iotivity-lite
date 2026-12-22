@@ -55,20 +55,38 @@ oc_sec_sdi_init(void)
 #endif /* OC_DYNAMIC_ALLOCATION */
 }
 
+static void
+sec_sdi_free(oc_sec_sdi_t *sdi)
+{
+  oc_free_string(&sdi->name);
+}
+
+#ifdef OC_HAS_FEATURE_DEVICE_ADD
+
+void
+oc_sec_sdi_init_at_index(size_t device_index)
+{
+  assert(device_index + 1 == oc_core_get_num_devices());
+#ifdef OC_DYNAMIC_ALLOCATION
+  g_sdi = (oc_sec_sdi_t *)oc_core_device_array_grow(g_sdi, sizeof(oc_sec_sdi_t),
+                                                    device_index + 1, NULL);
+#endif /* OC_DYNAMIC_ALLOCATION */
+  memset(&g_sdi[device_index], 0, sizeof(oc_sec_sdi_t));
+}
+
+#endif /* OC_HAS_FEATURE_DEVICE_ADD */
+
 void
 oc_sec_sdi_free(void)
 {
-#ifdef OC_DYNAMIC_ALLOCATION
-  if (g_sdi == NULL) {
-    return;
-  }
-#endif /* OC_DYNAMIC_ALLOCATION */
   for (size_t device = 0; device < oc_core_get_num_devices(); ++device) {
-    oc_free_string(&(g_sdi[device].name));
+    sec_sdi_free(&g_sdi[device]);
   }
-
 #ifdef OC_DYNAMIC_ALLOCATION
   free(g_sdi);
+  g_sdi = NULL;
+#else  /* !OC_DYNAMIC_ALLOCATION */
+  memset(g_sdi, 0, sizeof(g_sdi));
 #endif /* OC_DYNAMIC_ALLOCATION */
 }
 

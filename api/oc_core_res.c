@@ -39,6 +39,10 @@
 #include "util/oc_macros_internal.h"
 #include "util/oc_secure_string_internal.h"
 
+#if defined(OC_HAS_FEATURE_DEVICE_ADD) && defined(OC_SECURITY)
+#include "security/oc_svr_internal.h"
+#endif /* OC_HAS_FEATURE_DEVICE_ADD && OC_SECURITY */
+
 #ifdef OC_CLOUD
 #include "api/cloud/oc_cloud_resource_internal.h"
 #endif /* OC_CLOUD */
@@ -75,8 +79,12 @@
 
 #ifdef OC_DYNAMIC_ALLOCATION
 #include <stdlib.h>
-static oc_resource_t *g_core_resources = NULL;
-static oc_device_info_t *g_oc_device_info = NULL;
+/* The platform resources and the resources of each device are allocated
+ * separately, so adding a device never moves the resources of the other
+ * devices (observers and timed callbacks keep pointers to them). */
+static oc_resource_t *g_core_platform_resources = NULL;
+static oc_resource_t **g_core_device_resources = NULL;
+static oc_device_info_t **g_oc_device_info = NULL;
 #else  /* OC_DYNAMIC_ALLOCATION */
 static oc_resource_t g_core_resources[OC_NUM_CORE_PLATFORM_RESOURCES +
                                       (OC_NUM_CORE_LOGICAL_DEVICE_RESOURCES *
@@ -86,6 +94,55 @@ static oc_device_info_t g_oc_device_info[OC_MAX_NUM_DEVICES] = { 0 };
 
 static int g_res_latency = 0;
 static OC_ATOMIC_UINT32_T g_device_count = 0;
+
+/* Returns the platform resources, indexed by their oc_core_resource_t type. */
+static oc_resource_t *
+core_platform_resources(void)
+{
+#ifdef OC_DYNAMIC_ALLOCATION
+  return g_core_platform_resources;
+#else  /* !OC_DYNAMIC_ALLOCATION */
+  return g_core_resources;
+#endif /* OC_DYNAMIC_ALLOCATION */
+}
+
+/* Returns the device information of the device. With dynamic allocation each
+ * record is allocated separately, so adding a device never moves the records
+ * (and the UUIDs) of the other devices. */
+static oc_device_info_t *
+core_device_info(size_t device)
+{
+#ifdef OC_DYNAMIC_ALLOCATION
+  return g_oc_device_info[device];
+#else  /* !OC_DYNAMIC_ALLOCATION */
+  return &g_oc_device_info[device];
+#endif /* OC_DYNAMIC_ALLOCATION */
+}
+
+/* Returns the logical device resources of the device: the resource of type
+ * `type` is at index `type - OCF_CON`. */
+static oc_resource_t *
+core_device_resources(size_t device)
+{
+#ifdef OC_DYNAMIC_ALLOCATION
+  if (g_core_device_resources == NULL) {
+    return NULL;
+  }
+  return g_core_device_resources[device];
+#else  /* !OC_DYNAMIC_ALLOCATION */
+  return &g_core_resources[OC_NUM_CORE_PLATFORM_RESOURCES +
+                           (OC_NUM_CORE_LOGICAL_DEVICE_RESOURCES * device)];
+#endif /* OC_DYNAMIC_ALLOCATION */
+}
+
+/* Returns true if the resource is the resource of the given type of the
+ * device. */
+static bool
+core_is_device_resource(const oc_resource_t *resource, size_t device, int type)
+{
+  const oc_resource_t *resources = core_device_resources(device);
+  return resources != NULL && resource == &resources[type - OCF_CON];
+}
 
 bool
 oc_is_device_resource_uri(oc_string_view_t uri)
@@ -99,12 +156,12 @@ oc_core_init(void)
   oc_core_shutdown();
 
 #ifdef OC_DYNAMIC_ALLOCATION
-  g_core_resources = (oc_resource_t *)calloc(1, OC_NUM_CORE_PLATFORM_RESOURCES *
-                                                  sizeof(oc_resource_t));
-  if (g_core_resources == NULL) {
+  g_core_platform_resources = (oc_resource_t *)calloc(
+    OC_NUM_CORE_PLATFORM_RESOURCES, sizeof(oc_resource_t));
+  if (g_core_platform_resources == NULL) {
     oc_abort("Insufficient memory");
   }
-
+  g_core_device_resources = NULL;
   g_oc_device_info = NULL;
 #else  /* !OC_DYNAMIC_ALLOCATION */
   memset(g_core_resources, 0, sizeof(g_core_resources));
@@ -113,49 +170,79 @@ oc_core_init(void)
 }
 
 static void
-oc_core_free_device_info_properties(oc_device_info_t *oc_device_info_item)
+core_free_device_info_properties(oc_device_info_t *oc_device_info_item)
 {
-  if (oc_device_info_item) {
-    oc_free_string(&(oc_device_info_item->name));
-    oc_free_string(&(oc_device_info_item->icv));
-    oc_free_string(&(oc_device_info_item->dmv));
+  oc_free_string(&(oc_device_info_item->name));
+  oc_free_string(&(oc_device_info_item->icv));
+  oc_free_string(&(oc_device_info_item->dmv));
+}
+
+// Remove all core resources
+static void
+core_resources_deinit(void)
+{
+  oc_resource_t *platform_resources = core_platform_resources();
+  if (platform_resources != NULL) {
+    for (size_t i = 0; i < OC_NUM_CORE_PLATFORM_RESOURCES; ++i) {
+      oc_ri_free_resource_properties(&platform_resources[i]);
+    }
   }
+
+  uint32_t device_count = OC_ATOMIC_LOAD32(g_device_count);
+  for (uint32_t device = 0; device < device_count; ++device) {
+    oc_resource_t *device_resources = core_device_resources(device);
+    if (device_resources == NULL) {
+      continue;
+    }
+    for (size_t i = 0; i < OC_NUM_CORE_LOGICAL_DEVICE_RESOURCES; ++i) {
+      oc_ri_free_resource_properties(&device_resources[i]);
+    }
+#ifdef OC_DYNAMIC_ALLOCATION
+    free(device_resources);
+#endif /* OC_DYNAMIC_ALLOCATION */
+  }
+
+#ifdef OC_DYNAMIC_ALLOCATION
+  free(g_core_device_resources);
+  g_core_device_resources = NULL;
+  free(g_core_platform_resources);
+  g_core_platform_resources = NULL;
+#else  /* !OC_DYNAMIC_ALLOCATION */
+  memset(g_core_resources, 0, sizeof(g_core_resources));
+#endif /* OC_DYNAMIC_ALLOCATION */
+}
+
+// Remove all devices
+static void
+core_devices_deinit(void)
+{
+#ifdef OC_DYNAMIC_ALLOCATION
+  if (g_oc_device_info == NULL) {
+    return;
+  }
+#endif /* OC_DYNAMIC_ALLOCATION */
+
+  uint32_t device_count = OC_ATOMIC_LOAD32(g_device_count);
+  for (uint32_t i = 0; i < device_count; ++i) {
+    core_free_device_info_properties(core_device_info(i));
+#ifdef OC_DYNAMIC_ALLOCATION
+    free(g_oc_device_info[i]);
+#endif /* OC_DYNAMIC_ALLOCATION */
+  }
+#ifdef OC_DYNAMIC_ALLOCATION
+  free(g_oc_device_info);
+  g_oc_device_info = NULL;
+#else  /* !OC_DYNAMIC_ALLOCATION */
+  memset(g_oc_device_info, 0, sizeof(g_oc_device_info));
+#endif /* OC_DYNAMIC_ALLOCATION */
 }
 
 void
 oc_core_shutdown(void)
 {
   oc_platform_deinit();
-
-  uint32_t device_count = OC_ATOMIC_LOAD32(g_device_count);
-#ifdef OC_DYNAMIC_ALLOCATION
-  if (g_oc_device_info != NULL) {
-#endif /* OC_DYNAMIC_ALLOCATION */
-    for (uint32_t i = 0; i < device_count; ++i) {
-      oc_device_info_t *oc_device_info_item = &g_oc_device_info[i];
-      oc_core_free_device_info_properties(oc_device_info_item);
-    }
-#ifdef OC_DYNAMIC_ALLOCATION
-    free(g_oc_device_info);
-    g_oc_device_info = NULL;
-  }
-#endif /* OC_DYNAMIC_ALLOCATION */
-
-#ifdef OC_DYNAMIC_ALLOCATION
-  if (g_core_resources != NULL) {
-#endif /* OC_DYNAMIC_ALLOCATION */
-    for (size_t i = 0;
-         i < OC_NUM_CORE_PLATFORM_RESOURCES +
-               (OC_NUM_CORE_LOGICAL_DEVICE_RESOURCES * device_count);
-         ++i) {
-      oc_resource_t *core_resource = &g_core_resources[i];
-      oc_ri_free_resource_properties(core_resource);
-    }
-#ifdef OC_DYNAMIC_ALLOCATION
-    free(g_core_resources);
-    g_core_resources = NULL;
-  }
-#endif /* OC_DYNAMIC_ALLOCATION */
+  core_resources_deinit();
+  core_devices_deinit();
   OC_ATOMIC_STORE32(g_device_count, 0);
 }
 
@@ -217,10 +304,10 @@ oc_core_device_handler(oc_request_t *request, oc_interface_mask_t iface_mask,
   oc_rep_start_root_object();
 
   char di[OC_UUID_LEN];
-  oc_uuid_to_str(&g_oc_device_info[device].di, di, OC_UUID_LEN);
+  oc_uuid_to_str(&core_device_info(device)->di, di, OC_UUID_LEN);
   char piid[OC_UUID_LEN];
   if (request->origin && request->origin->version != OIC_VER_1_1_0) {
-    oc_uuid_to_str(&g_oc_device_info[device].piid, piid, OC_UUID_LEN);
+    oc_uuid_to_str(&core_device_info(device)->piid, piid, OC_UUID_LEN);
   }
 
   switch (iface_mask) {
@@ -232,11 +319,11 @@ oc_core_device_handler(oc_request_t *request, oc_interface_mask_t iface_mask,
     if (request->origin && request->origin->version != OIC_VER_1_1_0) {
       oc_rep_set_text_string(root, piid, piid);
     }
-    oc_rep_set_text_string(root, n, oc_string(g_oc_device_info[device].name));
-    oc_rep_set_text_string(root, icv, oc_string(g_oc_device_info[device].icv));
-    oc_rep_set_text_string(root, dmv, oc_string(g_oc_device_info[device].dmv));
-    if (g_oc_device_info[device].add_device_cb) {
-      g_oc_device_info[device].add_device_cb(g_oc_device_info[device].data);
+    oc_rep_set_text_string(root, n, oc_string(core_device_info(device)->name));
+    oc_rep_set_text_string(root, icv, oc_string(core_device_info(device)->icv));
+    oc_rep_set_text_string(root, dmv, oc_string(core_device_info(device)->dmv));
+    if (core_device_info(device)->add_device_cb) {
+      core_device_info(device)->add_device_cb(core_device_info(device)->data);
     }
   } break;
   default:
@@ -272,48 +359,84 @@ oc_core_get_latency(void)
 }
 
 static void
-core_update_device_data(uint32_t device_count, oc_add_new_device_t cfg)
+core_set_device_info(oc_device_info_t *info, oc_add_new_device_t cfg)
 {
+  assert(cfg.name != NULL);
+  assert(cfg.spec_version != NULL);
+  assert(cfg.data_model_version != NULL);
+
+  oc_gen_uuid(&info->di);
+  oc_gen_uuid(&info->piid);
+
+  oc_new_string(&info->name, cfg.name, strlen(cfg.name));
+  oc_new_string(&info->icv, cfg.spec_version, strlen(cfg.spec_version));
+  oc_new_string(&info->dmv, cfg.data_model_version,
+                strlen(cfg.data_model_version));
+  info->add_device_cb = cfg.add_device_cb;
+  info->data = cfg.add_device_cb_data;
+}
+
 #ifdef OC_DYNAMIC_ALLOCATION
-  size_t new_num = OC_NUM_CORE_PLATFORM_RESOURCES +
-                   (OC_NUM_CORE_LOGICAL_DEVICE_RESOURCES * (device_count + 1));
-  oc_resource_t *core_resources =
-    (oc_resource_t *)realloc(g_core_resources, new_num * sizeof(oc_resource_t));
-  if (core_resources == NULL) {
+
+void *
+oc_core_device_array_grow(void *array, size_t item_size, size_t count,
+                          oc_core_device_array_item_moved_fn_t on_moved)
+{
+  assert(item_size > 0);
+  assert(count > 0);
+  if (count > SIZE_MAX / item_size) {
+    oc_abort("Device array size overflow");
+  }
+  // the old pointer is invalid after realloc, so compare its value
+  uintptr_t old_address = (uintptr_t)array;
+  uint8_t *items = (uint8_t *)realloc(array, count * item_size);
+  if (items == NULL) {
     oc_abort("Insufficient memory");
   }
-  oc_resource_t *device =
-    &core_resources[new_num - OC_NUM_CORE_LOGICAL_DEVICE_RESOURCES];
-  memset(device, 0,
-         OC_NUM_CORE_LOGICAL_DEVICE_RESOURCES * sizeof(oc_resource_t));
-  g_core_resources = core_resources;
+  if (on_moved != NULL && (uintptr_t)items != old_address) {
+    for (size_t i = 0; i < count - 1; ++i) {
+      on_moved(items + (i * item_size));
+    }
+  }
+  memset(items + ((count - 1) * item_size), 0, item_size);
+  return items;
+}
 
-  oc_device_info_t *device_info = (oc_device_info_t *)realloc(
-    g_oc_device_info, (device_count + 1) * sizeof(oc_device_info_t));
+#endif /* OC_DYNAMIC_ALLOCATION */
 
+/* Allocate the data of a new device, which must be the last device. */
+static void
+core_update_device_data(size_t device, oc_add_new_device_t cfg)
+{
+#ifdef OC_DYNAMIC_ALLOCATION
+  oc_resource_t *device_resources = (oc_resource_t *)calloc(
+    OC_NUM_CORE_LOGICAL_DEVICE_RESOURCES, sizeof(oc_resource_t));
+  if (device_resources == NULL) {
+    oc_abort("Insufficient memory");
+  }
+  g_core_device_resources = (oc_resource_t **)oc_core_device_array_grow(
+    (void *)g_core_device_resources, sizeof(oc_resource_t *), device + 1, NULL);
+  g_core_device_resources[device] = device_resources;
+
+  oc_device_info_t *device_info =
+    (oc_device_info_t *)calloc(1, sizeof(oc_device_info_t));
   if (device_info == NULL) {
     oc_abort("Insufficient memory");
   }
-  memset(&device_info[device_count], 0, sizeof(oc_device_info_t));
-  g_oc_device_info = device_info;
+  g_oc_device_info = (oc_device_info_t **)oc_core_device_array_grow(
+    (void *)g_oc_device_info, sizeof(oc_device_info_t *), device + 1, NULL);
+  g_oc_device_info[device] = device_info;
 #endif /* OC_DYNAMIC_ALLOCATION */
 
-  oc_gen_uuid(&g_oc_device_info[device_count].di);
-  oc_gen_uuid(&g_oc_device_info[device_count].piid);
-
-  oc_new_string(&g_oc_device_info[device_count].name, cfg.name,
-                strlen(cfg.name));
-  oc_new_string(&g_oc_device_info[device_count].icv, cfg.spec_version,
-                strlen(cfg.spec_version));
-  oc_new_string(&g_oc_device_info[device_count].dmv, cfg.data_model_version,
-                strlen(cfg.data_model_version));
-  g_oc_device_info[device_count].add_device_cb = cfg.add_device_cb;
-  g_oc_device_info[device_count].data = cfg.add_device_cb_data;
+  core_set_device_info(core_device_info(device), cfg);
 }
 
 static void
-oc_create_device_resource(size_t device_count, const char *uri, const char *rt)
+oc_create_device_resource(size_t device, const char *uri, const char *rt)
 {
+  assert(uri != NULL);
+  assert(rt != NULL);
+
   /* Construct device resource */
   int properties = OC_DISCOVERABLE;
 #ifdef OC_CLOUD
@@ -323,81 +446,101 @@ oc_create_device_resource(size_t device_count, const char *uri, const char *rt)
     oc_string_view(rt, oc_strnlen(rt, OC_CHAR_ARRAY_LEN(OCF_D_RT) + 1));
   if (oc_string_view_is_equal(
         rtv, oc_string_view(OCF_D_RT, OC_CHAR_ARRAY_LEN(OCF_D_RT)))) {
-    oc_core_populate_resource(OCF_D, device_count, uri,
-                              OC_IF_R | OC_IF_BASELINE, OC_IF_R, properties,
-                              oc_core_device_handler, /*put*/ NULL,
+    oc_core_populate_resource(OCF_D, device, uri, OC_IF_R | OC_IF_BASELINE,
+                              OC_IF_R, properties, oc_core_device_handler,
+                              /*put*/ NULL,
                               /*post*/ NULL, /*delete*/ NULL, 1, rt);
   } else {
-    oc_core_populate_resource(OCF_D, device_count, uri,
-                              OC_IF_R | OC_IF_BASELINE, OC_IF_R, properties,
-                              oc_core_device_handler, /*put*/ NULL,
+    oc_core_populate_resource(OCF_D, device, uri, OC_IF_R | OC_IF_BASELINE,
+                              OC_IF_R, properties, oc_core_device_handler,
+                              /*put*/ NULL,
                               /*post*/ NULL, /*delete*/ NULL, 2, rt, OCF_D_RT);
   }
+}
+
+static bool
+core_device_count_can_increment(uint32_t device_count)
+{
+#ifndef OC_DYNAMIC_ALLOCATION
+  if (device_count == OC_MAX_NUM_DEVICES) {
+    OC_ERR("device limit reached");
+    return false;
+  }
+#endif /* !OC_DYNAMIC_ALLOCATION */
+  if ((uint64_t)device_count == (uint64_t)MIN(SIZE_MAX, UINT32_MAX)) {
+    OC_ERR("limit of value type of g_device_count reached");
+    return false;
+  }
+  return true;
+}
+
+static int64_t
+core_increment_device_count(void)
+{
+  uint32_t device_count = OC_ATOMIC_LOAD32(g_device_count);
+
+  bool exchanged = false;
+  while (!exchanged) {
+    if (!core_device_count_can_increment(device_count)) {
+      return -1;
+    }
+    OC_ATOMIC_COMPARE_AND_SWAP32(g_device_count, device_count, device_count + 1,
+                                 exchanged);
+  }
+  return device_count;
+}
+
+static void
+oc_core_set_device_resources_at_index(uint32_t device, const char *uri,
+                                      const char *rt)
+{
+  oc_create_device_resource(device, uri, rt);
+
+  if (oc_get_con_res_announced()) {
+    /* Construct oic.wk.con resource for this device. */
+    oc_create_con_resource(device);
+  }
+
+  oc_create_discovery_resource(device);
+
+#ifdef OC_WKCORE
+  oc_create_wkcore_resource(device);
+#endif /* OC_WKCORE */
+
+#ifdef OC_INTROSPECTION
+  oc_create_introspection_resource(device);
+#endif /* OC_INTROSPECTION */
+
+#ifdef OC_MNT
+  oc_create_maintenance_resource(device);
+#endif /* OC_MNT */
+#if defined(OC_CLIENT) && defined(OC_SERVER) && defined(OC_CLOUD)
+  oc_create_cloudconf_resource(device);
+#endif /* OC_CLIENT && OC_SERVER && OC_CLOUD */
+
+#ifdef OC_HAS_FEATURE_PUSH
+  oc_create_pushconf_resource(device);
+  oc_create_pushreceiver_resource(device);
+#endif /* OC_HAS_FEATURE_PUSH */
 }
 
 oc_device_info_t *
 oc_core_add_new_device(oc_add_new_device_t cfg)
 {
-  assert(cfg.uri != NULL);
-  assert(cfg.rt != NULL);
-  assert(cfg.name != NULL);
-  assert(cfg.spec_version != NULL);
-  assert(cfg.data_model_version != NULL);
-
-  uint32_t device_count = OC_ATOMIC_LOAD32(g_device_count);
-
-  bool exchanged = false;
-  while (!exchanged) {
-#ifndef OC_DYNAMIC_ALLOCATION
-    if (device_count == OC_MAX_NUM_DEVICES) {
-      OC_ERR("device limit reached");
-      return NULL;
-    }
-#endif /* !OC_DYNAMIC_ALLOCATION */
-    if ((uint64_t)device_count == (uint64_t)MIN(SIZE_MAX, UINT32_MAX)) {
-      OC_ERR("limit of value type of g_device_count reached");
-      return NULL;
-    }
-    OC_ATOMIC_COMPARE_AND_SWAP32(g_device_count, device_count, device_count + 1,
-                                 exchanged);
+  int64_t new_index = core_increment_device_count();
+  if (new_index < 0) {
+    return NULL;
   }
+  uint32_t device = (uint32_t)new_index;
 
-  core_update_device_data(device_count, cfg);
+  core_update_device_data(device, cfg);
+  oc_core_set_device_resources_at_index(device, cfg.uri, cfg.rt);
 
-  oc_create_device_resource(device_count, cfg.uri, cfg.rt);
-
-  if (oc_get_con_res_announced()) {
-    /* Construct oic.wk.con resource for this device. */
-    oc_create_con_resource(device_count);
-  }
-
-  oc_create_discovery_resource(device_count);
-
-#ifdef OC_WKCORE
-  oc_create_wkcore_resource(device_count);
-#endif /* OC_WKCORE */
-
-#ifdef OC_INTROSPECTION
-  oc_create_introspection_resource(device_count);
-#endif /* OC_INTROSPECTION */
-
-#ifdef OC_MNT
-  oc_create_maintenance_resource(device_count);
-#endif /* OC_MNT */
-#if defined(OC_CLIENT) && defined(OC_SERVER) && defined(OC_CLOUD)
-  oc_create_cloudconf_resource(device_count);
-#endif /* OC_CLIENT && OC_SERVER && OC_CLOUD */
-
-#ifdef OC_HAS_FEATURE_PUSH
-  oc_create_pushconf_resource(device_count);
-  oc_create_pushreceiver_resource(device_count);
-#endif /* OC_HAS_FEATURE_PUSH */
-
-  if (oc_connectivity_init(device_count, cfg.ports) < 0) {
+  if (oc_connectivity_init(device, cfg.ports) < 0) {
     oc_abort("error initializing connectivity for device");
   }
 
-  return &g_oc_device_info[device_count];
+  return core_device_info(device);
 }
 
 bool
@@ -405,7 +548,7 @@ oc_core_get_device_index(oc_uuid_t di, size_t *device)
 {
   uint32_t device_count = OC_ATOMIC_LOAD32(g_device_count);
   for (size_t i = 0; i < device_count; i++) {
-    if (oc_uuid_is_equal(g_oc_device_info[i].di, di)) {
+    if (oc_uuid_is_equal(core_device_info(i)->di, di)) {
       if (device != NULL) {
         *device = i;
       }
@@ -414,6 +557,61 @@ oc_core_get_device_index(oc_uuid_t di, size_t *device)
   }
   return false;
 }
+
+#ifdef OC_HAS_FEATURE_DEVICE_ADD
+
+oc_device_info_t *
+oc_core_add_new_device_at_index(oc_add_new_device_t cfg, size_t index)
+{
+  if (cfg.uri == NULL || cfg.rt == NULL || cfg.name == NULL ||
+      cfg.spec_version == NULL || cfg.data_model_version == NULL ||
+      // oc_store_uri rejects the URI, the device would have no /oic/d
+      oc_strnlen(cfg.uri, OC_MAX_STRING_LENGTH) >= OC_MAX_STRING_LENGTH) {
+    OC_ERR("cannot add device(%zu): invalid configuration", index);
+    return NULL;
+  }
+  if (!oc_main_initialized()) {
+    OC_ERR("cannot add device(%zu): the stack is not initialized", index);
+    return NULL;
+  }
+
+  uint32_t device_count = OC_ATOMIC_LOAD32(g_device_count);
+  if (index != device_count) {
+    OC_ERR("cannot add device(%zu): only the next free index (%u) is supported",
+           index, (unsigned)device_count);
+    return NULL;
+  }
+  if (!core_device_count_can_increment(device_count)) {
+    return NULL;
+  }
+  bool exchanged = false;
+  OC_ATOMIC_COMPARE_AND_SWAP32(g_device_count, device_count, device_count + 1,
+                               exchanged);
+  if (!exchanged) {
+    OC_ERR("cannot add device(%zu): number of devices changed concurrently",
+           index);
+    return NULL;
+  }
+
+  core_update_device_data(index, cfg);
+  oc_core_set_device_resources_at_index((uint32_t)index, cfg.uri, cfg.rt);
+
+#ifdef OC_SECURITY
+  oc_sec_svr_create_new_device(index);
+#endif /* OC_SECURITY */
+#ifdef OC_SOFTWARE_UPDATE
+  oc_swupdate_create_new_device(index);
+#endif /* OC_SOFTWARE_UPDATE */
+  // loading the unique ids of the device restores the stored platform UUID,
+  // keep the UUID of the running platform
+  oc_uuid_t pi = oc_core_get_platform_info()->pi;
+  oc_main_load_device_resources(index);
+  oc_core_get_platform_info()->pi = pi;
+
+  return core_device_info(index);
+}
+
+#endif /* OC_HAS_FEATURE_DEVICE_ADD */
 
 static void
 oc_device_bind_rt(size_t device_index, const char *rt)
@@ -486,22 +684,18 @@ oc_store_uri(const char *s_uri, oc_string_t *d_uri)
 static oc_resource_t *
 core_get_resource_memory_by_index(int type, size_t device)
 {
-#ifdef OC_DYNAMIC_ALLOCATION
-  if (g_core_resources == NULL) {
-    return NULL;
-  }
-#endif /* OC_DYNAMIC_ALLOCATION */
   if (type < 0 || type > OCF_D) {
     return NULL;
   }
   if (type < OCF_CON) {
-    return &g_core_resources[type];
+    oc_resource_t *platform_resources = core_platform_resources();
+    return platform_resources != NULL ? &platform_resources[type] : NULL;
   }
   if (!oc_core_device_is_valid(device)) {
     return NULL;
   }
-  return &g_core_resources[OC_NUM_CORE_LOGICAL_DEVICE_RESOURCES * device +
-                           type];
+  oc_resource_t *device_resources = core_device_resources(device);
+  return device_resources != NULL ? &device_resources[type - OCF_CON] : NULL;
 }
 
 oc_resource_t *
@@ -560,7 +754,7 @@ oc_core_get_device_id(size_t device)
   if (!oc_core_device_is_valid(device)) {
     return NULL;
   }
-  return &g_oc_device_info[device].di;
+  return &core_device_info(device)->di;
 }
 
 oc_device_info_t *
@@ -569,7 +763,7 @@ oc_core_get_device_info(size_t device)
   if (!oc_core_device_is_valid(device)) {
     return NULL;
   }
-  return &g_oc_device_info[device];
+  return core_device_info(device);
 }
 
 #ifdef OC_SECURITY
@@ -583,11 +777,8 @@ oc_core_is_SVR(const oc_resource_t *resource, size_t device)
     return false;
   }
 
-  size_t device_svrs =
-    (OC_NUM_CORE_LOGICAL_DEVICE_RESOURCES * device) + OCF_SEC_DOXM;
-  size_t SVRs_end = (OC_NUM_CORE_LOGICAL_DEVICE_RESOURCES * device) + OCF_D - 1;
-  for (size_t i = device_svrs; i <= SVRs_end; i++) {
-    if (resource == &g_core_resources[i]) {
+  for (int type = OCF_SEC_DOXM; type < OCF_D; ++type) {
+    if (core_is_device_resource(resource, device, type)) {
       return true;
     }
   }
@@ -598,8 +789,12 @@ oc_core_is_SVR(const oc_resource_t *resource, size_t device)
 static bool
 core_is_platform_resource(const oc_resource_t *resource)
 {
-  for (size_t i = 0; i < OCF_CON; ++i) {
-    if (resource == &g_core_resources[i]) {
+  const oc_resource_t *platform_resources = core_platform_resources();
+  if (platform_resources == NULL) {
+    return false;
+  }
+  for (size_t i = 0; i < OC_NUM_CORE_PLATFORM_RESOURCES; ++i) {
+    if (resource == &platform_resources[i]) {
       return true;
     }
   }
@@ -621,11 +816,8 @@ oc_core_is_vertical_resource(const oc_resource_t *resource, size_t device)
     return false;
   }
 
-  size_t device_resources = OC_NUM_CORE_LOGICAL_DEVICE_RESOURCES * device;
-  size_t DCRs_start = device_resources + OCF_CON;
-  size_t DCRs_end = device_resources + OCF_D;
-  for (size_t i = DCRs_start; i <= DCRs_end; ++i) {
-    if (resource == &g_core_resources[i]) {
+  for (int type = OCF_CON; type <= OCF_D; ++type) {
+    if (core_is_device_resource(resource, device, type)) {
       return false;
     }
   }
@@ -648,21 +840,14 @@ oc_core_is_DCR(const oc_resource_t *resource, size_t device)
     return false;
   }
 
-  size_t device_resources = OC_NUM_CORE_LOGICAL_DEVICE_RESOURCES * device;
-  size_t DCRs_start = device_resources + OCF_CON;
-  size_t DCRs_end = device_resources + OCF_D;
-  for (size_t i = DCRs_start; i <= DCRs_end; ++i) {
-    if (resource == &g_core_resources[i]) {
+  for (int type = OCF_CON; type <= OCF_D; ++type) {
+    if (core_is_device_resource(resource, device, type)) {
 #ifdef OC_INTROSPECTION
-      if (i == (device_resources + OCF_INTROSPECTION_WK) ||
-          i == (device_resources + OCF_INTROSPECTION_DATA)) {
+      if (type == OCF_INTROSPECTION_WK || type == OCF_INTROSPECTION_DATA) {
         return false;
       }
 #endif /* OC_INTROSPECTION */
-      if (i == (device_resources + OCF_CON)) {
-        return false;
-      }
-      return true;
+      return type != OCF_CON;
     }
   }
 
@@ -787,14 +972,7 @@ oc_core_get_resource_by_uri_v1(const char *uri, size_t uri_len, size_t device)
   if (type < 0) {
     return NULL;
   }
-  if (type < OCF_CON) {
-    return &g_core_resources[type];
-  }
-  if (!oc_core_device_is_valid(device)) {
-    return NULL;
-  }
-  size_t res = OC_NUM_CORE_LOGICAL_DEVICE_RESOURCES * device + type;
-  return &g_core_resources[res];
+  return core_get_resource_memory_by_index(type, device);
 }
 
 oc_resource_t *

@@ -39,6 +39,7 @@
 #include "api/plgd/plgd_time_internal.h"
 #endif /* OC_HAS_FEATURE_PLGD_TIME */
 
+#include <assert.h>
 #include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
@@ -63,6 +64,30 @@ oc_sec_acl_init(void)
     OC_LIST_STRUCT_INIT(&g_aclist[i], subjects);
   }
 }
+
+#ifdef OC_HAS_FEATURE_DEVICE_ADD
+
+#ifdef OC_DYNAMIC_ALLOCATION
+static void
+acl_on_moved(void *item)
+{
+  OC_LIST_STRUCT_REINIT((oc_sec_acl_t *)item, subjects);
+}
+#endif /* OC_DYNAMIC_ALLOCATION */
+
+void
+oc_sec_acl_init_at_index(size_t device_index)
+{
+  assert(device_index + 1 == oc_core_get_num_devices());
+#ifdef OC_DYNAMIC_ALLOCATION
+  g_aclist = (oc_sec_acl_t *)oc_core_device_array_grow(
+    g_aclist, sizeof(oc_sec_acl_t), device_index + 1, acl_on_moved);
+#endif /* OC_DYNAMIC_ALLOCATION */
+  memset(&g_aclist[device_index], 0, sizeof(oc_sec_acl_t));
+  OC_LIST_STRUCT_INIT(&g_aclist[device_index], subjects);
+}
+
+#endif /* OC_HAS_FEATURE_DEVICE_ADD */
 
 oc_sec_acl_t *
 oc_sec_get_acl(size_t device)
@@ -247,10 +272,10 @@ oc_sec_acl_free(void)
     oc_sec_acl_clear(device, NULL, NULL);
   }
 #ifdef OC_DYNAMIC_ALLOCATION
-  if (g_aclist != NULL) {
-    free(g_aclist);
-    g_aclist = NULL;
-  }
+  free(g_aclist);
+  g_aclist = NULL;
+#else  /* !OC_DYNAMIC_ALLOCATION */
+  memset(g_aclist, 0, sizeof(g_aclist));
 #endif /* OC_DYNAMIC_ALLOCATION */
 }
 

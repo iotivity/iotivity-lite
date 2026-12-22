@@ -50,6 +50,7 @@
 #include "mbedtls/platform_util.h"
 #endif /* OC_PKI */
 
+#include <assert.h>
 #include <errno.h>
 #include <stdlib.h>
 
@@ -92,6 +93,30 @@ oc_sec_cred_init(void)
     OC_LIST_STRUCT_INIT(&g_devices[i], creds);
   }
 }
+
+#ifdef OC_HAS_FEATURE_DEVICE_ADD
+
+#ifdef OC_DYNAMIC_ALLOCATION
+static void
+cred_on_moved(void *item)
+{
+  OC_LIST_STRUCT_REINIT((oc_sec_creds_t *)item, creds);
+}
+#endif /* OC_DYNAMIC_ALLOCATION */
+
+void
+oc_sec_cred_init_at_index(size_t device_index)
+{
+  assert(device_index + 1 == oc_core_get_num_devices());
+#ifdef OC_DYNAMIC_ALLOCATION
+  g_devices = (oc_sec_creds_t *)oc_core_device_array_grow(
+    g_devices, sizeof(oc_sec_creds_t), device_index + 1, cred_on_moved);
+#endif /* OC_DYNAMIC_ALLOCATION */
+  memset(&g_devices[device_index], 0, sizeof(oc_sec_creds_t));
+  OC_LIST_STRUCT_INIT(&g_devices[device_index], creds);
+}
+
+#endif /* OC_HAS_FEATURE_DEVICE_ADD */
 
 static oc_sec_cred_t *
 cred_get_by_credid(int credid, bool roles_resource, const oc_tls_peer_t *client,
@@ -310,10 +335,10 @@ oc_sec_cred_deinit(void)
     oc_sec_cred_clear(device, NULL, NULL);
   }
 #ifdef OC_DYNAMIC_ALLOCATION
-  if (g_devices != NULL) {
-    free(g_devices);
-    g_devices = NULL;
-  }
+  free(g_devices);
+  g_devices = NULL;
+#else  /* !OC_DYNAMIC_ALLOCATION */
+  memset(g_devices, 0, sizeof(g_devices));
 #endif /* OC_DYNAMIC_ALLOCATION */
 }
 

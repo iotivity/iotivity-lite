@@ -19,6 +19,10 @@
 #ifndef OC_SVR_INTERNAL_H
 #define OC_SVR_INTERNAL_H
 
+#include "util/oc_features.h"
+
+#include <stddef.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -27,6 +31,18 @@ extern "C" {
  * @brief Initialize secure vertical resources.
  */
 void oc_sec_svr_create(void);
+
+#ifdef OC_HAS_FEATURE_DEVICE_ADD
+
+/**
+ * @brief Allocate the data and create the security resources of a device added
+ * by oc_core_add_new_device_at_index.
+ *
+ * @param device_index index of the new device (must be the last device)
+ */
+void oc_sec_svr_create_new_device(size_t device_index);
+
+#endif /* OC_HAS_FEATURE_DEVICE_ADD */
 
 /**
  * @brief Deinitialize secure vertical resources;

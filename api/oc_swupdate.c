@@ -44,7 +44,9 @@
 
 #include <assert.h>
 #include <limits.h>
+#include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
 
 #ifndef OC_STORAGE
 #error Preprocessor macro OC_SOFTWARE_UPDATE is defined but OC_STORAGE is not defined \
@@ -117,30 +119,79 @@ static struct
 };
 
 static oc_event_callback_retval_t swupdate_update_async(void *data);
+static oc_event_callback_retval_t swupdate_dump_async(void *data);
 
-static void
-swupdate_init(void)
+/* The data of the timed callbacks is the index of the device, not a pointer to
+ * g_sw, because g_sw can be reallocated when a device is added. */
+static void *
+swupdate_async_data(size_t device)
+{
+  return (void *)(uintptr_t)device;
+}
+
+/* Returns the index of the device for swu if it is an item of g_sw. */
+static size_t
+swupdate_get_device_index(const oc_swupdate_t *swu)
 {
 #ifdef OC_DYNAMIC_ALLOCATION
-  g_sw =
-    (oc_swupdate_t *)calloc(oc_core_get_num_devices(), sizeof(oc_swupdate_t));
+  if (g_sw == NULL) {
+    return (size_t)-1;
+  }
+#endif /* OC_DYNAMIC_ALLOCATION */
+  for (size_t i = 0; i < oc_core_get_num_devices(); ++i) {
+    if (swu == &g_sw[i]) {
+      return i;
+    }
+  }
+  return (size_t)-1;
+}
+
+static void
+swupdate_remove_callbacks(const oc_swupdate_t *swu)
+{
+  size_t device = swupdate_get_device_index(swu);
+  if (device == (size_t)-1) {
+    return;
+  }
+  oc_ri_remove_timed_event_callback(swupdate_async_data(device),
+                                    swupdate_update_async);
+  oc_ri_remove_timed_event_callback(swupdate_async_data(device),
+                                    swupdate_dump_async);
+}
+
+static void
+swupdate_init(size_t device_count)
+{
+#ifdef OC_DYNAMIC_ALLOCATION
+  g_sw = (oc_swupdate_t *)calloc(device_count, sizeof(oc_swupdate_t));
   if (g_sw == NULL) {
     oc_abort("Insufficient memory");
   }
+#else  /* OC_DYNAMIC_ALLOCATION */
+  (void)device_count;
 #endif /* OC_DYNAMIC_ALLOCATION */
+}
+
+static void
+swupdate_item_free(oc_swupdate_t *swu)
+{
+  swupdate_remove_callbacks(swu);
+  oc_free_string(&swu->purl);
+  oc_free_string(&swu->nv);
+  oc_free_string(&swu->signage);
 }
 
 void
 oc_swupdate_free(void)
 {
   for (size_t i = 0; i < oc_core_get_num_devices(); ++i) {
-    oc_ri_remove_timed_event_callback(&g_sw[i], swupdate_update_async);
-    oc_free_string(&g_sw[i].purl);
-    oc_free_string(&g_sw[i].nv);
-    oc_free_string(&g_sw[i].signage);
+    swupdate_item_free(&g_sw[i]);
   }
 #ifdef OC_DYNAMIC_ALLOCATION
   free(g_sw);
+  g_sw = NULL;
+#else  /* !OC_DYNAMIC_ALLOCATION */
+  memset(g_sw, 0, sizeof(g_sw));
 #endif /* OC_DYNAMIC_ALLOCATION */
 }
 
@@ -186,7 +237,11 @@ oc_swupdate_copy(oc_swupdate_t *dst, const oc_swupdate_t *src)
 void
 oc_swupdate_clear(oc_swupdate_t *swu)
 {
-  oc_ri_remove_timed_event_callback(swu, swupdate_update_async);
+  size_t device = swupdate_get_device_index(swu);
+  if (device != (size_t)-1) {
+    oc_ri_remove_timed_event_callback(swupdate_async_data(device),
+                                      swupdate_update_async);
+  }
   oc_free_string(&swu->purl);
   oc_free_string(&swu->nv);
   oc_free_string(&swu->signage);
@@ -227,13 +282,11 @@ swupdate_resource_get(oc_request_t *request, oc_interface_mask_t iface,
 static size_t
 swupdate_async_get_device_index(const void *data)
 {
-  const oc_swupdate_t *s = (const oc_swupdate_t *)data;
-  for (size_t i = 0; i < oc_core_get_num_devices(); i++) {
-    if (s == &g_sw[i]) {
-      return i;
-    }
+  size_t device = (size_t)(uintptr_t)data;
+  if (device >= oc_core_get_num_devices()) {
+    return (size_t)-1;
   }
-  return (size_t)-1;
+  return device;
 }
 
 static oc_event_callback_retval_t
@@ -244,8 +297,7 @@ swupdate_update_async(void *data)
     OC_ERR("swupdate: cannot schedule update, device data not found");
     return OC_EVENT_DONE;
   }
-  const oc_swupdate_t *s = (const oc_swupdate_t *)data;
-  oc_swupdate_perform_action(s->swupdateaction, device);
+  oc_swupdate_perform_action(g_sw[device].swupdateaction, device);
   return OC_EVENT_DONE;
 }
 
@@ -264,7 +316,8 @@ swupdate_dump_async(void *data)
 static void
 oc_swupdate_dump_async(size_t device)
 {
-  oc_reset_delayed_callback(&g_sw[device], swupdate_dump_async, 0);
+  oc_reset_delayed_callback(swupdate_async_data(device), swupdate_dump_async,
+                            0);
 }
 
 void
@@ -289,22 +342,23 @@ oc_swupdate_action_schedule(size_t device, oc_clock_time_t schedule_at)
   }
   // TODO: update API to schedule callbacks to an absolute time, because of
   // possible time synchronization
-  oc_ri_add_timed_event_callback_ticks(&g_sw[device], swupdate_update_async,
-                                       schedule_at);
+  oc_ri_add_timed_event_callback_ticks(swupdate_async_data(device),
+                                       swupdate_update_async, schedule_at);
 }
 
 bool
 oc_swupdate_action_is_scheduled(size_t device)
 {
-  return oc_ri_has_timed_event_callback(&g_sw[device], swupdate_update_async,
-                                        false);
+  return oc_ri_has_timed_event_callback(swupdate_async_data(device),
+                                        swupdate_update_async, false);
 }
 
 static void
 swupdate_execute_action(size_t device)
 {
   const oc_swupdate_t *s = &g_sw[device];
-  oc_ri_remove_timed_event_callback(s, swupdate_update_async);
+  oc_ri_remove_timed_event_callback(swupdate_async_data(device),
+                                    swupdate_update_async);
   if (s->swupdateaction == OC_SWUPDATE_IDLE || s->updatetime == 0) {
     return;
   }
@@ -349,11 +403,28 @@ swupdate_create_resource(size_t device)
 void
 oc_swupdate_create(void)
 {
-  swupdate_init();
-  for (size_t i = 0; i < oc_core_get_num_devices(); ++i) {
+  size_t device_count = oc_core_get_num_devices();
+  swupdate_init(device_count);
+  for (size_t i = 0; i < device_count; ++i) {
     swupdate_create_resource(i);
   }
 }
+
+#ifdef OC_HAS_FEATURE_DEVICE_ADD
+
+void
+oc_swupdate_create_new_device(size_t device_index)
+{
+  assert(device_index + 1 == oc_core_get_num_devices());
+#ifdef OC_DYNAMIC_ALLOCATION
+  g_sw = (oc_swupdate_t *)oc_core_device_array_grow(g_sw, sizeof(oc_swupdate_t),
+                                                    device_index + 1, NULL);
+#endif /* OC_DYNAMIC_ALLOCATION */
+  memset(&g_sw[device_index], 0, sizeof(oc_swupdate_t));
+  swupdate_create_resource(device_index);
+}
+
+#endif /* OC_HAS_FEATURE_DEVICE_ADD */
 
 const char *
 oc_swupdate_action_to_str(oc_swupdate_action_t action)
