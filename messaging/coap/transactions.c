@@ -213,12 +213,13 @@ coap_clear_transaction(coap_transaction_t *t)
   }
 }
 coap_transaction_t *
-coap_get_transaction_by_mid(uint16_t mid)
+coap_get_transaction_by_mid(uint16_t mid, const oc_endpoint_t *endpoint)
 {
   for (coap_transaction_t *t =
          (coap_transaction_t *)oc_list_head(transactions_list);
        t != NULL; t = t->next) {
-    if (t->mid == mid) {
+    if (t->mid == mid &&
+        oc_endpoint_compare(&t->message->endpoint, endpoint) == 0) {
       COAP_DBG("Found transaction for MID %u: %p", t->mid, (void *)t);
       return t;
     }

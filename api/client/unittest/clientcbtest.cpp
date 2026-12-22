@@ -158,6 +158,43 @@ TEST_F(TestClientCB, FindByToken)
   EXPECT_EQ(cb2, cb);
 }
 
+TEST_F(TestClientCB, FindByTokenAndEndpoint)
+{
+  oc_endpoint_t ep1 = oc::endpoint::FromString("coaps://[fe80::1]:42");
+  oc_endpoint_t ep2 = oc::endpoint::FromString("coaps://[fe80::2]:42");
+  oc_endpoint_t ep3 = oc::endpoint::FromString("coap://[fe80::1]:42");
+  oc_client_cb_t *cb1 = allocDummyClientCB("/token-1", &ep1);
+  ASSERT_NE(nullptr, cb1);
+
+  EXPECT_EQ(cb1, oc_client_cb_find_by_token_and_endpoint(cb1->token,
+                                                         cb1->token_len, &ep1));
+  // different address
+  EXPECT_EQ(nullptr, oc_client_cb_find_by_token_and_endpoint(
+                       cb1->token, cb1->token_len, &ep2));
+  // unsecured endpoint
+  EXPECT_EQ(nullptr, oc_client_cb_find_by_token_and_endpoint(
+                       cb1->token, cb1->token_len, &ep3));
+
+  // responses to a multicast request can be sent by any device
+  cb1->multicast = true;
+  EXPECT_EQ(cb1, oc_client_cb_find_by_token_and_endpoint(cb1->token,
+                                                         cb1->token_len, &ep2));
+
+  oc_endpoint_t mcast = oc::endpoint::FromString("coap://[ff02::158]:5683");
+  oc_client_cb_t *cb2 = allocDummyClientCB("/oic/res", &mcast);
+  ASSERT_NE(nullptr, cb2);
+  EXPECT_EQ(cb2, oc_client_cb_find_by_token_and_endpoint(cb2->token,
+                                                         cb2->token_len, &ep1));
+#ifdef OC_IPV4
+  oc_endpoint_t mcast4 = oc::endpoint::FromString("coap://224.0.1.187:5683");
+  oc_client_cb_t *cb3 = allocDummyClientCB("/oic/res", &mcast4);
+  ASSERT_NE(nullptr, cb3);
+  oc_endpoint_t ep4 = oc::endpoint::FromString("coap://192.168.1.1:42");
+  EXPECT_EQ(cb3, oc_client_cb_find_by_token_and_endpoint(cb3->token,
+                                                         cb3->token_len, &ep4));
+#endif /* OC_IPV4 */
+}
+
 TEST_F(TestClientCB, FindByMid)
 {
   oc_client_cb_t *cb1 = allocDummyClientCB("/mid-1");

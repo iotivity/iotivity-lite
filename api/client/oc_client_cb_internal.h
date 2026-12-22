@@ -57,6 +57,21 @@ typedef bool (*oc_client_cb_filter_t)(const oc_client_cb_t *cb,
  * @return NULL if not element matches the filter
  * @return oc_client_cb_t * the first element that matches the filter
  */
+/**
+ * @brief find a client callback by the token of the response and the endpoint
+ * of the peer that sent the response
+ *
+ * The endpoint is not compared for multicast requests.
+ *
+ * @param token the token
+ * @param token_len the token length
+ * @param endpoint the endpoint of the peer (cannot be NULL)
+ * @return oc_client_cb_t* the client callback or NULL if not found
+ */
+oc_client_cb_t *oc_client_cb_find_by_token_and_endpoint(
+  const uint8_t *token, uint8_t token_len, const oc_endpoint_t *endpoint)
+  OC_NONNULL(3);
+
 oc_client_cb_t *oc_client_cb_find_by_filter(oc_client_cb_filter_t filter,
                                             const void *user_data)
   OC_NONNULL(1);

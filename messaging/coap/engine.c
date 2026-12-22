@@ -897,8 +897,8 @@ coap_receive_request_with_code(coap_receive_ctx_t *ctx, oc_endpoint_t *endpoint)
   bool error_response = false;
 #endif /* OC_BLOCK_WISE */
   if (ctx->message->type != COAP_TYPE_RST) {
-    client_cb = oc_ri_find_client_cb_by_token(ctx->message->token,
-                                              ctx->message->token_len);
+    client_cb = oc_client_cb_find_by_token_and_endpoint(
+      ctx->message->token, ctx->message->token_len, endpoint);
 #ifdef OC_BLOCK_WISE
     if (ctx->message->code >= BAD_REQUEST_4_00 &&
         ctx->message->code != REQUEST_ENTITY_TOO_LARGE_4_13) {
@@ -913,10 +913,10 @@ coap_receive_request_with_code(coap_receive_ctx_t *ctx, oc_endpoint_t *endpoint)
       oc_blockwise_find_request_buffer_by_client_cb(endpoint, client_cb);
   } else {
     ctx->request_buffer =
-      oc_blockwise_find_request_buffer_by_mid(ctx->message->mid);
+      oc_blockwise_find_request_buffer_by_mid(ctx->message->mid, endpoint);
     if (!ctx->request_buffer) {
       ctx->request_buffer = oc_blockwise_find_request_buffer_by_token(
-        ctx->message->token, ctx->message->token_len);
+        ctx->message->token, ctx->message->token_len, endpoint);
     }
   }
 
@@ -1008,10 +1008,10 @@ coap_receive_request_with_code(coap_receive_ctx_t *ctx, oc_endpoint_t *endpoint)
     }
   } else {
     ctx->response_buffer =
-      oc_blockwise_find_response_buffer_by_mid(ctx->message->mid);
+      oc_blockwise_find_response_buffer_by_mid(ctx->message->mid, endpoint);
     if (ctx->response_buffer == NULL) {
       ctx->response_buffer = oc_blockwise_find_response_buffer_by_token(
-        ctx->message->token, ctx->message->token_len);
+        ctx->message->token, ctx->message->token_len, endpoint);
     }
   }
 
@@ -1135,7 +1135,8 @@ coap_process_inbound_message(oc_message_t *msg)
   if ((msg->endpoint.flags & TCP) == 0)
 #endif /* OC_TCP */
   {
-    coap_transaction_t *transaction = coap_get_transaction_by_mid(message.mid);
+    coap_transaction_t *transaction =
+      coap_get_transaction_by_mid(message.mid, &msg->endpoint);
     if (transaction != NULL) {
       coap_clear_transaction(transaction);
     }

@@ -285,13 +285,14 @@ oc_blockwise_scrub_buffers_for_client_cb(const void *cb)
 
 static oc_blockwise_state_t *
 blockwise_find_buffer_by_token(oc_list_t list, const uint8_t *token,
-                               uint8_t token_len)
+                               uint8_t token_len, const oc_endpoint_t *endpoint)
 {
   oc_blockwise_state_t *buffer = (oc_blockwise_state_t *)oc_list_head(list);
   while (buffer != NULL) {
     if (token_len > 0 && buffer->role == OC_BLOCKWISE_CLIENT &&
         buffer->token_len == token_len &&
-        memcmp(buffer->token, token, token_len) == 0)
+        memcmp(buffer->token, token, token_len) == 0 &&
+        oc_endpoint_compare(&buffer->endpoint, endpoint) == 0)
       break;
     buffer = buffer->next;
   }
@@ -300,26 +301,30 @@ blockwise_find_buffer_by_token(oc_list_t list, const uint8_t *token,
 
 oc_blockwise_state_t *
 oc_blockwise_find_request_buffer_by_token(const uint8_t *token,
-                                          uint8_t token_len)
+                                          uint8_t token_len,
+                                          const oc_endpoint_t *endpoint)
 {
-  return blockwise_find_buffer_by_token(oc_blockwise_requests, token,
-                                        token_len);
+  return blockwise_find_buffer_by_token(oc_blockwise_requests, token, token_len,
+                                        endpoint);
 }
 
 oc_blockwise_state_t *
 oc_blockwise_find_response_buffer_by_token(const uint8_t *token,
-                                           uint8_t token_len)
+                                           uint8_t token_len,
+                                           const oc_endpoint_t *endpoint)
 {
   return blockwise_find_buffer_by_token(oc_blockwise_responses, token,
-                                        token_len);
+                                        token_len, endpoint);
 }
 
 static oc_blockwise_state_t *
-blockwise_find_buffer_by_mid(oc_list_t list, uint16_t mid)
+blockwise_find_buffer_by_mid(oc_list_t list, uint16_t mid,
+                             const oc_endpoint_t *endpoint)
 {
   oc_blockwise_state_t *buffer = (oc_blockwise_state_t *)oc_list_head(list);
   while (buffer) {
-    if (buffer->mid == mid && buffer->role == OC_BLOCKWISE_CLIENT) {
+    if (buffer->mid == mid && buffer->role == OC_BLOCKWISE_CLIENT &&
+        oc_endpoint_compare(&buffer->endpoint, endpoint) == 0) {
       break;
     }
     buffer = buffer->next;
@@ -328,15 +333,17 @@ blockwise_find_buffer_by_mid(oc_list_t list, uint16_t mid)
 }
 
 oc_blockwise_state_t *
-oc_blockwise_find_request_buffer_by_mid(uint16_t mid)
+oc_blockwise_find_request_buffer_by_mid(uint16_t mid,
+                                        const oc_endpoint_t *endpoint)
 {
-  return blockwise_find_buffer_by_mid(oc_blockwise_requests, mid);
+  return blockwise_find_buffer_by_mid(oc_blockwise_requests, mid, endpoint);
 }
 
 oc_blockwise_state_t *
-oc_blockwise_find_response_buffer_by_mid(uint16_t mid)
+oc_blockwise_find_response_buffer_by_mid(uint16_t mid,
+                                         const oc_endpoint_t *endpoint)
 {
-  return blockwise_find_buffer_by_mid(oc_blockwise_responses, mid);
+  return blockwise_find_buffer_by_mid(oc_blockwise_responses, mid, endpoint);
 }
 
 static oc_blockwise_state_t *

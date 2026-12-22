@@ -92,7 +92,16 @@ coap_transaction_t *coap_new_transaction(uint16_t mid, const uint8_t *token,
 
 void coap_send_transaction(coap_transaction_t *t);
 void coap_clear_transaction(coap_transaction_t *t);
-coap_transaction_t *coap_get_transaction_by_mid(uint16_t mid);
+/**
+ * @brief find a transaction by the message id and the endpoint of the peer
+ *
+ * @param mid the message id
+ * @param endpoint the endpoint of the peer (cannot be NULL)
+ * @return coap_transaction_t* the transaction or NULL if not found
+ */
+coap_transaction_t *coap_get_transaction_by_mid(uint16_t mid,
+                                                const oc_endpoint_t *endpoint)
+  OC_NONNULL();
 coap_transaction_t *coap_get_transaction_by_token(const uint8_t *token,
                                                   uint8_t token_len);
 void coap_check_transactions(void);

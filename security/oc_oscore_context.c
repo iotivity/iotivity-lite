@@ -21,6 +21,9 @@
 #include "messaging/coap/transactions_internal.h"
 #include "oc_api.h"
 #include "oc_client_state.h"
+#ifdef OC_CLIENT
+#include "api/client/oc_client_cb_internal.h"
+#endif /* OC_CLIENT */
 #include "oc_cred.h"
 #include "oc_oscore_crypto_internal.h"
 #include "oc_rep.h"
@@ -64,15 +67,16 @@ oc_oscore_find_context_by_kid(oc_oscore_context_t *ctx, size_t device,
 }
 
 oc_oscore_context_t *
-oc_oscore_find_context_by_token_mid(size_t device, const uint8_t *token,
-                                    uint8_t token_len, uint16_t mid,
-                                    const uint8_t **request_piv,
-                                    uint8_t *request_piv_len, bool tcp)
+oc_oscore_find_context_by_token_mid(const oc_endpoint_t *endpoint,
+                                    const uint8_t *token, uint8_t token_len,
+                                    uint16_t mid, const uint8_t **request_piv,
+                                    uint8_t *request_piv_len)
 {
   const oc_uuid_t *uuid;
 #ifdef OC_CLIENT
   /* Search for client cb by token */
-  const oc_client_cb_t *cb = oc_ri_find_client_cb_by_token(token, token_len);
+  const oc_client_cb_t *cb =
+    oc_client_cb_find_by_token_and_endpoint(token, token_len, endpoint);
 
   if (cb) {
     *request_piv = cb->piv;
@@ -84,8 +88,8 @@ oc_oscore_find_context_by_token_mid(size_t device, const uint8_t *token,
     const coap_transaction_t *t =
       coap_get_transaction_by_token(token, token_len);
     if (!t) {
-      if (!tcp) {
-        t = coap_get_transaction_by_mid(mid);
+      if ((endpoint->flags & TCP) == 0) {
+        t = coap_get_transaction_by_mid(mid, endpoint);
       }
       if (!t) {
         OC_ERR("***could not find matching OSCORE context***");
@@ -102,7 +106,7 @@ oc_oscore_find_context_by_token_mid(size_t device, const uint8_t *token,
   while (ctx != NULL) {
     const oc_sec_cred_t *cred = (oc_sec_cred_t *)ctx->cred;
     if (memcmp(cred->subjectuuid.id, uuid->id, sizeof(uuid->id)) == 0 &&
-        ctx->device == device) {
+        ctx->device == endpoint->device) {
       return ctx;
     }
     ctx = ctx->next;

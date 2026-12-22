@@ -267,9 +267,11 @@ TEST_F(TestMessagingBlockwise, FindReponse)
 
 TEST_F(TestMessagingBlockwise, FindRequestByMid)
 {
+  oc_endpoint_t ep1 = oc::endpoint::FromString("coap://[ff02::151]");
+  oc_endpoint_t ep2 = oc::endpoint::FromString("coap://[ff02::152]");
   // not added yet
   uint16_t mid = 1;
-  EXPECT_EQ(nullptr, oc_blockwise_find_response_buffer_by_mid(mid));
+  EXPECT_EQ(nullptr, oc_blockwise_find_response_buffer_by_mid(mid, &ep1));
 
   std::string_view h1 = "/resp";
   std::string_view ep1_str = "coap://[ff02::151]";
@@ -280,20 +282,25 @@ TEST_F(TestMessagingBlockwise, FindRequestByMid)
   bw1->mid = mid;
 
   // non-matching mid
-  EXPECT_EQ(nullptr, oc_blockwise_find_request_buffer_by_mid(2));
+  EXPECT_EQ(nullptr, oc_blockwise_find_request_buffer_by_mid(2, &ep1));
   // matching
-  EXPECT_EQ(bw1, oc_blockwise_find_request_buffer_by_mid(mid));
+  EXPECT_EQ(bw1, oc_blockwise_find_request_buffer_by_mid(mid, &ep1));
+
+  // non-matching endpoint
+  EXPECT_EQ(nullptr, oc_blockwise_find_request_buffer_by_mid(mid, &ep2));
 
   // server role
   bw1->role = OC_BLOCKWISE_SERVER;
-  EXPECT_EQ(nullptr, oc_blockwise_find_request_buffer_by_mid(mid));
+  EXPECT_EQ(nullptr, oc_blockwise_find_request_buffer_by_mid(mid, &ep1));
 }
 
 TEST_F(TestMessagingBlockwise, FindResponseByMid)
 {
+  oc_endpoint_t ep1 = oc::endpoint::FromString("coap://[ff02::151]");
+  oc_endpoint_t ep2 = oc::endpoint::FromString("coap://[ff02::152]");
   // not added yet
   uint16_t mid = 1;
-  EXPECT_EQ(nullptr, oc_blockwise_find_response_buffer_by_mid(mid));
+  EXPECT_EQ(nullptr, oc_blockwise_find_response_buffer_by_mid(mid, &ep1));
 
   std::string_view h1 = "/resp";
   std::string_view ep1_str = "coap://[ff02::151]";
@@ -304,22 +311,27 @@ TEST_F(TestMessagingBlockwise, FindResponseByMid)
   bw1->mid = mid;
 
   // non-matching mid
-  EXPECT_EQ(nullptr, oc_blockwise_find_response_buffer_by_mid(2));
+  EXPECT_EQ(nullptr, oc_blockwise_find_response_buffer_by_mid(2, &ep1));
   // matching
-  EXPECT_EQ(bw1, oc_blockwise_find_response_buffer_by_mid(mid));
+  EXPECT_EQ(bw1, oc_blockwise_find_response_buffer_by_mid(mid, &ep1));
+
+  // non-matching endpoint
+  EXPECT_EQ(nullptr, oc_blockwise_find_response_buffer_by_mid(mid, &ep2));
 
   // server role
   bw1->role = OC_BLOCKWISE_SERVER;
-  EXPECT_EQ(nullptr, oc_blockwise_find_response_buffer_by_mid(mid));
+  EXPECT_EQ(nullptr, oc_blockwise_find_response_buffer_by_mid(mid, &ep1));
 }
 
 TEST_F(TestMessagingBlockwise, FindRequestByToken)
 {
+  oc_endpoint_t ep1 = oc::endpoint::FromString("coap://[ff02::151]");
+  oc_endpoint_t ep2 = oc::endpoint::FromString("coap://[ff02::152]");
   // not added yet
   std::array<uint8_t, COAP_TOKEN_LEN> token1{};
   memset(&token1[0], 1, token1.size());
-  EXPECT_EQ(nullptr, oc_blockwise_find_request_buffer_by_token(token1.data(),
-                                                               token1.size()));
+  EXPECT_EQ(nullptr, oc_blockwise_find_request_buffer_by_token(
+                       token1.data(), token1.size(), &ep1));
 
   std::string_view h1 = "/req";
   std::string_view ep1_str = "coap://[ff02::151]";
@@ -333,30 +345,36 @@ TEST_F(TestMessagingBlockwise, FindRequestByToken)
   // shorter token
   std::array<uint8_t, 1> token2{};
   memset(&token2[0], 2, token2.size());
-  EXPECT_EQ(nullptr, oc_blockwise_find_request_buffer_by_token(token2.data(),
-                                                               token2.size()));
+  EXPECT_EQ(nullptr, oc_blockwise_find_request_buffer_by_token(
+                       token2.data(), token2.size(), &ep1));
   // non-matching token
   std::array<uint8_t, COAP_TOKEN_LEN> token3{};
   memset(&token3[0], 3, token2.size());
-  EXPECT_EQ(nullptr, oc_blockwise_find_request_buffer_by_token(token3.data(),
-                                                               token3.size()));
+  EXPECT_EQ(nullptr, oc_blockwise_find_request_buffer_by_token(
+                       token3.data(), token3.size(), &ep1));
   // matching
-  EXPECT_EQ(bw1, oc_blockwise_find_request_buffer_by_token(token1.data(),
-                                                           token1.size()));
+  EXPECT_EQ(bw1, oc_blockwise_find_request_buffer_by_token(
+                   token1.data(), token1.size(), &ep1));
+
+  // non-matching endpoint
+  EXPECT_EQ(nullptr, oc_blockwise_find_request_buffer_by_token(
+                       token1.data(), token1.size(), &ep2));
 
   // server role
   bw1->role = OC_BLOCKWISE_SERVER;
-  EXPECT_EQ(nullptr, oc_blockwise_find_request_buffer_by_token(token1.data(),
-                                                               token1.size()));
+  EXPECT_EQ(nullptr, oc_blockwise_find_request_buffer_by_token(
+                       token1.data(), token1.size(), &ep1));
 }
 
 TEST_F(TestMessagingBlockwise, FindResponseByToken)
 {
+  oc_endpoint_t ep1 = oc::endpoint::FromString("coap://[ff02::151]");
+  oc_endpoint_t ep2 = oc::endpoint::FromString("coap://[ff02::152]");
   // not added yet
   std::array<uint8_t, COAP_TOKEN_LEN> token1{};
   memset(&token1[0], 1, token1.size());
-  EXPECT_EQ(nullptr, oc_blockwise_find_response_buffer_by_token(token1.data(),
-                                                                token1.size()));
+  EXPECT_EQ(nullptr, oc_blockwise_find_response_buffer_by_token(
+                       token1.data(), token1.size(), &ep1));
 
   std::string_view h1 = "/resp";
   std::string_view ep1_str = "coap://[ff02::151]";
@@ -370,21 +388,25 @@ TEST_F(TestMessagingBlockwise, FindResponseByToken)
   // shorter token
   std::array<uint8_t, 1> token2{};
   memset(&token2[0], 2, token2.size());
-  EXPECT_EQ(nullptr, oc_blockwise_find_response_buffer_by_token(token2.data(),
-                                                                token2.size()));
+  EXPECT_EQ(nullptr, oc_blockwise_find_response_buffer_by_token(
+                       token2.data(), token2.size(), &ep1));
   // non-matching token
   std::array<uint8_t, COAP_TOKEN_LEN> token3{};
   memset(&token3[0], 3, token3.size());
-  EXPECT_EQ(nullptr, oc_blockwise_find_response_buffer_by_token(token3.data(),
-                                                                token3.size()));
+  EXPECT_EQ(nullptr, oc_blockwise_find_response_buffer_by_token(
+                       token3.data(), token3.size(), &ep1));
   // matching
-  EXPECT_EQ(bw1, oc_blockwise_find_response_buffer_by_token(token1.data(),
-                                                            token1.size()));
+  EXPECT_EQ(bw1, oc_blockwise_find_response_buffer_by_token(
+                   token1.data(), token1.size(), &ep1));
+
+  // non-matching endpoint
+  EXPECT_EQ(nullptr, oc_blockwise_find_response_buffer_by_token(
+                       token1.data(), token1.size(), &ep2));
 
   // server role
   bw1->role = OC_BLOCKWISE_SERVER;
-  EXPECT_EQ(nullptr, oc_blockwise_find_response_buffer_by_token(token1.data(),
-                                                                token1.size()));
+  EXPECT_EQ(nullptr, oc_blockwise_find_response_buffer_by_token(
+                       token1.data(), token1.size(), &ep1));
 }
 
 TEST_F(TestMessagingBlockwise, FindRequestByClientCallback)
