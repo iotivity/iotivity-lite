@@ -52,6 +52,7 @@
 #include <net/if.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <sys/time.h>
 #include <unistd.h>
 
 typedef struct tcp_session_t
@@ -62,7 +63,17 @@ typedef struct tcp_session_t
   int sock;
   tcp_csm_state_t csm_state;
   bool notify_session_end;
+  oc_message_t *recv_message; ///< partially received message
+  size_t recv_total_length;   ///< total length of the received message, 0 if
+                              ///< the header has not been received yet
 } tcp_session_t;
+
+#define OC_TCP_TLS_HEADER_SIZE (5)
+
+#ifndef OC_TCP_SEND_TIMEOUT
+/// timeout in seconds of sending data to a TCP session
+#define OC_TCP_SEND_TIMEOUT (10)
+#endif /* OC_TCP_SEND_TIMEOUT */
 
 static pthread_mutex_t g_mutex = PTHREAD_MUTEX_INITIALIZER;
 OC_LIST(g_session_list); ///< opened sessions; guarded by g_mutex
@@ -266,6 +277,15 @@ add_new_session_locked(int sock, ip_context_t *dev, oc_endpoint_t *endpoint,
   session->sock = sock;
   session->csm_state = state;
   session->notify_session_end = true;
+  session->recv_message = NULL;
+  session->recv_total_length = 0;
+
+  // a peer that does not read must not block the network thread forever
+  struct timeval send_timeout = { .tv_sec = OC_TCP_SEND_TIMEOUT, .tv_usec = 0 };
+  if (setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, &send_timeout,
+                 sizeof(send_timeout)) != 0) {
+    OC_WRN("failed to set send timeout of TCP session: %d", (int)errno);
+  }
 
   oc_list_add(g_session_list, session);
 
@@ -341,6 +361,9 @@ free_session_locked(tcp_session_t *session, bool signal)
 #if OC_DBG_IS_ENABLED
   log_free_session(&session->endpoint, session->sock);
 #endif /* OC_DBG_IS_ENABLED */
+  if (session->recv_message != NULL) {
+    oc_message_unref(session->recv_message);
+  }
   oc_memb_free(&g_tcp_session_s, session);
 }
 
@@ -424,19 +447,93 @@ get_ready_to_read_session_locked(const fd_set *setfds)
   return session;
 }
 
+/* Size of the header needed to get the total length of the message. */
+static size_t
+tcp_session_header_size(const tcp_session_t *session,
+                        const oc_message_t *message)
+{
+#ifdef OC_SECURITY
+  if ((session->endpoint.flags & SECURED) != 0) {
+    return OC_TCP_TLS_HEADER_SIZE;
+  }
+#else  /* !OC_SECURITY */
+  (void)session;
+#endif /* OC_SECURITY */
+  if (message->length == 0) {
+    return 1;
+  }
+  // the length nibble defines the number of extended length bytes
+  uint8_t tcp_len = message->data[0] >> 4;
+  if (tcp_len < COAP_TCP_EXTENDED_LENGTH_1) {
+    return 1;
+  }
+  return 1 + ((size_t)1 << (tcp_len - COAP_TCP_EXTENDED_LENGTH_1));
+}
+
+/* Process the header of the message and set the total length of the message.
+ * Returns false if the header is invalid. */
+static bool
+tcp_session_process_header_locked(tcp_session_t *session, oc_message_t *message)
+{
+  long length_from_header =
+    oc_tcp_get_total_length_from_message_header(message);
+  if (length_from_header < 0) {
+    OC_ERR("invalid message size in header");
+    return false;
+  }
+  size_t total_length = (size_t)length_from_header;
+  // check to avoid buffer overflow
+  if (total_length > oc_message_buffer_size(message) ||
+      total_length < message->length) {
+    OC_ERR("invalid total receive length(%zu), message buffer size(%zu)",
+           total_length, oc_message_buffer_size(message));
+    return false;
+  }
+  OC_TRACE("tcp packet total length : %zu bytes.", total_length);
+  session->recv_total_length = total_length;
+  return true;
+}
+
+/* Receive available data of the session without blocking. The message is kept
+ * in the session until it is received completely. */
 static adapter_receive_state_t
 tcp_session_receive_message_locked(tcp_session_t *session,
                                    oc_message_t *message)
 {
-  size_t total_length = 0;
-  size_t want_read = OC_TCP_DEFAULT_RECEIVE_SIZE;
-  message->length = 0;
-  do {
+  oc_message_t *recv_message = session->recv_message;
+  if (recv_message == NULL) {
+    // the session keeps a reference until the message is received completely
+    recv_message = message;
+    oc_message_add_ref(recv_message);
+    memcpy(&recv_message->endpoint, &session->endpoint, sizeof(oc_endpoint_t));
+#ifdef OC_SECURITY
+    if ((recv_message->endpoint.flags & SECURED) != 0) {
+      recv_message->encrypted = 1;
+    }
+#endif /* OC_SECURITY */
+    recv_message->length = 0;
+    session->recv_message = recv_message;
+    session->recv_total_length = 0;
+  }
+
+  while (true) {
+    size_t want_read;
+    if (session->recv_total_length == 0) {
+      want_read =
+        tcp_session_header_size(session, recv_message) - recv_message->length;
+    } else {
+      want_read = session->recv_total_length - recv_message->length;
+    }
     ssize_t count =
-      recv(session->sock, message->data + message->length, want_read, 0);
+      recv(session->sock, recv_message->data + recv_message->length, want_read,
+           MSG_DONTWAIT);
     if (count < 0) {
       if (errno == EINTR) {
         continue;
+      }
+      if (errno == EAGAIN || errno == EWOULDBLOCK) {
+        // wait for more data
+        return ADAPTER_STATUS_NONE;
       }
       OC_ERR("recv error! %d", (int)errno);
       free_session_locked(session, true);
@@ -449,47 +546,37 @@ tcp_session_receive_message_locked(tcp_session_t *session,
     }
 
     OC_TRACE("recv(): %zu bytes.", (size_t)count);
-    message->length += (size_t)count;
-    want_read -= (size_t)count;
-    OC_TRACE("written message buffer from=%p to=%p", (void *)message->data,
-             (void *)(message->data + message->length));
+    recv_message->length += (size_t)count;
 
-    if (total_length == 0) {
-      memcpy(&message->endpoint, &session->endpoint, sizeof(oc_endpoint_t));
-#ifdef OC_SECURITY
-      if ((message->endpoint.flags & SECURED) != 0) {
-        message->encrypted = 1;
+    if (session->recv_total_length == 0) {
+      if (recv_message->length <
+          tcp_session_header_size(session, recv_message)) {
+        continue;
       }
-#endif /* OC_SECURITY */
-
-      long length_from_header =
-        oc_tcp_get_total_length_from_message_header(message);
-      if (length_from_header < 0) {
-        OC_ERR("invalid message size in header");
+      if (!tcp_session_process_header_locked(session, recv_message)) {
         free_session_locked(session, true);
         return ADAPTER_STATUS_ERROR;
       }
-
-      total_length = (size_t)length_from_header;
-      // check to avoid buffer overflow
-      if (total_length > oc_message_buffer_size(message)) {
-        OC_ERR(
-          "total receive length(%zu) is bigger than message buffer size(%zu)",
-          total_length, oc_message_buffer_size(message));
-        free_session_locked(session, true);
-        return ADAPTER_STATUS_ERROR;
-      }
-      OC_TRACE("tcp packet total length : %zu bytes.", total_length);
-
-      want_read = total_length - (size_t)count;
     }
-  } while (total_length > message->length);
+    if (recv_message->length == session->recv_total_length) {
+      break;
+    }
+  }
 
-  if (!oc_tcp_is_valid_message(message)) {
+  session->recv_message = NULL;
+  session->recv_total_length = 0;
+  if (!oc_tcp_is_valid_message(recv_message)) {
+    oc_message_unref(recv_message);
     free_session_locked(session, true);
     return ADAPTER_STATUS_ERROR;
   }
-
+  if (recv_message != message) {
+    memcpy(message->data, recv_message->data, recv_message->length);
+    message->length = recv_message->length;
+    memcpy(&message->endpoint, &recv_message->endpoint, sizeof(oc_endpoint_t));
+    message->encrypted = recv_message->encrypted;
+  }
+  oc_message_unref(recv_message);
   return ADAPTER_STATUS_RECEIVE;
 }
 
