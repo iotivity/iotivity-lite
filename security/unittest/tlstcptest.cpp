@@ -36,9 +36,8 @@
 #if defined(MBEDTLS_NET_C) && defined(MBEDTLS_TIMING_C) && !defined(__MINGW32__)
 
 #include <array>
+#include <chrono>
 #include <string>
-#include <atomic>
-#include <thread>
 #include <vector>
 
 static constexpr size_t kDeviceID{ 0 };
@@ -91,48 +90,47 @@ TEST_F(TestTLSTCPWithServer, PipelinedMessages)
   oc::tls::DTLSClient tls{ /*stream*/ true };
   tls.SetPresharedKey(psk, *hint);
 
-  std::atomic<bool> done{ false };
-  std::vector<uint8_t> received{};
-  std::string error{};
-  std::thread client{ [&tls, &ep, &host, &done, &received, &error] {
-    if (!tls.ConnectWithHandshake(
-          host, static_cast<uint16_t>(oc_endpoint_port(&ep)))) {
-      error = "connect or handshake failed";
-      done.store(true);
-      return;
+  // the client runs in this thread: with static allocation mbedtls uses a
+  // global memory buffer that cannot be shared by threads
+  ASSERT_LE(0, tls.Connect(host, static_cast<uint16_t>(oc_endpoint_port(&ep))));
+  ASSERT_EQ(0, mbedtls_net_set_nonblock(tls.GetNetContext()));
+  mbedtls_ssl_set_bio(tls.GetSSLContext(), tls.GetNetContext(),
+                      mbedtls_net_send, mbedtls_net_recv, nullptr);
+  auto retry = [](int ret) {
+    if (ret == MBEDTLS_ERR_SSL_WANT_READ || ret == MBEDTLS_ERR_SSL_WANT_WRITE) {
+      oc::TestDevice::PoolEventsMs(10);
+      return true;
     }
-    // two empty 7.02 Ping signal messages in one write
-    std::array<uint8_t, 4> pings = { 0x00, PING_7_02, 0x00, PING_7_02 };
-    if (mbedtls_ssl_write(tls.GetSSLContext(), pings.data(), pings.size()) !=
-        static_cast<int>(pings.size())) {
-      error = "write failed";
-      done.store(true);
-      return;
-    }
-    // expect two 7.03 Pong signal messages
-    std::array<uint8_t, 64> buf{};
-    while (received.size() < 4) {
-      int ret = mbedtls_ssl_read(tls.GetSSLContext(), buf.data(), buf.size());
-      if (ret == MBEDTLS_ERR_SSL_WANT_READ ||
-          ret == MBEDTLS_ERR_SSL_WANT_WRITE) {
-        continue;
-      }
-      if (ret <= 0) {
-        error = "read failed: " + std::to_string(ret);
-        break;
-      }
-      received.insert(received.end(), buf.begin(), buf.begin() + ret);
-    }
-    done.store(true);
-  } };
+    return false;
+  };
+  auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+  int ret;
+  do {
+    ret = mbedtls_ssl_handshake(tls.GetSSLContext());
+  } while (retry(ret) && std::chrono::steady_clock::now() < deadline);
+  ASSERT_EQ(0, ret) << "handshake failed";
 
-  while (!done.load()) {
-    oc::TestDevice::PoolEventsMs(50);
+  // two empty 7.02 Ping signal messages in one write
+  std::array<uint8_t, 4> pings = { 0x00, PING_7_02, 0x00, PING_7_02 };
+  do {
+    ret = mbedtls_ssl_write(tls.GetSSLContext(), pings.data(), pings.size());
+  } while (retry(ret) && std::chrono::steady_clock::now() < deadline);
+  ASSERT_EQ(static_cast<int>(pings.size()), ret) << "write failed";
+
+  // expect two 7.03 Pong signal messages
+  std::vector<uint8_t> received{};
+  std::array<uint8_t, 64> buf{};
+  while (received.size() < 4 && std::chrono::steady_clock::now() < deadline) {
+    ret = mbedtls_ssl_read(tls.GetSSLContext(), buf.data(), buf.size());
+    if (retry(ret)) {
+      continue;
+    }
+    ASSERT_LT(0, ret) << "read failed";
+    received.insert(received.end(), buf.begin(), buf.begin() + ret);
   }
-  client.join();
 
   std::vector<uint8_t> pongs = { 0x00, PONG_7_03, 0x00, PONG_7_03 };
-  EXPECT_EQ(pongs, received) << error;
+  EXPECT_EQ(pongs, received);
 }
 
 #endif /* MBEDTLS_NET_C && MBEDTLS_TIMING_C && !__MINGW32__ */
