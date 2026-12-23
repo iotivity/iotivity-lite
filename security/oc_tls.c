@@ -82,6 +82,12 @@
 
 #define OC_TLS_SELECTED_ANY_CRED_ID (-1)
 
+#ifdef OC_TCP
+/* delay of the retry of reading the decrypted data when no buffer is free */
+#define OC_TLS_TCP_RETRY_READ_TICKS                                            \
+  (OC_CLOCK_SECOND >= 100 ? OC_CLOCK_SECOND / 100 : 1)
+#endif /* OC_TCP */
+
 #if OC_ERR_IS_ENABLED
 #define MBEDTLS_ERR(mbedtls_func_name, mbedtls_err)                            \
   do {                                                                         \
@@ -347,6 +353,9 @@ is_peer_active(const oc_tls_peer_t *peer)
 }
 
 static oc_event_callback_retval_t oc_dtls_inactive(void *data);
+#ifdef OC_TCP
+static oc_event_callback_retval_t tls_tcp_retry_read(void *data);
+#endif /* OC_TCP */
 
 #ifdef OC_CLIENT
 
@@ -358,6 +367,9 @@ oc_tls_free_invalid_peer(oc_tls_peer_t *peer)
   oc_list_remove(g_tls_peers, peer);
 
   oc_ri_remove_timed_event_callback(peer, oc_dtls_inactive);
+#ifdef OC_TCP
+  oc_ri_remove_timed_event_callback(peer, tls_tcp_retry_read);
+#endif /* OC_TCP */
 
   mbedtls_ssl_free(&peer->ssl_ctx);
   oc_message_t *message = (oc_message_t *)oc_list_pop(peer->send_q);
@@ -511,6 +523,7 @@ oc_tls_free_peer(oc_tls_peer_t *peer, bool inactivity_cb, bool from_reset,
   if (peer->processed_recv_message != NULL) {
     oc_message_unref(peer->processed_recv_message);
   }
+  oc_ri_remove_timed_event_callback(peer, tls_tcp_retry_read);
 #endif /* OC_TCP */
 
   if (!inactivity_cb) {
@@ -2833,18 +2846,28 @@ tls_tcp_allocate_recv_message(oc_tls_peer_t *peer)
   return true;
 }
 
+static oc_event_callback_retval_t
+tls_tcp_retry_read(void *data)
+{
+  oc_tls_handler_schedule_read((oc_tls_peer_t *)data);
+  return OC_EVENT_DONE;
+}
+
 /* Allocate the buffer for the next message. If no buffer is available, the
- * read is scheduled again: the queued messages release their buffers first,
- * the socket does not signal the decrypted data that was already received. */
+ * read is retried later: the socket does not signal the decrypted data that
+ * was already received, and an immediate retry would spin until a buffer is
+ * released. */
 static bool
 tls_tcp_allocate_or_schedule_read(oc_tls_peer_t *peer)
 {
   if (tls_tcp_allocate_recv_message(peer)) {
     return true;
   }
-  if (mbedtls_ssl_get_bytes_avail(&peer->ssl_ctx) > 0) {
+  if (mbedtls_ssl_get_bytes_avail(&peer->ssl_ctx) > 0 &&
+      !oc_ri_has_timed_event_callback(peer, tls_tcp_retry_read, false)) {
     OC_DBG("oc_tls_tcp: no buffer for the decrypted data, read later");
-    oc_tls_handler_schedule_read(peer);
+    oc_ri_add_timed_event_callback_ticks(peer, tls_tcp_retry_read,
+                                         OC_TLS_TCP_RETRY_READ_TICKS);
   }
   return false;
 }

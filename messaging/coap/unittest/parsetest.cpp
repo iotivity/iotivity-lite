@@ -273,6 +273,28 @@ TEST_F(TestCoapParseWithServer, IsOSCOREMessage_FailTruncated)
   }
 }
 
+TEST_F(TestCoapParseWithServer, OSCOREOuterMessage_FailShortCiphertext)
+{
+  // OSCORE option (number 9) with flags 0x00, payload marker and ciphertext
+  Bytes header = { 0x40, 0x02, 0x12, 0x34, 0x91, 0x00, 0xff };
+  Bytes ciphertext(OSCORE_AEAD_TAG_LEN, 0xaa);
+  Bytes data = header;
+  data.insert(data.end(), ciphertext.begin(), ciphertext.end());
+  oc_message_t *msg = NewMessage(data, IPV6);
+  ASSERT_NE(nullptr, msg);
+  coap_packet_t packet{};
+  EXPECT_EQ(COAP_NO_ERROR, oscore_parse_outer_message(msg, &packet));
+  oc_message_unref(msg);
+
+  // the ciphertext is shorter than the authentication tag
+  data.pop_back();
+  msg = NewMessage(data, IPV6);
+  ASSERT_NE(nullptr, msg);
+  packet = {};
+  EXPECT_EQ(BAD_REQUEST_4_00, oscore_parse_outer_message(msg, &packet));
+  oc_message_unref(msg);
+}
+
 #ifdef OC_TCP
 TEST_F(TestCoapParseWithServer, IsOSCOREMessageTCP)
 {

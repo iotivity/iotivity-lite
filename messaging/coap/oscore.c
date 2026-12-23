@@ -602,6 +602,11 @@ oscore_parse_outer_message(oc_message_t *msg, coap_packet_t *packet)
     return ret;
   }
 
+  if (packet->payload_len < OSCORE_AEAD_TAG_LEN) {
+    COAP_DBG("OSCORE ciphertext is shorter than the authentication tag");
+    return BAD_REQUEST_4_00;
+  }
+
   return COAP_NO_ERROR;
 }
 #else  /* OC_OSCORE */

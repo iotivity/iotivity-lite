@@ -238,20 +238,6 @@ size_t coap_oscore_serialize_message(coap_packet_t *packet, uint8_t *buffer,
 void coap_send_message(oc_message_t *message) OC_NONNULL();
 
 /**
- * @brief Parse CoAP message options
- *
- * @param packet pointer to coap_packet_t struct
- * @param data raw message data
- * @param data_len length of raw message data
- * @param current_option offset of current option in raw message data
- * @param inner oscore inner option
- * @param outer oscore outer option
- * @param oscore oscore used
- * @param validate if true, it doesn't modify data, and validation stops on
- * first BAD_REQUEST
- * @return coap_status_t
- */
-/**
  * @brief Parse the header of an option (delta and length, including the
  * extended values) and check that the option value fits in the message.
  *
@@ -267,6 +253,20 @@ bool coap_parse_option_header(const uint8_t **current, const uint8_t *end,
                               unsigned int *option_delta, size_t *option_length)
   OC_NONNULL();
 
+/**
+ * @brief Parse CoAP message options
+ *
+ * @param packet pointer to coap_packet_t struct
+ * @param data raw message data
+ * @param data_len length of raw message data
+ * @param current_option offset of current option in raw message data
+ * @param inner oscore inner option
+ * @param outer oscore outer option
+ * @param oscore oscore used
+ * @param validate if true, it doesn't modify data, and validation stops on
+ * first BAD_REQUEST
+ * @return coap_status_t
+ */
 coap_status_t coap_oscore_parse_options(coap_packet_t *packet,
                                         const uint8_t *data, size_t data_len,
                                         uint8_t *current_option, bool inner,
