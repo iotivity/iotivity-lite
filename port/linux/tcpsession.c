@@ -385,14 +385,14 @@ free_session_for_device_locked(size_t device)
 
 static adapter_receive_state_t
 tcp_receive_server_message_locked(ip_context_t *dev, fd_set *fds,
-                                  oc_message_t *message)
+                                  oc_endpoint_t *endpoint)
 {
   if (oc_sock_listener_fd_isset(&dev->tcp.server, fds)) {
     OC_DBG("tcp receive server_sock(fd=%d)", dev->tcp.server.sock);
     FD_CLR(dev->tcp.server.sock, fds);
-    message->endpoint.flags = IPV6 | TCP | ACCEPTED;
-    if (accept_new_session_locked(dev, dev->tcp.server.sock, fds,
-                                  &message->endpoint) < 0) {
+    endpoint->flags = IPV6 | TCP | ACCEPTED;
+    if (accept_new_session_locked(dev, dev->tcp.server.sock, fds, endpoint) <
+        0) {
       OC_ERR("accept new session fail");
       return ADAPTER_STATUS_ERROR;
     }
@@ -402,9 +402,9 @@ tcp_receive_server_message_locked(ip_context_t *dev, fd_set *fds,
   if (oc_sock_listener_fd_isset(&dev->tcp.secure, fds)) {
     OC_DBG("tcp receive secure_sock(fd=%d)", dev->tcp.secure.sock);
     FD_CLR(dev->tcp.secure.sock, fds);
-    message->endpoint.flags = IPV6 | SECURED | TCP | ACCEPTED;
-    if (accept_new_session_locked(dev, dev->tcp.secure.sock, fds,
-                                  &message->endpoint) < 0) {
+    endpoint->flags = IPV6 | SECURED | TCP | ACCEPTED;
+    if (accept_new_session_locked(dev, dev->tcp.secure.sock, fds, endpoint) <
+        0) {
       OC_ERR("accept new session fail");
       return ADAPTER_STATUS_ERROR;
     }
@@ -415,9 +415,9 @@ tcp_receive_server_message_locked(ip_context_t *dev, fd_set *fds,
   if (oc_sock_listener_fd_isset(&dev->tcp.server4, fds)) {
     OC_DBG("tcp receive server4_sock(fd=%d)", dev->tcp.server4.sock);
     FD_CLR(dev->tcp.server4.sock, fds);
-    message->endpoint.flags = IPV4 | TCP | ACCEPTED;
-    if (accept_new_session_locked(dev, dev->tcp.server4.sock, fds,
-                                  &message->endpoint) < 0) {
+    endpoint->flags = IPV4 | TCP | ACCEPTED;
+    if (accept_new_session_locked(dev, dev->tcp.server4.sock, fds, endpoint) <
+        0) {
       OC_ERR("accept new session fail");
       return ADAPTER_STATUS_ERROR;
     }
@@ -427,9 +427,9 @@ tcp_receive_server_message_locked(ip_context_t *dev, fd_set *fds,
   if (oc_sock_listener_fd_isset(&dev->tcp.secure4, fds)) {
     OC_DBG("tcp receive secure4_sock(fd=%d)", dev->tcp.secure4.sock);
     FD_CLR(dev->tcp.secure4.sock, fds);
-    message->endpoint.flags = IPV4 | SECURED | TCP | ACCEPTED;
-    if (accept_new_session_locked(dev, dev->tcp.secure4.sock, fds,
-                                  &message->endpoint) < 0) {
+    endpoint->flags = IPV4 | SECURED | TCP | ACCEPTED;
+    if (accept_new_session_locked(dev, dev->tcp.secure4.sock, fds, endpoint) <
+        0) {
       OC_ERR("accept new session fail");
       return ADAPTER_STATUS_ERROR;
     }
@@ -441,10 +441,12 @@ tcp_receive_server_message_locked(ip_context_t *dev, fd_set *fds,
 }
 
 static tcp_session_t *
-get_ready_to_read_session_locked(const fd_set *setfds)
+get_ready_to_read_session_locked(const fd_set *setfds, bool receiving_only)
 {
   tcp_session_t *session = oc_list_head(g_session_list);
-  while (session != NULL && !FD_ISSET(session->sock, setfds)) {
+  while (session != NULL &&
+         (!FD_ISSET(session->sock, setfds) ||
+          (receiving_only && session->recv_message == NULL))) {
     session = session->next;
   }
   return session;
@@ -498,15 +500,21 @@ tcp_session_process_header_locked(tcp_session_t *session, oc_message_t *message)
 }
 
 /* Receive available data of the session without blocking. The message is kept
- * in the session until it is received completely. */
+ * in the session until it is received completely. The buffer of a new message
+ * is taken from *message, a completely received message is returned in
+ * *message. */
 static adapter_receive_state_t
 tcp_session_receive_message_locked(tcp_session_t *session,
-                                   oc_message_t *message)
+                                   oc_message_t **message)
 {
   oc_message_t *recv_message = session->recv_message;
   if (recv_message == NULL) {
+    if (*message == NULL) {
+      // no buffer to start a new message, try again later
+      return ADAPTER_STATUS_NONE;
+    }
     // the session keeps a reference until the message is received completely
-    recv_message = message;
+    recv_message = *message;
     oc_message_add_ref(recv_message);
     memcpy(&recv_message->endpoint, &session->endpoint, sizeof(oc_endpoint_t));
 #ifdef OC_SECURITY
@@ -527,6 +535,13 @@ tcp_session_receive_message_locked(tcp_session_t *session,
         tcp_session_header_size(session, recv_message) - recv_message->length;
     } else {
       want_read = session->recv_total_length - recv_message->length;
+    }
+    if (recv_message->length + want_read >
+        oc_message_buffer_size(recv_message)) {
+      OC_ERR("receive of %zu bytes does not fit into the message buffer(%zu)",
+             want_read, oc_message_buffer_size(recv_message));
+      free_session_locked(session, true);
+      return ADAPTER_STATUS_ERROR;
     }
     ssize_t count =
       recv(session->sock, recv_message->data + recv_message->length, want_read,
@@ -574,37 +589,33 @@ tcp_session_receive_message_locked(tcp_session_t *session,
     free_session_locked(session, true);
     return ADAPTER_STATUS_ERROR;
   }
-  if (recv_message != message) {
-    if (recv_message->length > oc_message_buffer_size(message)) {
-      OC_ERR("received message(%zu) does not fit into the buffer(%zu)",
-             recv_message->length, oc_message_buffer_size(message));
-      oc_message_unref(recv_message);
-      free_session_locked(session, true);
-      return ADAPTER_STATUS_ERROR;
-    }
-    memcpy(message->data, recv_message->data, recv_message->length);
-    message->length = recv_message->length;
-    memcpy(&message->endpoint, &recv_message->endpoint, sizeof(oc_endpoint_t));
-    message->encrypted = recv_message->encrypted;
+  // the reference of the session is passed to the caller
+  if (*message != NULL) {
+    oc_message_unref(*message);
   }
-  oc_message_unref(recv_message);
+  *message = recv_message;
   return ADAPTER_STATUS_RECEIVE;
 }
 
 adapter_receive_state_t
-tcp_receive_message(ip_context_t *dev, fd_set *fds, oc_message_t *message)
+tcp_receive_message(ip_context_t *dev, fd_set *fds, oc_message_t **message)
 {
   pthread_mutex_lock(&g_mutex);
-  message->endpoint.device = dev->device;
+  oc_endpoint_t endpoint;
+  memset(&endpoint, 0, sizeof(endpoint));
+  endpoint.device = dev->device;
 
   adapter_receive_state_t ret =
-    tcp_receive_server_message_locked(dev, fds, message);
+    tcp_receive_server_message_locked(dev, fds, &endpoint);
   if (ret != ADAPTER_STATUS_NONE) {
     goto tcp_receive_message_done;
   }
 
   // find session.
-  tcp_session_t *session = get_ready_to_read_session_locked(fds);
+  // without a buffer for a new message only sessions with a partially received
+  // message can continue
+  tcp_session_t *session =
+    get_ready_to_read_session_locked(fds, *message == NULL);
   if (session == NULL) {
     OC_TRACE("could not find TCP session socket in fd set");
     ret = ADAPTER_STATUS_NONE;
@@ -1046,10 +1057,14 @@ tcp_send_message(int sockfd, const oc_message_t *message)
         continue;
       }
       OC_WRN("send() returned errno %d", (int)errno);
-      if (bytes_sent == 0) {
-        return -1;
+      if (bytes_sent > 0) {
+        // a part of the message was sent, the stream cannot be used anymore;
+        // the session is closed by the network thread
+        OC_ERR("message sent partially(%zu of %zu bytes), closing the stream",
+               bytes_sent, message->length);
+        shutdown(sockfd, SHUT_RDWR);
       }
-      return (int)bytes_sent;
+      return -1;
     }
     // overflow check for coverity scan
     assert(bytes_sent <= SIZE_MAX - (size_t)send_len &&
@@ -1392,7 +1407,9 @@ tcp_check_receive_timeouts(oc_clock_time_t now_mt)
   while (session != NULL) {
     tcp_session_t *next = session->next;
     if (session->recv_message != NULL) {
-      oc_clock_time_t elapsed = now_mt - session->recv_start;
+      // the receive could start after now_mt was taken by another thread
+      oc_clock_time_t elapsed =
+        now_mt > session->recv_start ? now_mt - session->recv_start : 0;
       if (elapsed >= timeout) {
         OC_WRN("receive of TCP message timed out(fd=%d)", session->sock);
         free_session_locked(session, true);

@@ -95,13 +95,15 @@ int oc_tcp_send_buffer2(oc_message_t *message, bool queue);
  * @param dev the device network context (cannot be NULL)
  * @param fds set of file descriptors with available read events (cannot be
  * NULL)
- * @param message message to store the received data
+ * @param[in,out] message buffer for a new message (can point to NULL); on
+ * ADAPTER_STATUS_RECEIVE it is replaced by the received message, which the
+ * caller owns
  * @return adapter_receive_state_t
  *
  * @note thread-safe
  */
 adapter_receive_state_t tcp_receive_message(ip_context_t *dev, fd_set *fds,
-                                            oc_message_t *message);
+                                            oc_message_t **message);
 
 /**
  * @brief Schedule the session associated with the endpoint to be stopped and

@@ -863,21 +863,31 @@ static int
 process_socket_read_event(ip_context_t *dev, fd_set *rdfds)
 {
   oc_message_t *message = oc_allocate_message();
+#ifndef OC_TCP
   if (message == NULL) {
     return -1;
   }
-  message->endpoint.device = dev->device;
+#endif /* !OC_TCP */
 
-  adapter_receive_state_t s = oc_udp_receive_message(dev, rdfds, message);
-  if (s == ADAPTER_STATUS_RECEIVE) {
-    goto receive;
-  }
-#ifdef OC_TCP
-  if (s == ADAPTER_STATUS_NONE) {
-    s = tcp_receive_message(dev, rdfds, message);
+  adapter_receive_state_t s = ADAPTER_STATUS_NONE;
+  if (message != NULL) {
+    message->endpoint.device = dev->device;
+    s = oc_udp_receive_message(dev, rdfds, message);
     if (s == ADAPTER_STATUS_RECEIVE) {
       goto receive;
     }
+  }
+#ifdef OC_TCP
+  if (s == ADAPTER_STATUS_NONE) {
+    // a session with a partially received message continues even without
+    // a new buffer
+    s = tcp_receive_message(dev, rdfds, &message);
+    if (s == ADAPTER_STATUS_RECEIVE) {
+      goto receive;
+    }
+  }
+  if (message == NULL) {
+    return s == ADAPTER_STATUS_NONE ? -1 : 1;
   }
 #endif /* OC_TCP */
 
