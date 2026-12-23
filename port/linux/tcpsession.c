@@ -492,7 +492,8 @@ tcp_session_header_size(const tcp_session_t *session,
 /* Process the header of the message and set the total length of the message.
  * Returns false if the header is invalid. */
 static bool
-tcp_session_process_header_locked(tcp_session_t *session, oc_message_t *message)
+tcp_session_process_header_locked(tcp_session_t *session,
+                                  const oc_message_t *message)
 {
   long length_from_header =
     oc_tcp_get_total_length_from_message_header(message);
@@ -513,36 +514,38 @@ tcp_session_process_header_locked(tcp_session_t *session, oc_message_t *message)
   return true;
 }
 
-/* Receive available data of the session without blocking. The message is kept
- * in the session until it is received completely. The buffer of a new message
- * is taken from *message, a completely received message is returned in
- * *message. */
-static adapter_receive_state_t
-tcp_session_receive_message_locked(tcp_session_t *session,
-                                   oc_message_t **message)
+/* Start receiving a new message of the session into the buffer of message. */
+static void
+tcp_session_start_receive_locked(tcp_session_t *session, oc_message_t *message)
 {
-  oc_message_t *recv_message = session->recv_message;
-  if (recv_message == NULL) {
-    if (*message == NULL) {
-      // no buffer to start a new message, try again later
-      return ADAPTER_STATUS_NONE;
-    }
-    // the session keeps a reference until the message is received completely
-    recv_message = *message;
-    oc_message_add_ref(recv_message);
-    memcpy(&recv_message->endpoint, &session->endpoint, sizeof(oc_endpoint_t));
+  // the session keeps a reference until the message is received completely
+  oc_message_add_ref(message);
+  memcpy(&message->endpoint, &session->endpoint, sizeof(oc_endpoint_t));
 #ifdef OC_SECURITY
-    if ((recv_message->endpoint.flags & SECURED) != 0) {
-      recv_message->encrypted = 1;
-    }
-#endif /* OC_SECURITY */
-    recv_message->length = 0;
-    session->recv_message = recv_message;
-    session->recv_total_length = 0;
-    session->recv_start = oc_clock_time_monotonic();
+  if ((message->endpoint.flags & SECURED) != 0) {
+    message->encrypted = 1;
   }
+#endif /* OC_SECURITY */
+  message->length = 0;
+  session->recv_message = message;
+  session->recv_total_length = 0;
+  session->recv_start = oc_clock_time_monotonic();
+}
 
-  while (true) {
+typedef enum {
+  TCP_SESSION_READ_COMPLETE,
+  TCP_SESSION_READ_WAIT,
+  TCP_SESSION_READ_CLOSED,
+  TCP_SESSION_READ_ERROR,
+} tcp_session_read_t;
+
+/* Read the available data of the received message of the session without
+ * blocking. */
+static tcp_session_read_t
+tcp_session_read_locked(tcp_session_t *session, oc_message_t *recv_message)
+{
+  while (session->recv_total_length == 0 ||
+         recv_message->length < session->recv_total_length) {
     size_t want_read;
     if (session->recv_total_length == 0) {
       want_read =
@@ -554,46 +557,66 @@ tcp_session_receive_message_locked(tcp_session_t *session,
         oc_message_buffer_size(recv_message)) {
       OC_ERR("receive of %zu bytes does not fit into the message buffer(%zu)",
              want_read, oc_message_buffer_size(recv_message));
-      free_session_locked(session, true);
-      return ADAPTER_STATUS_ERROR;
+      return TCP_SESSION_READ_ERROR;
     }
-    ssize_t count =
-      recv(session->sock, recv_message->data + recv_message->length, want_read,
-           MSG_DONTWAIT);
+    // the socket is not blocked, MSG_DONTWAIT
+    ssize_t count = recv( // NOSONAR(c:S5314)
+      session->sock, recv_message->data + recv_message->length, want_read,
+      MSG_DONTWAIT);
     if (count < 0) {
       if (errno == EINTR) {
         continue;
       }
       if (errno == EAGAIN || errno == EWOULDBLOCK) {
         // wait for more data
-        return ADAPTER_STATUS_NONE;
+        return TCP_SESSION_READ_WAIT;
       }
       OC_ERR("recv error! %d", (int)errno);
-      free_session_locked(session, true);
-      return ADAPTER_STATUS_ERROR;
+      return TCP_SESSION_READ_ERROR;
     }
     if (count == 0) {
       OC_DBG("peer closed TCP session\n");
-      free_session_locked(session, true);
-      return ADAPTER_STATUS_NONE;
+      return TCP_SESSION_READ_CLOSED;
     }
 
     OC_TRACE("recv(): %zu bytes.", (size_t)count);
     recv_message->length += (size_t)count;
 
-    if (session->recv_total_length == 0) {
-      if (recv_message->length <
-          tcp_session_header_size(session, recv_message)) {
-        continue;
-      }
-      if (!tcp_session_process_header_locked(session, recv_message)) {
-        free_session_locked(session, true);
-        return ADAPTER_STATUS_ERROR;
-      }
+    if (session->recv_total_length == 0 &&
+        recv_message->length >=
+          tcp_session_header_size(session, recv_message) &&
+        !tcp_session_process_header_locked(session, recv_message)) {
+      return TCP_SESSION_READ_ERROR;
     }
-    if (recv_message->length == session->recv_total_length) {
-      break;
+  }
+  return TCP_SESSION_READ_COMPLETE;
+}
+
+/* Receive available data of the session without blocking. The message is kept
+ * in the session until it is received completely. The buffer of a new message
+ * is taken from *message, a completely received message is returned in
+ * *message. */
+static adapter_receive_state_t
+tcp_session_receive_message_locked(tcp_session_t *session,
+                                   oc_message_t **message)
+{
+  if (session->recv_message == NULL) {
+    if (*message == NULL) {
+      // no buffer to start a new message, try again later
+      return ADAPTER_STATUS_NONE;
     }
+    tcp_session_start_receive_locked(session, *message);
+  }
+  oc_message_t *recv_message = session->recv_message;
+
+  tcp_session_read_t ret = tcp_session_read_locked(session, recv_message);
+  if (ret == TCP_SESSION_READ_WAIT) {
+    return ADAPTER_STATUS_NONE;
+  }
+  if (ret != TCP_SESSION_READ_COMPLETE) {
+    free_session_locked(session, true);
+    return ret == TCP_SESSION_READ_CLOSED ? ADAPTER_STATUS_NONE
+                                          : ADAPTER_STATUS_ERROR;
   }
 
   session->recv_message = NULL;
@@ -1058,6 +1081,21 @@ oc_tcp_session_state(uint32_t session_id)
   return -1;
 }
 
+/* Send data with the send timeout limited to the remaining time until the
+ * deadline. */
+static ssize_t
+tcp_send_until(int sockfd, const uint8_t *data, size_t length,
+               oc_clock_time_t deadline)
+{
+  oc_clock_time_t now = oc_clock_time_monotonic();
+  if (now >= deadline) {
+    errno = ETIMEDOUT;
+    return -1;
+  }
+  tcp_set_send_timeout(sockfd, deadline - now);
+  return send(sockfd, data, length, MSG_NOSIGNAL);
+}
+
 static int
 tcp_send_message(int sockfd, const oc_message_t *message)
 {
@@ -1069,17 +1107,14 @@ tcp_send_message(int sockfd, const oc_message_t *message)
   int error = 0;
   size_t bytes_sent = 0;
   while (bytes_sent < message->length) {
+    ssize_t send_len;
     if (bytes_sent > 0) {
-      oc_clock_time_t now = oc_clock_time_monotonic();
-      if (now >= deadline) {
-        error = ETIMEDOUT;
-        break;
-      }
-      tcp_set_send_timeout(sockfd, deadline - now);
       timeout_changed = true;
+      send_len = tcp_send_until(sockfd, message->data + bytes_sent,
+                                message->length - bytes_sent, deadline);
+    } else {
+      send_len = send(sockfd, message->data, message->length, MSG_NOSIGNAL);
     }
-    ssize_t send_len = send(sockfd, message->data + bytes_sent,
-                            message->length - bytes_sent, MSG_NOSIGNAL);
     if (send_len < 0) {
       if (errno == EINTR) {
         continue;

@@ -88,6 +88,45 @@ oscore_parse_and_process_inner_message(const oc_message_t *message,
   return true;
 }
 
+/* Find the OSCORE context of the message by kid for requests or by token for
+ * responses. An error response is sent if no context is found. */
+static oc_oscore_context_t *
+oscore_find_context(const coap_packet_t *oscore_pkt,
+                    const oc_endpoint_t *endpoint, const uint8_t **request_piv,
+                    uint8_t *request_piv_len)
+{
+  oc_oscore_context_t *oscore_ctx = NULL;
+  /* If OSCORE packet contains kid... */
+  if (oscore_pkt->kid_len > 0) {
+    /* Search for OSCORE context by kid */
+    OC_DBG("--- got kid from incoming message");
+    OC_LOGbytes(oscore_pkt->kid, oscore_pkt->kid_len);
+    OC_DBG("### searching for OSCORE context by kid ###");
+    oscore_ctx = oc_oscore_find_context_by_kid(
+      oscore_ctx, endpoint->device, oscore_pkt->kid, oscore_pkt->kid_len);
+  } else {
+    if (oscore_pkt->code <= OC_FETCH) {
+      /* OSCORE message is request and lacks kid, return error */
+      OC_ERR("***OSCORE protected request lacks kid param***");
+      oscore_send_error(oscore_pkt, BAD_OPTION_4_02, endpoint);
+      return NULL;
+    }
+
+    /* If message is response */
+    /* Search for OSCORE context by token */
+    OC_DBG("### searching for OSCORE context by token ###");
+    oscore_ctx = oc_oscore_find_context_by_token_mid(
+      endpoint->device, oscore_pkt->token, oscore_pkt->token_len,
+      oscore_pkt->mid, request_piv, request_piv_len, endpoint->flags & TCP);
+  }
+
+  if (oscore_ctx == NULL) {
+    OC_ERR("***could not find matching OSCORE context***");
+    oscore_send_error(oscore_pkt, UNAUTHORIZED_4_01, endpoint);
+  }
+  return oscore_ctx;
+}
+
 static bool
 oscore_parse_message(oc_message_t *message)
 {
@@ -114,37 +153,11 @@ oscore_parse_message(oc_message_t *message)
     return false;
   }
 
-  oc_oscore_context_t *oscore_ctx = NULL;
   const uint8_t *request_piv = NULL;
   uint8_t request_piv_len = 0;
-  /* If OSCORE packet contains kid... */
-  if (oscore_pkt.kid_len > 0) {
-    /* Search for OSCORE context by kid */
-    OC_DBG("--- got kid from incoming message");
-    OC_LOGbytes(oscore_pkt.kid, oscore_pkt.kid_len);
-    OC_DBG("### searching for OSCORE context by kid ###");
-    oscore_ctx = oc_oscore_find_context_by_kid(
-      oscore_ctx, message->endpoint.device, oscore_pkt.kid, oscore_pkt.kid_len);
-  } else {
-    if (oscore_pkt.code <= OC_FETCH) {
-      /* OSCORE message is request and lacks kid, return error */
-      OC_ERR("***OSCORE protected request lacks kid param***");
-      oscore_send_error(&oscore_pkt, BAD_OPTION_4_02, &message->endpoint);
-      return false;
-    }
-
-    /* If message is response */
-    /* Search for OSCORE context by token */
-    OC_DBG("### searching for OSCORE context by token ###");
-    oscore_ctx = oc_oscore_find_context_by_token_mid(
-      message->endpoint.device, oscore_pkt.token, oscore_pkt.token_len,
-      oscore_pkt.mid, &request_piv, &request_piv_len,
-      message->endpoint.flags & TCP);
-  }
-
-  if (!oscore_ctx) {
-    OC_ERR("***could not find matching OSCORE context***");
-    oscore_send_error(&oscore_pkt, UNAUTHORIZED_4_01, &message->endpoint);
+  oc_oscore_context_t *oscore_ctx = oscore_find_context(
+    &oscore_pkt, &message->endpoint, &request_piv, &request_piv_len);
+  if (oscore_ctx == NULL) {
     return false;
   }
 

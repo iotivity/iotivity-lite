@@ -859,30 +859,33 @@ class RawTCPClient {
 public:
   explicit RawTCPClient(const oc_endpoint_t &ep)
   {
-    sockaddr_storage addr{};
+    union {
+      sockaddr sa;
+      sockaddr_in in;
+      sockaddr_in6 in6;
+    } addr{};
     socklen_t addr_len = 0;
 #ifdef OC_IPV4
     if ((ep.flags & IPV4) != 0) {
-      auto *a = reinterpret_cast<sockaddr_in *>(&addr);
-      a->sin_family = AF_INET;
-      a->sin_port = htons(ep.addr.ipv4.port);
-      memcpy(&a->sin_addr, ep.addr.ipv4.address, sizeof(a->sin_addr));
+      addr.in.sin_family = AF_INET;
+      addr.in.sin_port = htons(ep.addr.ipv4.port);
+      memcpy(&addr.in.sin_addr, ep.addr.ipv4.address, sizeof(addr.in.sin_addr));
       addr_len = sizeof(sockaddr_in);
     }
 #endif /* OC_IPV4 */
     if ((ep.flags & IPV6) != 0) {
-      auto *a = reinterpret_cast<sockaddr_in6 *>(&addr);
-      a->sin6_family = AF_INET6;
-      a->sin6_port = htons(ep.addr.ipv6.port);
-      memcpy(&a->sin6_addr, ep.addr.ipv6.address, sizeof(a->sin6_addr));
-      a->sin6_scope_id = ep.interface_index;
+      addr.in6.sin6_family = AF_INET6;
+      addr.in6.sin6_port = htons(ep.addr.ipv6.port);
+      memcpy(&addr.in6.sin6_addr, ep.addr.ipv6.address,
+             sizeof(addr.in6.sin6_addr));
+      addr.in6.sin6_scope_id = ep.interface_index;
       addr_len = sizeof(sockaddr_in6);
     }
-    sock_ = socket(addr.ss_family, SOCK_STREAM, 0);
+    sock_ = socket(addr.sa.sa_family, SOCK_STREAM, 0);
     if (sock_ < 0) {
       return;
     }
-    if (connect(sock_, reinterpret_cast<sockaddr *>(&addr), addr_len) != 0) {
+    if (connect(sock_, &addr.sa, addr_len) != 0) {
       close(sock_);
       sock_ = -1;
     }
