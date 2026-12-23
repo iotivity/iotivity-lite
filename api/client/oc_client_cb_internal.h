@@ -50,14 +50,6 @@ typedef bool (*oc_client_cb_filter_t)(const oc_client_cb_t *cb,
                                       const void *user_data) OC_NONNULL(1);
 
 /**
- * @brief Find a client callback by a filtering function.
- *
- * @param filter filterning function (cannot be NULL)
- * @param user_data custom user data passed to the filtering function
- * @return NULL if not element matches the filter
- * @return oc_client_cb_t * the first element that matches the filter
- */
-/**
  * @brief find a client callback by the token of the response and the endpoint
  * of the peer that sent the response
  *
@@ -72,6 +64,14 @@ oc_client_cb_t *oc_client_cb_find_by_token_and_endpoint(
   const uint8_t *token, uint8_t token_len, const oc_endpoint_t *endpoint)
   OC_NONNULL(3);
 
+/**
+ * @brief Find a client callback by a filtering function.
+ *
+ * @param filter filterning function (cannot be NULL)
+ * @param user_data custom user data passed to the filtering function
+ * @return NULL if not element matches the filter
+ * @return oc_client_cb_t * the first element that matches the filter
+ */
 oc_client_cb_t *oc_client_cb_find_by_filter(oc_client_cb_filter_t filter,
                                             const void *user_data)
   OC_NONNULL(1);
