@@ -40,7 +40,7 @@ static CborError rep_parse_object(CborValue *value, oc_rep_t **rep, int depth);
 /* Parse the properties of the map in value into the list obj. The properties
  * are at the given nesting depth. */
 static CborError
-rep_parse_map_properties(CborValue *value, oc_rep_t **obj, int depth)
+rep_parse_map_properties(const CborValue *value, oc_rep_t **obj, int depth)
 {
   CborValue map;
   CborError err = cbor_value_enter_container(value, &map);
