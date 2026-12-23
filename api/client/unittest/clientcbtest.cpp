@@ -37,6 +37,17 @@
 
 using namespace std::chrono_literals;
 
+// addresses used by the tests
+static constexpr const char *kSecuredPeer1 = "coaps://[fe80::1]:42"; // NOSONAR
+static constexpr const char *kSecuredPeer2 = "coaps://[fe80::2]:42"; // NOSONAR
+static constexpr const char *kPeer1 = "coap://[fe80::1]:42";         // NOSONAR
+static constexpr const char *kMulticast = "coap://[ff02::158]:5683"; // NOSONAR
+#ifdef OC_IPV4
+static constexpr const char *kMulticastIPv4 =
+  "coap://224.0.1.187:5683";                                      // NOSONAR
+static constexpr const char *kPeerIPv4 = "coap://192.168.1.1:42"; // NOSONAR
+#endif                                                            /* OC_IPV4 */
+
 class TestClientCB : public testing::Test {
 public:
   static void SetUpTestCase() { oc_random_init(); }
@@ -160,9 +171,9 @@ TEST_F(TestClientCB, FindByToken)
 
 TEST_F(TestClientCB, FindByTokenAndEndpoint)
 {
-  oc_endpoint_t ep1 = oc::endpoint::FromString("coaps://[fe80::1]:42");
-  oc_endpoint_t ep2 = oc::endpoint::FromString("coaps://[fe80::2]:42");
-  oc_endpoint_t ep3 = oc::endpoint::FromString("coap://[fe80::1]:42");
+  oc_endpoint_t ep1 = oc::endpoint::FromString(kSecuredPeer1);
+  oc_endpoint_t ep2 = oc::endpoint::FromString(kSecuredPeer2);
+  oc_endpoint_t ep3 = oc::endpoint::FromString(kPeer1);
   oc_client_cb_t *cb1 = allocDummyClientCB("/token-1", &ep1);
   ASSERT_NE(nullptr, cb1);
 
@@ -180,16 +191,16 @@ TEST_F(TestClientCB, FindByTokenAndEndpoint)
   EXPECT_EQ(cb1, oc_client_cb_find_by_token_and_endpoint(cb1->token,
                                                          cb1->token_len, &ep2));
 
-  oc_endpoint_t mcast = oc::endpoint::FromString("coap://[ff02::158]:5683");
+  oc_endpoint_t mcast = oc::endpoint::FromString(kMulticast);
   oc_client_cb_t *cb2 = allocDummyClientCB("/oic/res", &mcast);
   ASSERT_NE(nullptr, cb2);
   EXPECT_EQ(cb2, oc_client_cb_find_by_token_and_endpoint(cb2->token,
                                                          cb2->token_len, &ep1));
 #ifdef OC_IPV4
-  oc_endpoint_t mcast4 = oc::endpoint::FromString("coap://224.0.1.187:5683");
+  oc_endpoint_t mcast4 = oc::endpoint::FromString(kMulticastIPv4);
   oc_client_cb_t *cb3 = allocDummyClientCB("/oic/res", &mcast4);
   ASSERT_NE(nullptr, cb3);
-  oc_endpoint_t ep4 = oc::endpoint::FromString("coap://192.168.1.1:42");
+  oc_endpoint_t ep4 = oc::endpoint::FromString(kPeerIPv4);
   EXPECT_EQ(cb3, oc_client_cb_find_by_token_and_endpoint(cb3->token,
                                                          cb3->token_len, &ep4));
 #endif /* OC_IPV4 */

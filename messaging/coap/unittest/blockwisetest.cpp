@@ -50,6 +50,9 @@
 using namespace std::chrono_literals;
 
 static constexpr size_t kBlockSize = 16;
+// addresses of two peers used by the tests
+static constexpr const char *kPeer1 = "coap://[ff02::151]"; // NOSONAR
+static constexpr const char *kPeer2 = "coap://[ff02::152]"; // NOSONAR
 
 class TestMessagingBlockwise : public testing::Test {
 public:
@@ -267,8 +270,8 @@ TEST_F(TestMessagingBlockwise, FindReponse)
 
 TEST_F(TestMessagingBlockwise, FindRequestByMid)
 {
-  oc_endpoint_t ep1 = oc::endpoint::FromString("coap://[ff02::151]");
-  oc_endpoint_t ep2 = oc::endpoint::FromString("coap://[ff02::152]");
+  oc_endpoint_t ep1 = oc::endpoint::FromString(kPeer1);
+  oc_endpoint_t ep2 = oc::endpoint::FromString(kPeer2);
   // not added yet
   uint16_t mid = 1;
   EXPECT_EQ(nullptr, oc_blockwise_find_response_buffer_by_mid(mid, &ep1));
@@ -296,8 +299,8 @@ TEST_F(TestMessagingBlockwise, FindRequestByMid)
 
 TEST_F(TestMessagingBlockwise, FindResponseByMid)
 {
-  oc_endpoint_t ep1 = oc::endpoint::FromString("coap://[ff02::151]");
-  oc_endpoint_t ep2 = oc::endpoint::FromString("coap://[ff02::152]");
+  oc_endpoint_t ep1 = oc::endpoint::FromString(kPeer1);
+  oc_endpoint_t ep2 = oc::endpoint::FromString(kPeer2);
   // not added yet
   uint16_t mid = 1;
   EXPECT_EQ(nullptr, oc_blockwise_find_response_buffer_by_mid(mid, &ep1));
@@ -325,8 +328,8 @@ TEST_F(TestMessagingBlockwise, FindResponseByMid)
 
 TEST_F(TestMessagingBlockwise, FindRequestByToken)
 {
-  oc_endpoint_t ep1 = oc::endpoint::FromString("coap://[ff02::151]");
-  oc_endpoint_t ep2 = oc::endpoint::FromString("coap://[ff02::152]");
+  oc_endpoint_t ep1 = oc::endpoint::FromString(kPeer1);
+  oc_endpoint_t ep2 = oc::endpoint::FromString(kPeer2);
   // not added yet
   std::array<uint8_t, COAP_TOKEN_LEN> token1{};
   memset(&token1[0], 1, token1.size());
@@ -368,8 +371,8 @@ TEST_F(TestMessagingBlockwise, FindRequestByToken)
 
 TEST_F(TestMessagingBlockwise, FindResponseByToken)
 {
-  oc_endpoint_t ep1 = oc::endpoint::FromString("coap://[ff02::151]");
-  oc_endpoint_t ep2 = oc::endpoint::FromString("coap://[ff02::152]");
+  oc_endpoint_t ep1 = oc::endpoint::FromString(kPeer1);
+  oc_endpoint_t ep2 = oc::endpoint::FromString(kPeer2);
   // not added yet
   std::array<uint8_t, COAP_TOKEN_LEN> token1{};
   memset(&token1[0], 1, token1.size());
@@ -428,7 +431,7 @@ TEST_F(TestMessagingBlockwise, FindRequestByClientCallback)
   oc_client_cb_t cb2{};
   EXPECT_EQ(nullptr, oc_blockwise_find_request_buffer_by_client_cb(&ep1, &cb2));
   // non-matching endpoint
-  oc_endpoint_t ep2 = oc::endpoint::FromString("coap://[ff02::152]");
+  oc_endpoint_t ep2 = oc::endpoint::FromString(kPeer2);
   EXPECT_EQ(nullptr, oc_blockwise_find_request_buffer_by_client_cb(&ep2, &cb1));
   // matching
   EXPECT_EQ(bw1, oc_blockwise_find_request_buffer_by_client_cb(&ep1, &cb1));
@@ -459,7 +462,7 @@ TEST_F(TestMessagingBlockwise, FindResponseByClientCallback)
   EXPECT_EQ(nullptr,
             oc_blockwise_find_response_buffer_by_client_cb(&ep1, &cb2));
   // non-matching endpoint
-  oc_endpoint_t ep2 = oc::endpoint::FromString("coap://[ff02::152]");
+  oc_endpoint_t ep2 = oc::endpoint::FromString(kPeer2);
   EXPECT_EQ(nullptr,
             oc_blockwise_find_response_buffer_by_client_cb(&ep2, &cb1));
   // matching
