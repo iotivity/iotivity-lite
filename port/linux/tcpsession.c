@@ -1513,7 +1513,8 @@ tcp_check_receive_timeouts(oc_clock_time_t now_mt)
         // the data were received while the network thread waited for the
         // mutex, they are read in the next round, check the session again
         // soon in case the socket is not watched in that round
-        expires_in = OC_CLOCK_SECOND >= 1000 ? OC_CLOCK_SECOND / 1000 : 1;
+        // about 1 ms, at least one tick
+        expires_in = (OC_CLOCK_SECOND + 999) / 1000;
       }
     }
     session = next;
