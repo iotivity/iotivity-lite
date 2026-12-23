@@ -1797,6 +1797,10 @@ tls_verify_certificate(void *opq, mbedtls_x509_crt *crt, int depth,
     }
   }
   if (ret != 0) {
+#ifdef OC_PKI
+    // the chain is rejected, end the state of its verification
+    peer->verified_root = NULL;
+#endif /* OC_PKI */
     OC_ERR("failed in peer verify certificate callback with flags %" PRIu32,
            *flags);
     const char *audit_message =

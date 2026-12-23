@@ -161,6 +161,8 @@ public:
     int ret =
       mbedtls_x509_crt_verify(&crt, &ca, nullptr, nullptr, &flags,
                               peer->ssl_conf.f_vrfy, peer->ssl_conf.p_vrfy);
+    // the root of the chain is not kept after the verification
+    EXPECT_EQ(nullptr, peer->verified_root);
     mbedtls_x509_crt_free(&crt);
     mbedtls_x509_crt_free(&ca);
     return ret;
