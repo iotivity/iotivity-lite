@@ -513,7 +513,6 @@ TEST_F(TestRepDecodeJson, DecodeNested)
             oc_rep_parse_json(json.data(), json.size(), &result));
 }
 
-
 TEST_F(TestRepDecodeJson, DecodeMultipleRootValues_Fail)
 {
   for (const char *json : {
