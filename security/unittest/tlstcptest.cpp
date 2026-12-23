@@ -38,6 +38,7 @@
 
 #include <array>
 #include <chrono>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -232,21 +233,19 @@ TEST_F(TestTLSTCPWithServer, ReadAfterBufferReleased)
 
   // keep a single incoming buffer free: it is used to receive the TLS record,
   // no buffer is left for the decrypted message
-  std::vector<oc_message_t *> held{};
+  // the buffers are released also when an assertion fails
+  using MessagePtr = std::unique_ptr<oc_message_t, decltype(&oc_message_unref)>;
+  std::vector<MessagePtr> held{};
   for (oc_message_t *msg = oc_allocate_message(); msg != nullptr;
        msg = oc_allocate_message()) {
-    held.push_back(msg);
+    held.emplace_back(msg, &oc_message_unref);
   }
   ASSERT_FALSE(held.empty());
-  oc_message_unref(held.back());
   held.pop_back();
 
   ASSERT_NO_FATAL_FAILURE(sendPing());
   oc::TestDevice::PoolEventsMs(100);
 
-  for (oc_message_t *msg : held) {
-    oc_message_unref(msg);
-  }
   held.clear();
 
   // expect a 7.03 Pong signal message

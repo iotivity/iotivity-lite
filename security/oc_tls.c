@@ -353,9 +353,6 @@ is_peer_active(const oc_tls_peer_t *peer)
 }
 
 static oc_event_callback_retval_t oc_dtls_inactive(void *data);
-#ifdef OC_TCP
-static oc_event_callback_retval_t tls_tcp_retry_read(void *data);
-#endif /* OC_TCP */
 
 #ifdef OC_CLIENT
 
@@ -368,7 +365,7 @@ oc_tls_free_invalid_peer(oc_tls_peer_t *peer)
 
   oc_ri_remove_timed_event_callback(peer, oc_dtls_inactive);
 #ifdef OC_TCP
-  oc_ri_remove_timed_event_callback(peer, tls_tcp_retry_read);
+  oc_etimer_stop(&peer->read_retry_timer);
 #endif /* OC_TCP */
 
   mbedtls_ssl_free(&peer->ssl_ctx);
@@ -523,7 +520,7 @@ oc_tls_free_peer(oc_tls_peer_t *peer, bool inactivity_cb, bool from_reset,
   if (peer->processed_recv_message != NULL) {
     oc_message_unref(peer->processed_recv_message);
   }
-  oc_ri_remove_timed_event_callback(peer, tls_tcp_retry_read);
+  oc_etimer_stop(&peer->read_retry_timer);
 #endif /* OC_TCP */
 
   if (!inactivity_cb) {
@@ -2847,15 +2844,6 @@ tls_tcp_allocate_recv_message(oc_tls_peer_t *peer)
   return true;
 }
 
-static oc_event_callback_retval_t
-tls_tcp_retry_read(void *data)
-{
-  // retry again later if the event queue is full
-  return oc_tls_handler_schedule_read((oc_tls_peer_t *)data)
-           ? OC_EVENT_DONE
-           : OC_EVENT_CONTINUE;
-}
-
 /* Check if received data of the peer wait to be read: decrypted data, data
  * in the input buffer of mbedtls or data not yet passed to mbedtls. */
 static bool
@@ -2876,16 +2864,14 @@ tls_tcp_allocate_or_schedule_read(oc_tls_peer_t *peer)
   if (tls_tcp_allocate_recv_message(peer)) {
     return true;
   }
-  if (tls_tcp_has_pending_data(peer) &&
-      !oc_ri_has_timed_event_callback(peer, tls_tcp_retry_read, false)) {
+  if (tls_tcp_has_pending_data(peer) && !peer->read_retry) {
     OC_DBG("oc_tls_tcp: no buffer for the decrypted data, read later");
-    oc_ri_add_timed_event_callback_ticks(peer, tls_tcp_retry_read,
-                                         OC_TLS_TCP_RETRY_READ_TICKS);
-    if (!oc_ri_has_timed_event_callback(peer, tls_tcp_retry_read, false)) {
-      // no free timed callback, retry right away so that the data are not
-      // stranded
-      oc_tls_handler_schedule_read(peer);
-    }
+    // the timer of the peer does not take a slot of the shared timed
+    // callbacks, the read is retried by check_read_retry_timers
+    peer->read_retry = true;
+    OC_PROCESS_CONTEXT_BEGIN(&oc_tls_handler)
+    oc_etimer_set(&peer->read_retry_timer, OC_TLS_TCP_RETRY_READ_TICKS);
+    OC_PROCESS_CONTEXT_END(&oc_tls_handler)
   }
   return false;
 }
@@ -2893,6 +2879,8 @@ tls_tcp_allocate_or_schedule_read(oc_tls_peer_t *peer)
 static void
 tls_read_application_data_tcp(oc_tls_peer_t *peer)
 {
+  peer->read_retry = false;
+  oc_etimer_stop(&peer->read_retry_timer);
   if (!tls_tcp_allocate_or_schedule_read(peer)) {
     return;
   }
@@ -3117,6 +3105,24 @@ tls_read_application_data(oc_tls_peer_t *peer)
   tls_read_application_data_udp(peer);
 }
 
+#ifdef OC_TCP
+/* Read again the data of the TCP peers whose read was postponed, because no
+ * buffer was available. */
+static void
+check_read_retry_timers(void)
+{
+  oc_tls_peer_t *peer = (oc_tls_peer_t *)oc_list_head(g_tls_peers);
+  while (peer != NULL) {
+    oc_tls_peer_t *next = peer->next;
+    if (peer->read_retry && oc_etimer_expired(&peer->read_retry_timer)) {
+      // the read can free the peer
+      tls_read_application_data(peer);
+    }
+    peer = next;
+  }
+}
+#endif /* OC_TCP */
+
 static void
 oc_tls_recv_message(oc_message_t *message)
 {
@@ -3226,6 +3232,9 @@ OC_PROCESS_THREAD(oc_tls_handler, ev, data)
     }
     if (ev == OC_PROCESS_EVENT_TIMER) {
       check_retry_timers();
+#ifdef OC_TCP
+      check_read_retry_timers();
+#endif /* OC_TCP */
       continue;
     }
     if (ev == oc_event_to_oc_process_event(TLS_READ_DECRYPTED_DATA)) {

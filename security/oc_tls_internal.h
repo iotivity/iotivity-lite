@@ -68,7 +68,10 @@ typedef struct oc_tls_peer_t
 #endif /* OC_PKI */
 #ifdef OC_TCP
   oc_message_t *processed_recv_message;
-#endif /* OC_TCP */
+  struct oc_etimer
+    read_retry_timer; ///< retry of the read when no buffer was available
+  bool read_retry;    ///< read_retry_timer is set
+#endif                /* OC_TCP */
 #ifdef OC_PKI
   oc_pki_user_data_t
     user_data; ///< user data for the peer, can be used by application
