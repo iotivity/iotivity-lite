@@ -513,7 +513,6 @@ TEST_F(TestRepDecodeJson, DecodeNested)
             oc_rep_parse_json(json.data(), json.size(), &result));
 }
 
-#endif /* OC_JSON_ENCODER */
 
 TEST_F(TestRepDecodeJson, DecodeMultipleRootValues_Fail)
 {
@@ -535,3 +534,5 @@ TEST_F(TestRepDecodeJson, DecodeMultipleRootValues_Fail)
     }
   }
 }
+
+#endif /* OC_JSON_ENCODER */
