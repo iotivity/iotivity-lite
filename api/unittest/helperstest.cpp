@@ -23,6 +23,7 @@
 #include "gtest/gtest.h"
 
 #include <array>
+#include <climits>
 #include <cstdint>
 #include <cstdlib>
 #include <numeric>
@@ -192,6 +193,19 @@ TEST(Helpers, StringArray)
   EXPECT_FALSE(oc_string_array_add_item(sarray, fail.c_str()));
 
   oc_free_string_array(&sarray);
+}
+
+TEST(Helpers, ArrayAllocationOverflow)
+{
+  // the size of the string array overflows
+  oc_string_array_t str_array{};
+  oc_new_string_array(&str_array, SIZE_MAX / STRING_ARRAY_ITEM_MAX_LEN + 1);
+  EXPECT_EQ(nullptr, oc_string(str_array));
+
+  // the size of the integer array in bytes overflows
+  oc_array_t int_array{};
+  oc_new_int_array(&int_array, static_cast<size_t>(INT_MAX));
+  EXPECT_EQ(nullptr, oc_int_array(int_array));
 }
 
 TEST(Helpers, JoinStringArray)

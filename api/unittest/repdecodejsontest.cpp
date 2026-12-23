@@ -31,6 +31,7 @@
 
 #include "gtest/gtest.h"
 #include <string>
+#include <string_view>
 
 class TestRepDecodeJson : public testing::Test {
 public:
@@ -542,7 +543,7 @@ TEST_F(TestRepDecodeJson, DecodeNested)
             oc_rep_parse_json(json.data(), json.size(), &result));
 
   // an array is a level of nesting regardless of the type of its items
-  auto nestedArray = [](size_t depth, const std::string &array) {
+  auto nestedArray = [](size_t depth, std::string_view array) {
     std::string json{};
     for (size_t i = 0; i < depth; ++i) {
       json += R"({"a":)";

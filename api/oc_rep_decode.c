@@ -30,7 +30,31 @@ static oc_rep_decoder_t g_rep_decoder = {
   .parse = &oc_rep_parse_cbor,
 };
 
+// the root array and its objects are the first two levels of nesting
+#if OC_REP_MAX_NESTING_DEPTH < 2
+#error "OC_REP_MAX_NESTING_DEPTH must be at least 2"
+#endif
+
 static CborError rep_parse_object(CborValue *value, oc_rep_t **rep, int depth);
+
+/* Parse the properties of the map in value into the list obj. The properties
+ * are at the given nesting depth. */
+static CborError
+rep_parse_map_properties(CborValue *value, oc_rep_t **obj, int depth)
+{
+  CborValue map;
+  CborError err = cbor_value_enter_container(value, &map);
+  while (err == CborNoError && !cbor_value_at_end(&map)) {
+    err = rep_parse_object(&map, obj, depth);
+    if (err != CborNoError) {
+      return err;
+    }
+    (*obj)->next = NULL;
+    obj = &(*obj)->next;
+    err = cbor_value_advance(&map);
+  }
+  return err;
+}
 
 static CborError
 rep_parse_object_array(CborValue *array, size_t array_len, oc_rep_t *rep,
@@ -57,27 +81,15 @@ rep_parse_object_array(CborValue *array, size_t array_len, oc_rep_t *rep,
     }
     (*prev)->type = OC_REP_OBJECT;
     (*prev)->next = NULL;
-    oc_rep_t **obj = &(*prev)->value.object;
     // an object of the array is another level of nesting
     if (depth >= OC_REP_MAX_NESTING_DEPTH) {
       return CborErrorNestingTooDeep;
     }
     /* Process a series of properties that make up an object of the array */
-    CborValue map;
-    CborError err = cbor_value_enter_container(array, &map);
+    CborError err =
+      rep_parse_map_properties(array, &(*prev)->value.object, depth + 1);
     if (err != CborNoError) {
       return err;
-    }
-    while (!cbor_value_at_end(&map)) {
-      err = rep_parse_object(&map, obj, depth + 1);
-      if (err != CborNoError) {
-        return err;
-      }
-      obj = &(*obj)->next;
-      err = cbor_value_advance(&map);
-      if (err != CborNoError) {
-        return err;
-      }
     }
     ++k;
     err = cbor_value_advance(array);
@@ -403,26 +415,8 @@ oc_parse_rep_value(CborValue *value, oc_rep_t **rep, int depth)
     if (depth >= OC_REP_MAX_NESTING_DEPTH) {
       return CborErrorNestingTooDeep;
     }
-    oc_rep_t **obj = &cur->value.object;
     cur->type = OC_REP_OBJECT;
-    CborValue map;
-    err = cbor_value_enter_container(value, &map);
-    if (err != CborNoError) {
-      return err;
-    }
-    while (!cbor_value_at_end(&map)) {
-      err = rep_parse_object(&map, obj, depth + 1);
-      if (err != CborNoError) {
-        return err;
-      }
-      (*obj)->next = NULL;
-      obj = &(*obj)->next;
-      err = cbor_value_advance(&map);
-      if (err != CborNoError) {
-        return err;
-      }
-    }
-    return CborNoError;
+    return rep_parse_map_properties(value, &cur->value.object, depth + 1);
   }
   case CborArrayType:
     if (depth >= OC_REP_MAX_NESTING_DEPTH) {
@@ -537,29 +531,14 @@ rep_parse_root_array(CborValue *array, oc_rep_t **rep)
     if (!cbor_value_is_map(array)) {
       return CborErrorIllegalType;
     }
-    // the root array and its objects are the first two levels of nesting
-    if (OC_REP_MAX_NESTING_DEPTH < 2) {
-      return CborErrorNestingTooDeep;
-    }
     *cur = oc_alloc_rep();
     if (*cur == NULL) {
       return CborErrorOutOfMemory;
     }
     (*cur)->type = OC_REP_OBJECT;
     (*cur)->next = NULL;
-    oc_rep_t **kv = &(*cur)->value.object;
-    CborValue cur_value;
-    err = cbor_value_enter_container(array, &cur_value);
-    while (err == CborNoError && cbor_value_is_valid(&cur_value)) {
-      // the root array and its objects are the first two levels of nesting
-      err = rep_parse_object(&cur_value, kv, 2);
-      if (err != CborNoError) {
-        return err;
-      }
-      (*kv)->next = NULL;
-      kv = &(*kv)->next;
-      err = cbor_value_advance(&cur_value);
-    }
+    // the root array and its objects are the first two levels of nesting
+    err = rep_parse_map_properties(array, &(*cur)->value.object, 2);
     if (err != CborNoError) {
       return err;
     }

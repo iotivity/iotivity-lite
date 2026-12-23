@@ -121,7 +121,7 @@ parseCbor(const std::vector<uint8_t> &data, oc_rep_parse_result_t *result)
 TEST_F(TestRepDecodeCbor, DecodeRootArray)
 {
   oc_rep_parse_result_t result{};
-  // [{"a": 1}, {"b": 2}]
+  // [{"a": 1}, {"b": 2}] encoded in CBOR
   EXPECT_EQ(
     CborNoError,
     parseCbor({ 0x82, 0xa1, 0x61, 'a', 0x01, 0xa1, 0x61, 'b', 0x02 }, &result));
@@ -141,10 +141,10 @@ TEST_F(TestRepDecodeCbor, DecodeRootArray_Invalid)
 TEST_F(TestRepDecodeCbor, DecodeObjectArray_Invalid)
 {
   oc_rep_parse_result_t result{};
-  // {"a": [{1: 2}]}
+  // {"a": [{1: 2}]} encoded in CBOR
   EXPECT_NE(CborNoError,
             parseCbor({ 0xa1, 0x61, 'a', 0x81, 0xa1, 0x01, 0x02 }, &result));
-  // {"a": [{"b": 1}, {2: 3}]}
+  // {"a": [{"b": 1}, {2: 3}]} encoded in CBOR
   EXPECT_NE(CborNoError, parseCbor({ 0xa1, 0x61, 'a', 0x82, 0xa1, 0x61, 'b',
                                      0x01, 0xa1, 0x02, 0x03 },
                                    &result));
@@ -169,20 +169,20 @@ TEST_F(TestRepDecodeCbor, DecodeArray_InvalidLength)
 TEST_F(TestRepDecodeCbor, DecodeArray_MixedTypes)
 {
   oc_rep_parse_result_t result{};
-  // {"a": [true, 1]}
+  // {"a": [true, 1]} encoded in CBOR
   EXPECT_NE(CborNoError,
             parseCbor({ 0xa1, 0x61, 'a', 0x82, 0xf5, 0x01 }, &result));
-  // {"a": [1, [2]]}
+  // {"a": [1, [2]]} encoded in CBOR
   EXPECT_NE(CborNoError,
             parseCbor({ 0xa1, 0x61, 'a', 0x82, 0x01, 0x81, 0x02 }, &result));
-  // {"a": ["b", 5]}
+  // {"a": ["b", 5]} encoded in CBOR
   EXPECT_NE(CborNoError,
             parseCbor({ 0xa1, 0x61, 'a', 0x82, 0x61, 'b', 0x05 }, &result));
-  // {"a": ["b", h'01']}
+  // {"a": ["b", h'01']} encoded in CBOR
   EXPECT_NE(
     CborNoError,
     parseCbor({ 0xa1, 0x61, 'a', 0x82, 0x61, 'b', 0x41, 0x01 }, &result));
-  // {"a": [1.5, 1]}
+  // {"a": [1.5, 1]} encoded in CBOR
   EXPECT_NE(
     CborNoError,
     parseCbor({ 0xa1, 0x61, 'a', 0x82, 0xf9, 0x3e, 0x00, 0x01 }, &result));
@@ -194,7 +194,7 @@ TEST_F(TestRepDecodeCbor, DecodeArray_MixedTypes)
 static std::vector<uint8_t>
 nestedObjects(size_t depth)
 {
-  // {"a": {"a": ... {"a": 1} ... }}
+  // {"a": {"a": ... {"a": 1} ... }} encoded in CBOR
   std::vector<uint8_t> data{};
   for (size_t i = 0; i < depth; ++i) {
     data.insert(data.end(), { 0xa1, 0x61, 'a' });
@@ -206,7 +206,7 @@ nestedObjects(size_t depth)
 static std::vector<uint8_t>
 nestedArrays(size_t depth)
 {
-  // {"a": [{"a": [ ... {"a": 1} ... ]}]}
+  // {"a": [{"a": [ ... {"a": 1} ... ]}]} encoded in CBOR
   std::vector<uint8_t> data{};
   for (size_t i = 0; i < depth; ++i) {
     data.insert(data.end(), { 0xa1, 0x61, 'a', 0x81 });

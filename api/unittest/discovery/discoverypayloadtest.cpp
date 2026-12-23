@@ -47,7 +47,8 @@ public:
 
   static oc_discovery_flags_t onDiscovery(
     const char *anchor, const char *, oc_string_array_t, oc_interface_mask_t,
-    const oc_endpoint_t *endpoint, oc_resource_properties_t, void *user_data)
+    const oc_endpoint_t *endpoint, oc_resource_properties_t,
+    void *user_data) // NOSONAR(cpp:S5008) callback signature
   {
     auto *res = static_cast<Result *>(user_data);
     ++res->count;
@@ -127,13 +128,13 @@ TEST_F(TestDiscoveryPayload, ShortAnchor)
 TEST_F(TestDiscoveryPayload, InvalidRoot)
 {
   std::vector<std::vector<uint8_t>> payloads = {
-    // {"x": 1}
+    // {"x": 1} encoded in CBOR
     { 0xa1, 0x61, 'x', 0x01 },
-    // {"x": "abc"}
+    // {"x": "abc"} encoded in CBOR
     { 0xa1, 0x61, 'x', 0x63, 'a', 'b', 'c' },
-    // {"links": 1}
+    // {"links": 1} encoded in CBOR
     { 0xa1, 0x65, 'l', 'i', 'n', 'k', 's', 0x01 },
-    // [1]
+    // [1] encoded in CBOR
     { 0x81, 0x01 },
   };
   for (const auto &payload : payloads) {
