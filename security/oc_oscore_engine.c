@@ -138,6 +138,15 @@ oscore_parse_message(oc_message_t *message)
   oc_oscore_context_t *oscore_ctx = NULL;
   const uint8_t *request_piv = NULL;
   uint8_t request_piv_len = 0;
+  /* A request must contain kid and Partial IV, the Partial IV is checked
+   * against the replay window */
+  if (oscore_pkt.code <= OC_FETCH &&
+      (oscore_pkt.kid_len == 0 || oscore_pkt.piv_len == 0)) {
+    OC_ERR("***OSCORE protected request lacks kid or Partial IV***");
+    oscore_send_error(&oscore_pkt, BAD_OPTION_4_02, &message->endpoint);
+    return false;
+  }
+
   /* If OSCORE packet contains kid... */
   if (oscore_pkt.kid_len > 0) {
     /* Search for OSCORE context by kid */
@@ -147,13 +156,6 @@ oscore_parse_message(oc_message_t *message)
     oscore_ctx = oc_oscore_find_context_by_kid(
       oscore_ctx, message->endpoint.device, oscore_pkt.kid, oscore_pkt.kid_len);
   } else {
-    if (oscore_pkt.code <= OC_FETCH) {
-      /* OSCORE message is request and lacks kid, return error */
-      OC_ERR("***OSCORE protected request lacks kid param***");
-      oscore_send_error(&oscore_pkt, BAD_OPTION_4_02, &message->endpoint);
-      return false;
-    }
-
     /* If message is response */
     /* Search for OSCORE context by token */
     OC_DBG("### searching for OSCORE context by token ###");
