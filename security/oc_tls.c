@@ -668,11 +668,12 @@ oc_tls_is_cert_otm_supported(size_t device)
 }
 #endif /* OC_PKI */
 
-static void
+static bool
 oc_tls_handler_schedule_read(oc_tls_peer_t *peer)
 {
-  oc_process_post(&oc_tls_handler,
-                  oc_event_to_oc_process_event(TLS_READ_DECRYPTED_DATA), peer);
+  return oc_process_post(&oc_tls_handler,
+                         oc_event_to_oc_process_event(TLS_READ_DECRYPTED_DATA),
+                         peer) == OC_PROCESS_ERR_OK;
 }
 
 #ifdef OC_CLIENT
@@ -2849,8 +2850,10 @@ tls_tcp_allocate_recv_message(oc_tls_peer_t *peer)
 static oc_event_callback_retval_t
 tls_tcp_retry_read(void *data)
 {
-  oc_tls_handler_schedule_read((oc_tls_peer_t *)data);
-  return OC_EVENT_DONE;
+  // retry again later if the event queue is full
+  return oc_tls_handler_schedule_read((oc_tls_peer_t *)data)
+           ? OC_EVENT_DONE
+           : OC_EVENT_CONTINUE;
 }
 
 /* Allocate the buffer for the next message. If no buffer is available, the
