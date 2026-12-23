@@ -60,6 +60,8 @@
 #include "api/oc_etag_internal.h"
 #endif /* OC_HAS_FEATURE_ETAG */
 
+#include <ctype.h>
+
 #ifdef _WIN32
 #include <windows.h>
 #else /* !_WIN32 */
@@ -1335,6 +1337,36 @@ oc_is_discovery_resource_uri(oc_string_view_t uri)
 }
 
 #ifdef OC_CLIENT
+
+/* Parse the device ID from the anchor "ocf://<di>". The device ID is zero if
+ * the anchor is not a valid device ID. */
+static void
+discovery_anchor_to_di(const oc_string_t *anchor, oc_uuid_t *di)
+{
+  memset(di, 0, sizeof(*di));
+  if (oc_string_len(*anchor) <= OC_SCHEME_OCF_LEN ||
+      memcmp(oc_string(*anchor), OC_SCHEME_OCF, OC_SCHEME_OCF_LEN) != 0) {
+    return;
+  }
+  const char *id = oc_string(*anchor) + OC_SCHEME_OCF_LEN;
+  size_t id_len = oc_string_len(*anchor) - OC_SCHEME_OCF_LEN;
+  if (id_len >= OC_UUID_LEN) {
+    return;
+  }
+  // only hexadecimal digits and dashes, or the wildcard *
+  if (id_len != 1 || id[0] != '*') {
+    for (size_t i = 0; i < id_len; ++i) {
+      if (isxdigit((unsigned char)id[i]) == 0 && id[i] != '-') {
+        return;
+      }
+    }
+  }
+  // do not use a partially parsed device ID
+  if (oc_str_to_uuid_v1(id, id_len, di) < 0) {
+    memset(di, 0, sizeof(*di));
+  }
+}
+
 oc_discovery_flags_t
 oc_discovery_process_payload(const uint8_t *payload, size_t len,
                              oc_client_handler_t client_handler,
@@ -1415,16 +1447,7 @@ oc_discovery_process_payload(const uint8_t *payload, size_t len,
         if (oc_string_len(link->name) == 6 &&
             memcmp(oc_string(link->name), "anchor", 6) == 0) {
           anchor = &link->value.string;
-          // anchor is "ocf://<di>"
-          // do not use a partially parsed device ID
-          if (oc_string_len(*anchor) > OC_SCHEME_OCF_LEN &&
-              memcmp(oc_string(*anchor), OC_SCHEME_OCF, OC_SCHEME_OCF_LEN) ==
-                0 &&
-              oc_str_to_uuid_v1(oc_string(*anchor) + OC_SCHEME_OCF_LEN,
-                                oc_string_len(*anchor) - OC_SCHEME_OCF_LEN,
-                                &di) < 0) {
-            memset(&di, 0, sizeof(di));
-          }
+          discovery_anchor_to_di(anchor, &di);
         } else if (oc_string_len(link->name) == 4 &&
                    memcmp(oc_string(link->name), "href", 4) == 0) {
           uri = &link->value.string;
@@ -1514,6 +1537,10 @@ oc_discovery_process_payload(const uint8_t *payload, size_t len,
         break;
       }
       link = link->next;
+    }
+    // the anchor can follow the endpoints in the link
+    for (oc_endpoint_t *ep = eps_list; ep != NULL; ep = ep->next) {
+      oc_endpoint_set_di(ep, &di);
     }
 
     if (eps_list && anchor != NULL && uri != NULL && types != NULL &&

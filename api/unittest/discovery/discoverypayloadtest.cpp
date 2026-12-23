@@ -69,7 +69,8 @@ public:
     return res;
   }
 
-  static std::vector<uint8_t> EncodeLink(const std::string &anchor)
+  static std::vector<uint8_t> EncodeLink(const std::string &anchor,
+                                         bool anchor_last = false)
   {
     std::array<uint8_t, 256> buf{};
     CborEncoder encoder;
@@ -80,8 +81,10 @@ public:
     EXPECT_EQ(CborNoError, cbor_encoder_create_map(&links, &link, 4));
     EXPECT_EQ(CborNoError, cbor_encode_text_stringz(&link, "href"));
     EXPECT_EQ(CborNoError, cbor_encode_text_stringz(&link, "/a"));
-    EXPECT_EQ(CborNoError, cbor_encode_text_stringz(&link, "anchor"));
-    EXPECT_EQ(CborNoError, cbor_encode_text_stringz(&link, anchor.c_str()));
+    if (!anchor_last) {
+      EXPECT_EQ(CborNoError, cbor_encode_text_stringz(&link, "anchor"));
+      EXPECT_EQ(CborNoError, cbor_encode_text_stringz(&link, anchor.c_str()));
+    }
     EXPECT_EQ(CborNoError, cbor_encode_text_stringz(&link, "rt"));
     CborEncoder rt;
     EXPECT_EQ(CborNoError, cbor_encoder_create_array(&link, &rt, 1));
@@ -96,6 +99,10 @@ public:
     EXPECT_EQ(CborNoError, cbor_encode_text_stringz(&eph, "coap://[::1]:1234"));
     EXPECT_EQ(CborNoError, cbor_encoder_close_container(&eps, &eph));
     EXPECT_EQ(CborNoError, cbor_encoder_close_container(&link, &eps));
+    if (anchor_last) {
+      EXPECT_EQ(CborNoError, cbor_encode_text_stringz(&link, "anchor"));
+      EXPECT_EQ(CborNoError, cbor_encode_text_stringz(&link, anchor.c_str()));
+    }
     EXPECT_EQ(CborNoError, cbor_encoder_close_container(&links, &link));
     EXPECT_EQ(CborNoError, cbor_encoder_close_container(&encoder, &links));
     size_t size = cbor_encoder_get_buffer_size(&encoder, buf.data());
@@ -121,6 +128,30 @@ TEST_F(TestDiscoveryPayload, ShortAnchor)
     auto res = Process(EncodeLink(anchor));
     EXPECT_EQ(1, res.count) << anchor;
     EXPECT_EQ(anchor, res.anchor);
+    EXPECT_TRUE(oc_uuid_is_equal(empty, res.di)) << anchor;
+  }
+}
+
+TEST_F(TestDiscoveryPayload, AnchorAfterEndpoints)
+{
+  std::string uuid = "12345678-1234-5678-1234-567812345678";
+  auto res = Process(EncodeLink("ocf://" + uuid, true));
+  EXPECT_EQ(1, res.count);
+  std::array<char, OC_UUID_LEN> di{};
+  oc_uuid_to_str(&res.di, di.data(), di.size());
+  EXPECT_STREQ(uuid.c_str(), di.data());
+}
+
+TEST_F(TestDiscoveryPayload, InvalidAnchor)
+{
+  oc_uuid_t empty{};
+  for (const char *anchor : {
+         "ocf://::::::::::::::::::::::::::::::::",
+         "ocf://1234567g-1234-5678-1234-567812345678",
+         "ocf://12345678-1234-5678-1234-567812345678x",
+       }) {
+    auto res = Process(EncodeLink(anchor));
+    EXPECT_EQ(1, res.count) << anchor;
     EXPECT_TRUE(oc_uuid_is_equal(empty, res.di)) << anchor;
   }
 }
