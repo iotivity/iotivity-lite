@@ -3113,12 +3113,17 @@ check_read_retry_timers(void)
 {
   oc_tls_peer_t *peer = (oc_tls_peer_t *)oc_list_head(g_tls_peers);
   while (peer != NULL) {
-    oc_tls_peer_t *next = peer->next;
     if (peer->read_retry && oc_etimer_expired(&peer->read_retry_timer)) {
-      // the read can free the peer
       tls_read_application_data(peer);
+      if (!is_peer_active(peer)) {
+        // the read has freed the peer and the callbacks of the closed
+        // connection could free other peers, start again; the peers already
+        // read have the timer stopped or set again
+        peer = (oc_tls_peer_t *)oc_list_head(g_tls_peers);
+        continue;
+      }
     }
-    peer = next;
+    peer = peer->next;
   }
 }
 #endif /* OC_TCP */
