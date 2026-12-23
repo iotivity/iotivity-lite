@@ -65,7 +65,11 @@ typedef struct oc_tls_peer_t
   bool doc;                  ///< device onboarding connection
 #ifdef OC_PKI
   oc_string_t public_key;
-#endif /* OC_PKI */
+  const mbedtls_x509_crt
+    *verified_root; ///< trusted root of the peer's certificate chain that
+                    ///< matches a trustca credential, set only while the
+                    ///< chain is verified
+#endif              /* OC_PKI */
 #ifdef OC_TCP
   oc_message_t *processed_recv_message;
 #endif /* OC_TCP */

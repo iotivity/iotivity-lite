@@ -213,7 +213,6 @@ typedef struct oc_x509_crt_t
   oc_sec_cred_t *cred;
   mbedtls_x509_crt cert;
   mbedtls_pk_context pk;
-  oc_x509_cacrt_t *ctx;
 } oc_x509_crt_t;
 
 OC_MEMB(g_identity_certs_s, oc_x509_crt_t, 2 * OC_MAX_NUM_DEVICES);
@@ -746,6 +745,29 @@ ssl_send(void *ctx, const unsigned char *buf, size_t len)
   return ret;
 }
 
+/*
+ * Handle MBEDTLS_ERR_SSL_HELLO_VERIFY_REQUIRED. The HelloVerifyRequest has been
+ * sent. The server does not keep any state before the client has proved its
+ * address by a valid cookie (RFC 6347, section 4.2.1), so the peer is freed.
+ * The cookies are stateless, the next ClientHello with a valid cookie creates
+ * a new peer.
+ *
+ * Returns true if the peer has been freed.
+ */
+static bool
+tls_handle_hello_verify_required(oc_tls_peer_t *peer)
+{
+  if (peer->role == MBEDTLS_SSL_IS_SERVER) {
+    OC_DBG("oc_tls: HelloVerifyRequest sent, freeing peer(%p)", (void *)peer);
+    // the peer was not connected, so the device is not reset and the
+    // session end is not reported
+    oc_tls_free_peer(peer, false, true, false);
+    return true;
+  }
+  mbedtls_ssl_session_reset(&peer->ssl_ctx);
+  return false;
+}
+
 static void
 check_retry_timers(void)
 {
@@ -758,17 +780,10 @@ check_retry_timers(void)
     }
     oc_tls_peer_t *next = peer->next;
     int ret = mbedtls_ssl_handshake(&peer->ssl_ctx);
-    if (ret == MBEDTLS_ERR_SSL_HELLO_VERIFY_REQUIRED) {
-      mbedtls_ssl_session_reset(&peer->ssl_ctx);
-      if (peer->role == MBEDTLS_SSL_IS_SERVER &&
-          mbedtls_ssl_set_client_transport_id(
-            &peer->ssl_ctx, (const unsigned char *)&peer->endpoint.addr,
-            sizeof(peer->endpoint.addr)) != 0) {
-        TLS_LOG_MBEDTLS_ERROR("mbedtls_ssl_set_client_transport_id", ret);
-        oc_tls_free_peer(peer, false, false, true);
-        peer = next;
-        continue;
-      }
+    if (ret == MBEDTLS_ERR_SSL_HELLO_VERIFY_REQUIRED &&
+        tls_handle_hello_verify_required(peer)) {
+      peer = next;
+      continue;
     }
     if (ret < 0 && ret != MBEDTLS_ERR_SSL_WANT_READ &&
         ret != MBEDTLS_ERR_SSL_WANT_WRITE) {
@@ -1804,9 +1819,8 @@ verify_manufacturer_or_identity_certificate(oc_tls_peer_t *peer,
   if (depth > 0) {
     /* For D2D handshakes involving identity certificates:
      * Find a trusted root that matches the peer's root and store it
-     * as context accompanying the identity certificate. This is queried
-     * after validating the end-entity certificate to authorize the
-     * the peer per the OCF Specification. */
+     * in the peer. This is queried after validating the end-entity
+     * certificate to authorize the peer per the OCF Specification. */
     oc_x509_crt_t *id_cert = get_identity_cert_for_session(&peer->ssl_conf);
     const oc_sec_pstat_t *ps = oc_sec_get_pstat(peer->endpoint.device);
     if (oc_certs_validate_non_end_entity_cert(crt, true, ps->s == OC_DOS_RFOTM,
@@ -1818,13 +1832,17 @@ verify_manufacturer_or_identity_certificate(oc_tls_peer_t *peer,
       }
     } else {
       if (id_cert && id_cert->cred->credusage == OC_CREDUSAGE_IDENTITY_CERT) {
-        oc_x509_cacrt_t *ca_cert = (oc_x509_cacrt_t *)oc_list_head(g_ca_certs);
+        const oc_x509_cacrt_t *ca_cert =
+          (oc_x509_cacrt_t *)oc_list_head(g_ca_certs);
         while (ca_cert) {
           if (ca_cert->device == id_cert->device &&
               ca_cert->cred->credusage == OC_CREDUSAGE_TRUSTCA &&
               crt->raw.len == ca_cert->cert->raw.len &&
               memcmp(crt->raw.p, ca_cert->cert->raw.p, crt->raw.len) == 0) {
-            id_cert->ctx = ca_cert;
+            // the certificate is valid only during the verification of the
+            // chain, the value is reset when the end-entity certificate is
+            // verified
+            peer->verified_root = crt;
             break;
           }
           ca_cert = ca_cert->next;
@@ -1832,11 +1850,15 @@ verify_manufacturer_or_identity_certificate(oc_tls_peer_t *peer,
       }
     }
   } else if (oc_certs_validate_end_entity_cert(crt, flags) < 0) {
+    peer->verified_root = NULL;
     OC_ERR("failed to verify end entity cert");
     return -1;
   }
 
   if (depth == 0) {
+    // the root is used only for the verification of this chain
+    const mbedtls_x509_crt *root_crt = peer->verified_root;
+    peer->verified_root = NULL;
     const oc_x509_crt_t *id_cert =
       get_identity_cert_for_session(&peer->ssl_conf);
 
@@ -1855,6 +1877,8 @@ verify_manufacturer_or_identity_certificate(oc_tls_peer_t *peer,
       OC_DBG("attempting to connect with peer %s", uuid);
     }
 
+    // the key of a previously verified chain is replaced
+    oc_free_string(&peer->public_key);
     if (oc_certs_extract_public_key_to_oc_string(crt, &peer->public_key) < 0) {
       OC_ERR("unable to extract public key from cert");
       return -1;
@@ -1867,18 +1891,20 @@ verify_manufacturer_or_identity_certificate(oc_tls_peer_t *peer,
       wildcard_sub.id[0] = '*';
 
       /* Get a handle to the peer's root certificate */
-      if (!id_cert->ctx || !id_cert->ctx->cert) {
+      if (root_crt == NULL) {
         OC_DBG("could not find peer's root certificate");
         return -1;
       }
-      const mbedtls_x509_crt *root_crt = id_cert->ctx->cert;
 
       OC_DBG(
         "looking for a matching trustca entry currently tracked by oc_tls");
-      oc_x509_cacrt_t *ca_cert = (oc_x509_cacrt_t *)oc_list_head(g_ca_certs);
-      for (; ca_cert != NULL && ca_cert->device == id_cert->device &&
-             ca_cert->cred->credusage == OC_CREDUSAGE_TRUSTCA;
-           ca_cert = ca_cert->next) {
+      const oc_x509_cacrt_t *ca_cert =
+        (oc_x509_cacrt_t *)oc_list_head(g_ca_certs);
+      for (; ca_cert != NULL; ca_cert = ca_cert->next) {
+        if (ca_cert->device != id_cert->device ||
+            ca_cert->cred->credusage != OC_CREDUSAGE_TRUSTCA) {
+          continue;
+        }
         if (root_crt->raw.len == ca_cert->cert->raw.len &&
             memcmp(root_crt->raw.p, ca_cert->cert->raw.p, root_crt->raw.len) ==
               0) {
@@ -2046,6 +2072,9 @@ oc_tls_peer_allocate(const oc_endpoint_t *endpoint, int role, bool doc)
   assert(role == MBEDTLS_SSL_IS_CLIENT || role == MBEDTLS_SSL_IS_SERVER);
   peer->role = role;
   memset(&peer->timer, 0, sizeof(oc_tls_retry_timer_t));
+#ifdef OC_PKI
+  peer->verified_root = NULL;
+#endif /* OC_PKI */
 #ifdef OC_TCP
   peer->processed_recv_message = NULL;
 #endif /* OC_TCP */
@@ -2897,14 +2926,7 @@ tls_handshake_step(oc_tls_peer_t *peer)
   do {
     int ret = mbedtls_ssl_handshake_step(&peer->ssl_ctx);
     if (ret == MBEDTLS_ERR_SSL_HELLO_VERIFY_REQUIRED) {
-      mbedtls_ssl_session_reset(&peer->ssl_ctx);
-      /* For HelloVerifyRequest cookies */
-      if (peer->role == MBEDTLS_SSL_IS_SERVER &&
-          mbedtls_ssl_set_client_transport_id(
-            &peer->ssl_ctx, (const unsigned char *)&peer->endpoint.addr,
-            sizeof(peer->endpoint.addr)) != 0) {
-        TLS_LOG_MBEDTLS_ERROR("mbedtls_ssl_set_client_transport_id", ret);
-        oc_tls_free_peer(peer, false, false, true);
+      if (tls_handle_hello_verify_required(peer)) {
         return;
       }
       continue;

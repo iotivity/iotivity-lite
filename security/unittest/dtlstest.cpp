@@ -163,6 +163,72 @@ TEST_F(TestDTLSWithServer, DTLSInactivityMonitor)
   oc_dtls_set_inactivity_timeout(timeout_default);
 }
 
+#ifndef MINGW_WINTHREAD
+
+// the server must not keep a peer for a ClientHello without a valid cookie
+TEST_F(TestDTLSWithServer, ClientHelloWithoutCookie)
+{
+  // DTLS endpoint
+  auto epOpt = oc::TestDevice::GetEndpoint(kDeviceID, SECURED, TCP);
+  ASSERT_TRUE(epOpt.has_value());
+  auto ep = std::move(*epOpt);
+
+  oc::tls::PreSharedKey psk = {
+    0xD1, 0xD0, 0xDB, 0x1F, 0x8B, 0xB2, 0x40, 0x55,
+    0x9B, 0x07, 0xB8, 0x76, 0x50, 0x7E, 0x25, 0xCF,
+  };
+  auto hint = oc::tls::AddPresharedKey(kDeviceID, psk);
+  ASSERT_TRUE(hint.has_value());
+
+  oc::tls::DTLSClient dtls{};
+  dtls.SetPresharedKey(psk, *hint);
+
+  std::atomic<bool> hello_sent{ false };
+  std::atomic<bool> proceed{ false };
+  std::atomic dtls_status{ DTLS_STATUS::DTLS_INIT };
+  std::thread dtls_thread{ [&dtls, &ep, &hello_sent, &proceed, &dtls_status] {
+    if (dtls.Connect("::1", static_cast<uint16_t>(oc_endpoint_port(&ep))) < 0) {
+      dtls_status.store(DTLS_STATUS::DTLS_ERROR);
+      hello_sent.store(true);
+      return;
+    }
+    // send only the ClientHello without a cookie
+    mbedtls_ssl_context *ssl = dtls.GetSSLContext();
+    while (ssl->state != MBEDTLS_SSL_SERVER_HELLO) {
+      if (int ret = mbedtls_ssl_handshake_step(ssl); ret != 0) {
+        dtls_status.store(DTLS_STATUS::DTLS_ERROR);
+        hello_sent.store(true);
+        return;
+      }
+    }
+    hello_sent.store(true);
+    while (!proceed.load()) {
+      std::this_thread::yield();
+    }
+    // finish the handshake with the cookie
+    dtls_status.store(dtls.Handshake() == 0 ? DTLS_STATUS::DTLS_HANDSHAKE_DONE
+                                            : DTLS_STATUS::DTLS_ERROR);
+  } };
+
+  while (!hello_sent.load()) {
+    oc::TestDevice::PoolEventsMs(10);
+  }
+  // HelloVerifyRequest has been sent and no state is kept
+  oc::TestDevice::PoolEventsMs(200);
+  EXPECT_EQ(0, oc_tls_num_peers(kDeviceID));
+
+  proceed.store(true);
+  while (dtls_status.load() == DTLS_STATUS::DTLS_INIT) {
+    oc::TestDevice::PoolEventsMs(50);
+  }
+  dtls_thread.join();
+  ASSERT_EQ(DTLS_STATUS::DTLS_HANDSHAKE_DONE, dtls_status.load());
+  oc::TestDevice::PoolEventsMs(50);
+  EXPECT_EQ(1, oc_tls_num_peers(kDeviceID));
+}
+
+#endif /* !MINGW_WINTHREAD */
+
 #endif /* MBEDTLS_NET_C && MBEDTLS_TIMING_C */
 
 #endif /* OC_SECURITY */
