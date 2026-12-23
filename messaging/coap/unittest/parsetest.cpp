@@ -33,40 +33,39 @@
 
 #include "gtest/gtest.h"
 
+#include <algorithm>
+#include <array>
 #include <cstring>
+#include <memory>
 #include <vector>
 
 using Bytes = std::vector<uint8_t>;
 
+// copy the data to a buffer of the exact size, so that a read behind the data
+// is detected by the sanitizers
+static std::unique_ptr<uint8_t[]>
+copyToExactBuffer(const Bytes &data)
+{
+  auto buf = std::make_unique<uint8_t[]>(data.empty() ? 1 : data.size());
+  std::copy(data.begin(), data.end(), buf.get());
+  return buf;
+}
+
 class TestCoapParse : public testing::Test {
 public:
-  // parse a copy of the data, so that a read behind the message is detected
-  // by the sanitizers
   static coap_status_t ParseUDP(const Bytes &data)
   {
-    auto *buf = static_cast<uint8_t *>(malloc(data.empty() ? 1 : data.size()));
-    if (!data.empty()) {
-      memcpy(buf, data.data(), data.size());
-    }
+    auto buf = copyToExactBuffer(data);
     coap_packet_t packet{};
-    coap_status_t ret =
-      coap_udp_parse_message(&packet, buf, data.size(), false);
-    free(buf);
-    return ret;
+    return coap_udp_parse_message(&packet, buf.get(), data.size(), false);
   }
 
 #ifdef OC_TCP
   static coap_status_t ParseTCP(const Bytes &data)
   {
-    auto *buf = static_cast<uint8_t *>(malloc(data.empty() ? 1 : data.size()));
-    if (!data.empty()) {
-      memcpy(buf, data.data(), data.size());
-    }
+    auto buf = copyToExactBuffer(data);
     coap_packet_t packet{};
-    coap_status_t ret =
-      coap_tcp_parse_message(&packet, buf, data.size(), false);
-    free(buf);
-    return ret;
+    return coap_tcp_parse_message(&packet, buf.get(), data.size(), false);
   }
 #endif /* OC_TCP */
 };
@@ -183,14 +182,8 @@ TEST_F(TestCoapParse, TCP_LengthHeaderSize)
 static int
 parseOSCOREOption(const Bytes &option, coap_packet_t *packet)
 {
-  auto *buf =
-    static_cast<uint8_t *>(malloc(option.empty() ? 1 : option.size()));
-  if (!option.empty()) {
-    memcpy(buf, option.data(), option.size());
-  }
-  int ret = coap_parse_oscore_option(packet, buf, option.size());
-  free(buf);
-  return ret;
+  auto buf = copyToExactBuffer(option);
+  return coap_parse_oscore_option(packet, buf.get(), option.size());
 }
 
 TEST_F(TestCoapParse, OSCOREOption)
@@ -227,8 +220,9 @@ TEST_F(TestCoapParse, OSCOREOption_FailKidContext)
 TEST_F(TestCoapParse, OSCOREInnerMessage_FailEmpty)
 {
   coap_packet_t packet{};
-  uint8_t data[1] = { 0 };
-  EXPECT_EQ(BAD_REQUEST_4_00, oscore_parse_inner_message(data, 0, &packet));
+  std::array<uint8_t, 1> data{};
+  EXPECT_EQ(BAD_REQUEST_4_00,
+            oscore_parse_inner_message(data.data(), 0, &packet));
 }
 
 class TestCoapParseWithServer : public testing::Test {
