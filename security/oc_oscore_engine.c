@@ -50,24 +50,6 @@ dump_cred(void *data)
 }
 
 static bool
-check_if_replayed_request(oc_oscore_context_t *oscore_ctx, uint64_t piv)
-{
-  if (piv == 0 && oscore_ctx->rwin[0] == 0 &&
-      oscore_ctx->rwin[OSCORE_REPLAY_WINDOW_SIZE - 1] == 0) {
-    goto fresh_request;
-  }
-  for (uint8_t i = 0; i < OSCORE_REPLAY_WINDOW_SIZE; i++) {
-    if (oscore_ctx->rwin[i] == piv) {
-      return true;
-    }
-  }
-fresh_request:
-  oscore_ctx->rwin_idx = (oscore_ctx->rwin_idx + 1) % OSCORE_REPLAY_WINDOW_SIZE;
-  oscore_ctx->rwin[oscore_ctx->rwin_idx] = piv;
-  return false;
-}
-
-static bool
 oscore_parse_and_process_inner_message(const oc_message_t *message,
                                        const coap_packet_t *oscore_pkt,
                                        bool is_mcast_server,
@@ -181,6 +163,8 @@ oscore_parse_message(oc_message_t *message)
 
   /* Use recipient key for decryption */
   const uint8_t *key = oscore_ctx->recvkey;
+  bool is_request = false;
+  uint64_t request_piv_value = 0;
   uint8_t AAD[OSCORE_AAD_MAX_LEN];
   uint8_t AAD_len = 0;
   uint8_t nonce[OSCORE_AEAD_NONCE_LEN] = { 0 };
@@ -188,10 +172,11 @@ oscore_parse_message(oc_message_t *message)
   if (oscore_pkt.piv_len > 0) {
     /* If message is request */
     if (oscore_pkt.code >= OC_GET && oscore_pkt.code <= OC_FETCH) {
-      /* Check if this is a repeat request and discard */
-      uint64_t piv = 0;
-      oscore_read_piv(oscore_pkt.piv, oscore_pkt.piv_len, &piv);
-      if (check_if_replayed_request(oscore_ctx, piv)) {
+      /* Check if this is a repeat request and discard, the replay window is
+       * updated after the request is verified */
+      oscore_read_piv(oscore_pkt.piv, oscore_pkt.piv_len, &request_piv_value);
+      is_request = true;
+      if (oc_oscore_replay_window_check(oscore_ctx, request_piv_value)) {
         oscore_send_error(&oscore_pkt, UNAUTHORIZED_4_01, &message->endpoint);
         return false;
       }
@@ -265,6 +250,9 @@ oscore_parse_message(oc_message_t *message)
   }
 
   OC_DBG("### successfully decrypted OSCORE payload ###");
+  if (is_request) {
+    oc_oscore_replay_window_update(oscore_ctx, request_piv_value);
+  }
 
   /* Adjust payload length to size after decryption (i.e. exclude the tag)
    */
