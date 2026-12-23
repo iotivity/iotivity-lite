@@ -747,26 +747,20 @@ ssl_send(void *ctx, const unsigned char *buf, size_t len)
 }
 
 /*
- * Handle MBEDTLS_ERR_SSL_HELLO_VERIFY_REQUIRED. The HelloVerifyRequest has been
- * sent. The server does not keep any state before the client has proved its
- * address by a valid cookie (RFC 6347, section 4.2.1), so the peer is freed.
- * The cookies are stateless, the next ClientHello with a valid cookie creates
- * a new peer.
- *
- * Returns true if the peer has been freed.
+ * Handle MBEDTLS_ERR_SSL_HELLO_VERIFY_REQUIRED, which is returned only by a
+ * server (a client handles the HelloVerifyRequest in mbedtls). The
+ * HelloVerifyRequest has been sent. The server does not keep any state before
+ * the client has proved its address by a valid cookie (RFC 6347, section
+ * 4.2.1), so the peer is freed. The cookies are stateless, the next ClientHello
+ * with a valid cookie creates a new peer.
  */
-static bool
+static void
 tls_handle_hello_verify_required(oc_tls_peer_t *peer)
 {
-  if (peer->role == MBEDTLS_SSL_IS_SERVER) {
-    OC_DBG("oc_tls: HelloVerifyRequest sent, freeing peer(%p)", (void *)peer);
-    // the peer was not connected, so the device is not reset and the
-    // session end is not reported
-    oc_tls_free_peer(peer, false, true, false);
-    return true;
-  }
-  mbedtls_ssl_session_reset(&peer->ssl_ctx);
-  return false;
+  OC_DBG("oc_tls: HelloVerifyRequest sent, freeing peer(%p)", (void *)peer);
+  // the peer was not connected, so the device is not reset and the session
+  // end is not reported
+  oc_tls_free_peer(peer, false, true, false);
 }
 
 static void
@@ -781,8 +775,8 @@ check_retry_timers(void)
     }
     oc_tls_peer_t *next = peer->next;
     int ret = mbedtls_ssl_handshake(&peer->ssl_ctx);
-    if (ret == MBEDTLS_ERR_SSL_HELLO_VERIFY_REQUIRED &&
-        tls_handle_hello_verify_required(peer)) {
+    if (ret == MBEDTLS_ERR_SSL_HELLO_VERIFY_REQUIRED) {
+      tls_handle_hello_verify_required(peer);
       peer = next;
       continue;
     }
@@ -2939,10 +2933,8 @@ tls_handshake_step(oc_tls_peer_t *peer)
   do {
     int ret = mbedtls_ssl_handshake_step(&peer->ssl_ctx);
     if (ret == MBEDTLS_ERR_SSL_HELLO_VERIFY_REQUIRED) {
-      if (tls_handle_hello_verify_required(peer)) {
-        return;
-      }
-      continue;
+      tls_handle_hello_verify_required(peer);
+      return;
     }
     if (ret < 0) {
       if (ret == MBEDTLS_ERR_SSL_WANT_READ ||

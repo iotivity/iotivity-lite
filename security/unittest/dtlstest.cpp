@@ -336,47 +336,6 @@ TEST_F(TestDTLSWithServer, RetryHandshakeWithClientHelloWithoutCookie)
   EXPECT_EQ(nullptr, oc_tls_get_peer(&ep));
 }
 
-// mbedTLS handles the HelloVerifyRequest on the client side internally, the
-// role of a server peer is changed to check that a client peer is not freed
-// but its session is reset
-TEST_F(TestDTLSWithServer, HelloVerifyRequiredForClientPeer)
-{
-  auto hello = ClientHelloWithoutCookie();
-  ASSERT_FALSE(hello.empty());
-
-  oc_endpoint_t ep = ClientEndpoint(40002);
-  oc_tls_peer_t *peer =
-    oc_tls_add_or_get_peer(&ep, MBEDTLS_SSL_IS_SERVER, nullptr);
-  ASSERT_NE(nullptr, peer);
-  peer->role = MBEDTLS_SSL_IS_CLIENT;
-  oc_message_t *msg = EncryptedMessage(ep, hello);
-  ASSERT_NE(nullptr, msg);
-  ASSERT_EQ(OC_PROCESS_ERR_OK,
-            oc_process_post(&oc_tls_handler,
-                            oc_event_to_oc_process_event(UDP_TO_TLS_EVENT),
-                            msg));
-  oc::TestDevice::PoolEventsMs(50);
-  // the session has been reset and the peer waits for the next message
-  ASSERT_EQ(peer, oc_tls_get_peer(&ep));
-  EXPECT_NE(MBEDTLS_SSL_HANDSHAKE_OVER, peer->ssl_ctx.state);
-  EXPECT_EQ(nullptr, oc_list_head(peer->recv_q));
-
-  // the retried handshake of the client peer fails with the same ClientHello
-  // (the reset has removed the transport ID of the client)
-  ASSERT_EQ(0, mbedtls_ssl_set_client_transport_id(
-                 &peer->ssl_ctx,
-                 reinterpret_cast<const unsigned char *>(&peer->endpoint.addr),
-                 sizeof(peer->endpoint.addr)));
-  msg = EncryptedMessage(ep, hello);
-  ASSERT_NE(nullptr, msg);
-  oc_list_add(peer->recv_q, msg);
-  oc_etimer_stop(&peer->timer.fin_timer);
-  ASSERT_EQ(OC_PROCESS_ERR_OK,
-            oc_process_post(&oc_tls_handler, OC_PROCESS_EVENT_TIMER, nullptr));
-  oc::TestDevice::PoolEventsMs(50);
-  EXPECT_EQ(nullptr, oc_tls_get_peer(&ep));
-}
-
 #ifndef OC_DYNAMIC_ALLOCATION
 
 static bool
