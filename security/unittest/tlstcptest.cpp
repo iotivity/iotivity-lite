@@ -22,6 +22,7 @@
 
 #include "api/oc_endpoint_internal.h"
 #include "messaging/coap/signal_internal.h"
+#include "oc_buffer.h"
 #include "port/oc_log_internal.h"
 #include "security/oc_pstat_internal.h"
 #include "security/oc_tls_internal.h"
@@ -59,17 +60,33 @@ public:
   }
 };
 
-// several CoAP messages in one TLS record are processed one by one
-TEST_F(TestTLSTCPWithServer, PipelinedMessages)
+namespace {
+
+bool
+retryIO(int ret)
+{
+  if (ret == MBEDTLS_ERR_SSL_WANT_READ || ret == MBEDTLS_ERR_SSL_WANT_WRITE) {
+    oc::TestDevice::PoolEventsMs(10);
+    return true;
+  }
+  return false;
+}
+
+// connect the client running in this thread to the server: with static
+// allocation mbedtls uses a global memory buffer that cannot be shared by
+// threads
+void
+connectClient(oc::tls::DTLSClient &tls,
+              std::chrono::steady_clock::time_point deadline)
 {
 #ifdef OC_IPV4
   // IPv6 loopback is not available in all environments
   unsigned flags = SECURED | TCP | IPV4;
-  std::string host = "127.0.0.1";
-#else  /* !OC_IPV4 */
+  std::string host = "127.0.0.1"; // NOSONAR(cpp:S1313) loopback
+#else                             /* !OC_IPV4 */
   unsigned flags = SECURED | TCP | IPV6;
-  std::string host = "::1";
-#endif /* OC_IPV4 */
+  std::string host = "::1"; // NOSONAR(cpp:S1313) loopback
+#endif                            /* OC_IPV4 */
   // the number of TLS peers can be limited (OC_MAX_TLS_PEERS), so the peers
   // of the previous tests must be closed
   oc_tls_close_peers(nullptr, nullptr);
@@ -86,29 +103,54 @@ TEST_F(TestTLSTCPWithServer, PipelinedMessages)
   };
   auto hint = oc::tls::AddPresharedKey(kDeviceID, psk);
   ASSERT_TRUE(hint.has_value());
-
-  oc::tls::DTLSClient tls{ /*stream*/ true };
   tls.SetPresharedKey(psk, *hint);
 
-  // the client runs in this thread: with static allocation mbedtls uses a
-  // global memory buffer that cannot be shared by threads
   ASSERT_LE(0, tls.Connect(host, static_cast<uint16_t>(oc_endpoint_port(&ep))));
   ASSERT_EQ(0, mbedtls_net_set_nonblock(tls.GetNetContext()));
   mbedtls_ssl_set_bio(tls.GetSSLContext(), tls.GetNetContext(),
                       mbedtls_net_send, mbedtls_net_recv, nullptr);
-  auto retry = [](int ret) {
-    if (ret == MBEDTLS_ERR_SSL_WANT_READ || ret == MBEDTLS_ERR_SSL_WANT_WRITE) {
-      oc::TestDevice::PoolEventsMs(10);
-      return true;
-    }
-    return false;
-  };
-  auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
   int ret;
   do {
     ret = mbedtls_ssl_handshake(tls.GetSSLContext());
-  } while (retry(ret) && std::chrono::steady_clock::now() < deadline);
+  } while (retryIO(ret) && std::chrono::steady_clock::now() < deadline);
   ASSERT_EQ(0, ret) << "handshake failed";
+}
+
+// read the expected data from the server
+void
+expectReceived(oc::tls::DTLSClient &tls, const std::vector<uint8_t> &expected,
+               std::chrono::steady_clock::time_point deadline)
+{
+  std::vector<uint8_t> received{};
+  std::array<uint8_t, 64> buf{};
+  while (received.size() < expected.size() &&
+         std::chrono::steady_clock::now() < deadline) {
+    int ret = mbedtls_ssl_read(tls.GetSSLContext(), buf.data(), buf.size());
+    if (retryIO(ret)) {
+      continue;
+    }
+    ASSERT_LT(0, ret) << "read failed";
+    received.insert(received.end(), buf.begin(), buf.begin() + ret);
+  }
+  EXPECT_EQ(expected, received);
+}
+
+int
+captureSend(void *ctx, const unsigned char *buf, size_t len)
+{
+  auto *captured = static_cast<std::vector<uint8_t> *>(ctx);
+  captured->insert(captured->end(), buf, buf + len);
+  return static_cast<int>(len);
+}
+
+} // namespace
+
+// several CoAP messages in one TLS record are processed one by one
+TEST_F(TestTLSTCPWithServer, PipelinedMessages)
+{
+  auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+  oc::tls::DTLSClient tls{ /*stream*/ true };
+  ASSERT_NO_FATAL_FAILURE(connectClient(tls, deadline));
 
   // empty 7.02 Ping signal messages in one write; static builds have only a
   // few message buffers for both the requests and the responses
@@ -119,26 +161,99 @@ TEST_F(TestTLSTCPWithServer, PipelinedMessages)
     pings.insert(pings.end(), { 0x00, PING_7_02 });
     pongs.insert(pongs.end(), { 0x00, PONG_7_03 });
   }
+  int ret;
   do {
     ret = mbedtls_ssl_write(tls.GetSSLContext(), pings.data(), pings.size());
-  } while (retry(ret) && std::chrono::steady_clock::now() < deadline);
+  } while (retryIO(ret) && std::chrono::steady_clock::now() < deadline);
   ASSERT_EQ(static_cast<int>(pings.size()), ret) << "write failed";
 
   // expect a 7.03 Pong signal message for each Ping
-  std::vector<uint8_t> received{};
-  std::array<uint8_t, 64> buf{};
-  while (received.size() < pongs.size() &&
-         std::chrono::steady_clock::now() < deadline) {
-    ret = mbedtls_ssl_read(tls.GetSSLContext(), buf.data(), buf.size());
-    if (retry(ret)) {
+  expectReceived(tls, pongs, deadline);
+}
+
+// several TLS records in one TCP segment are processed one by one
+TEST_F(TestTLSTCPWithServer, PipelinedRecords)
+{
+  auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+  oc::tls::DTLSClient tls{ /*stream*/ true };
+  ASSERT_NO_FATAL_FAILURE(connectClient(tls, deadline));
+
+  // encrypt each empty 7.02 Ping signal message to its own TLS record and send
+  // the records together
+  constexpr size_t kCount = 2;
+  std::vector<uint8_t> records{};
+  std::vector<uint8_t> pongs{};
+  mbedtls_ssl_set_bio(tls.GetSSLContext(), &records, captureSend, nullptr,
+                      nullptr);
+  for (size_t i = 0; i < kCount; ++i) {
+    std::array<uint8_t, 2> ping{ 0x00, PING_7_02 };
+    ASSERT_EQ(static_cast<int>(ping.size()),
+              mbedtls_ssl_write(tls.GetSSLContext(), ping.data(), ping.size()));
+    pongs.insert(pongs.end(), { 0x00, PONG_7_03 });
+  }
+  mbedtls_ssl_set_bio(tls.GetSSLContext(), tls.GetNetContext(),
+                      mbedtls_net_send, mbedtls_net_recv, nullptr);
+  size_t sent = 0;
+  while (sent < records.size() && std::chrono::steady_clock::now() < deadline) {
+    int ret = mbedtls_net_send(tls.GetNetContext(), records.data() + sent,
+                               records.size() - sent);
+    if (retryIO(ret)) {
       continue;
     }
-    ASSERT_LT(0, ret) << "read failed";
-    received.insert(received.end(), buf.begin(), buf.begin() + ret);
+    ASSERT_LT(0, ret) << "send failed";
+    sent += static_cast<size_t>(ret);
   }
+  ASSERT_EQ(records.size(), sent);
 
-  EXPECT_EQ(pongs, received);
+  // expect a 7.03 Pong signal message for each Ping
+  expectReceived(tls, pongs, deadline);
 }
+
+#ifndef OC_DYNAMIC_ALLOCATION
+
+// a received TLS record waits until a buffer for the decrypted message is
+// released
+TEST_F(TestTLSTCPWithServer, ReadAfterBufferReleased)
+{
+  auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+  oc::tls::DTLSClient tls{ /*stream*/ true };
+  ASSERT_NO_FATAL_FAILURE(connectClient(tls, deadline));
+  std::array<uint8_t, 2> ping{ 0x00, PING_7_02 };
+  auto sendPing = [&tls, &ping, deadline]() {
+    int ret;
+    do {
+      ret = mbedtls_ssl_write(tls.GetSSLContext(), ping.data(), ping.size());
+    } while (retryIO(ret) && std::chrono::steady_clock::now() < deadline);
+    ASSERT_EQ(static_cast<int>(ping.size()), ret) << "write failed";
+  };
+  // after a message is processed, the peer has no buffer for the next one
+  ASSERT_NO_FATAL_FAILURE(sendPing());
+  ASSERT_NO_FATAL_FAILURE(expectReceived(tls, { 0x00, PONG_7_03 }, deadline));
+
+  // keep a single incoming buffer free: it is used to receive the TLS record,
+  // no buffer is left for the decrypted message
+  std::vector<oc_message_t *> held{};
+  for (oc_message_t *msg = oc_allocate_message(); msg != nullptr;
+       msg = oc_allocate_message()) {
+    held.push_back(msg);
+  }
+  ASSERT_FALSE(held.empty());
+  oc_message_unref(held.back());
+  held.pop_back();
+
+  ASSERT_NO_FATAL_FAILURE(sendPing());
+  oc::TestDevice::PoolEventsMs(100);
+
+  for (oc_message_t *msg : held) {
+    oc_message_unref(msg);
+  }
+  held.clear();
+
+  // expect a 7.03 Pong signal message
+  expectReceived(tls, { 0x00, PONG_7_03 }, deadline);
+}
+
+#endif /* !OC_DYNAMIC_ALLOCATION */
 
 #endif /* MBEDTLS_NET_C && MBEDTLS_TIMING_C && !__MINGW32__ */
 

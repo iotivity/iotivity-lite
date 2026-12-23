@@ -2856,9 +2856,19 @@ tls_tcp_retry_read(void *data)
            : OC_EVENT_CONTINUE;
 }
 
+/* Check if received data of the peer wait to be read: decrypted data, data
+ * in the input buffer of mbedtls or data not yet passed to mbedtls. */
+static bool
+tls_tcp_has_pending_data(const oc_tls_peer_t *peer)
+{
+  return mbedtls_ssl_get_bytes_avail(&peer->ssl_ctx) > 0 ||
+         mbedtls_ssl_check_pending(&peer->ssl_ctx) != 0 ||
+         oc_list_length(peer->recv_q) > 0;
+}
+
 /* Allocate the buffer for the next message. If no buffer is available, the
- * read is retried later: the socket does not signal the decrypted data that
- * was already received, and an immediate retry would spin until a buffer is
+ * read is retried later: the socket does not signal the data that were
+ * already received, and an immediate retry would spin until a buffer is
  * released. */
 static bool
 tls_tcp_allocate_or_schedule_read(oc_tls_peer_t *peer)
@@ -2866,7 +2876,7 @@ tls_tcp_allocate_or_schedule_read(oc_tls_peer_t *peer)
   if (tls_tcp_allocate_recv_message(peer)) {
     return true;
   }
-  if (mbedtls_ssl_get_bytes_avail(&peer->ssl_ctx) > 0 &&
+  if (tls_tcp_has_pending_data(peer) &&
       !oc_ri_has_timed_event_callback(peer, tls_tcp_retry_read, false)) {
     OC_DBG("oc_tls_tcp: no buffer for the decrypted data, read later");
     oc_ri_add_timed_event_callback_ticks(peer, tls_tcp_retry_read,
@@ -2950,9 +2960,9 @@ tls_read_application_data_tcp(oc_tls_peer_t *peer)
         oc_message_unref(peer->processed_recv_message);
       }
       peer->processed_recv_message = NULL;
-      // the decrypted record can contain the next message, the socket does
-      // not signal it again
-      if (mbedtls_ssl_get_bytes_avail(&peer->ssl_ctx) == 0 ||
+      // the received data can contain the next message, the socket does not
+      // signal it again
+      if (!tls_tcp_has_pending_data(peer) ||
           !tls_tcp_allocate_or_schedule_read(peer)) {
         return;
       }
