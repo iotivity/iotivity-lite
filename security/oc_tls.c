@@ -2833,10 +2833,26 @@ tls_tcp_allocate_recv_message(oc_tls_peer_t *peer)
   return true;
 }
 
+/* Allocate the buffer for the next message. If no buffer is available, the
+ * read is scheduled again: the queued messages release their buffers first,
+ * the socket does not signal the decrypted data that was already received. */
+static bool
+tls_tcp_allocate_or_schedule_read(oc_tls_peer_t *peer)
+{
+  if (tls_tcp_allocate_recv_message(peer)) {
+    return true;
+  }
+  if (mbedtls_ssl_get_bytes_avail(&peer->ssl_ctx) > 0) {
+    OC_DBG("oc_tls_tcp: no buffer for the decrypted data, read later");
+    oc_tls_handler_schedule_read(peer);
+  }
+  return false;
+}
+
 static void
 tls_read_application_data_tcp(oc_tls_peer_t *peer)
 {
-  if (!tls_tcp_allocate_recv_message(peer)) {
+  if (!tls_tcp_allocate_or_schedule_read(peer)) {
     return;
   }
   while (peer->processed_recv_message != NULL) {
@@ -2906,7 +2922,7 @@ tls_read_application_data_tcp(oc_tls_peer_t *peer)
       // the decrypted record can contain the next message, the socket does
       // not signal it again
       if (mbedtls_ssl_get_bytes_avail(&peer->ssl_ctx) == 0 ||
-          !tls_tcp_allocate_recv_message(peer)) {
+          !tls_tcp_allocate_or_schedule_read(peer)) {
         return;
       }
     }

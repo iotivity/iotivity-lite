@@ -245,7 +245,11 @@ TEST_F(TCPMessage, ValidateMessage)
 #endif /* OC_OSCORE */
 #endif /* OC_SECURITY */
 
-  ValidateMessage(false, false, { 1, 2, 3, 4 });
+  // the declared message (3 bytes of options and payload) is longer than the
+  // data
+  ValidateMessage(false, false, { 0x31, 2, 3, 4 });
+  // the data after the declared message are ignored
+  ValidateMessage(true, false, { 0x00, 0x01, 0x00, 0x01 });
 
   coap_packet_t packet = {};
   coap_tcp_init_message(&packet, COAP_GET);

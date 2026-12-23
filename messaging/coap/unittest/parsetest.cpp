@@ -45,7 +45,9 @@ public:
   static coap_status_t ParseUDP(const Bytes &data)
   {
     auto *buf = static_cast<uint8_t *>(malloc(data.empty() ? 1 : data.size()));
-    memcpy(buf, data.data(), data.size());
+    if (!data.empty()) {
+      memcpy(buf, data.data(), data.size());
+    }
     coap_packet_t packet{};
     coap_status_t ret =
       coap_udp_parse_message(&packet, buf, data.size(), false);
@@ -57,7 +59,9 @@ public:
   static coap_status_t ParseTCP(const Bytes &data)
   {
     auto *buf = static_cast<uint8_t *>(malloc(data.empty() ? 1 : data.size()));
-    memcpy(buf, data.data(), data.size());
+    if (!data.empty()) {
+      memcpy(buf, data.data(), data.size());
+    }
     coap_packet_t packet{};
     coap_status_t ret =
       coap_tcp_parse_message(&packet, buf, data.size(), false);
@@ -154,11 +158,13 @@ TEST_F(TestCoapParse, TCP_FailDeclaredLength)
             ParseTCP({ 0xf0, 0xff, 0xff, 0xff, 0xff, 0x01, 0xff, 'a' }));
 }
 
-TEST_F(TestCoapParse, TCP_FailDataAfterMessage)
+TEST_F(TestCoapParse, TCP_IgnoreDataAfterMessage)
 {
-  // the data must contain only the declared message
-  EXPECT_EQ(BAD_REQUEST_4_00, ParseTCP({ 0x00, 0x01, 0xd0 }));
-  EXPECT_EQ(BAD_REQUEST_4_00, ParseTCP({ 0x00, 0x01, 0x00, 0x01 }));
+  // only the declared message is parsed, the data after it are ignored
+  EXPECT_EQ(COAP_NO_ERROR, ParseTCP({ 0x00, 0x01, 0xd0 }));
+  EXPECT_EQ(COAP_NO_ERROR, ParseTCP({ 0x00, 0x01, 0x00, 0x01 }));
+  // an invalid option after the declared message is not parsed
+  EXPECT_EQ(COAP_NO_ERROR, ParseTCP({ 0x00, 0x01, 0xf0 }));
 }
 
 TEST_F(TestCoapParse, TCP_LengthHeaderSize)
@@ -179,7 +185,9 @@ parseOSCOREOption(const Bytes &option, coap_packet_t *packet)
 {
   auto *buf =
     static_cast<uint8_t *>(malloc(option.empty() ? 1 : option.size()));
-  memcpy(buf, option.data(), option.size());
+  if (!option.empty()) {
+    memcpy(buf, option.data(), option.size());
+  }
   int ret = coap_parse_oscore_option(packet, buf, option.size());
   free(buf);
   return ret;

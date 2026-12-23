@@ -1619,10 +1619,16 @@ coap_tcp_parse_message(coap_packet_t *packet, uint8_t *data, size_t data_len,
   }
   size_t header_len = COAP_TCP_DEFAULT_HEADER_LEN + num_extended_length_bytes;
   size_t frame_len = header_len + packet->token_len + message_length;
-  if (data_len != frame_len) {
-    COAP_WRN("message size(%zu) differs from its declared size(%zu)", data_len,
-             frame_len);
+  if (data_len < frame_len) {
+    COAP_WRN("message size(%zu) is smaller than its declared size(%zu)",
+             data_len, frame_len);
     return BAD_REQUEST_4_00;
+  }
+  if (data_len > frame_len) {
+    // some transports read more than one message into the buffer, only the
+    // declared message is parsed
+    COAP_WRN("ignoring %zu bytes after the message", data_len - frame_len);
+    data_len = frame_len;
   }
   packet->code = packet->buffer[1 + num_extended_length_bytes];
 

@@ -110,17 +110,25 @@ TEST_F(TestTLSTCPWithServer, PipelinedMessages)
   } while (retry(ret) && std::chrono::steady_clock::now() < deadline);
   ASSERT_EQ(0, ret) << "handshake failed";
 
-  // two empty 7.02 Ping signal messages in one write
-  std::array<uint8_t, 4> pings = { 0x00, PING_7_02, 0x00, PING_7_02 };
+  // empty 7.02 Ping signal messages in one write; static builds have only a
+  // few message buffers for both the requests and the responses
+  constexpr size_t kCount = 2;
+  std::vector<uint8_t> pings{};
+  std::vector<uint8_t> pongs{};
+  for (size_t i = 0; i < kCount; ++i) {
+    pings.insert(pings.end(), { 0x00, PING_7_02 });
+    pongs.insert(pongs.end(), { 0x00, PONG_7_03 });
+  }
   do {
     ret = mbedtls_ssl_write(tls.GetSSLContext(), pings.data(), pings.size());
   } while (retry(ret) && std::chrono::steady_clock::now() < deadline);
   ASSERT_EQ(static_cast<int>(pings.size()), ret) << "write failed";
 
-  // expect two 7.03 Pong signal messages
+  // expect a 7.03 Pong signal message for each Ping
   std::vector<uint8_t> received{};
   std::array<uint8_t, 64> buf{};
-  while (received.size() < 4 && std::chrono::steady_clock::now() < deadline) {
+  while (received.size() < pongs.size() &&
+         std::chrono::steady_clock::now() < deadline) {
     ret = mbedtls_ssl_read(tls.GetSSLContext(), buf.data(), buf.size());
     if (retry(ret)) {
       continue;
@@ -129,7 +137,6 @@ TEST_F(TestTLSTCPWithServer, PipelinedMessages)
     received.insert(received.end(), buf.begin(), buf.begin() + ret);
   }
 
-  std::vector<uint8_t> pongs = { 0x00, PONG_7_03, 0x00, PONG_7_03 };
   EXPECT_EQ(pongs, received);
 }
 

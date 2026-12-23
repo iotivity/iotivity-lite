@@ -445,7 +445,7 @@ oscore_parse_inner_message(uint8_t *data, size_t data_len,
 }
 
 /* Return the length of the CoAP header including the token, or 0 if the
- * message is shorter or (for TCP) its size differs from the declared size */
+ * message is shorter than the header or (for TCP) its declared size */
 static size_t
 oscore_get_header_length(const oc_message_t *msg, size_t *frame_len)
 {
@@ -470,7 +470,8 @@ oscore_get_header_length(const oc_message_t *msg, size_t *frame_len)
     }
     header_len = COAP_TCP_DEFAULT_HEADER_LEN + num_extended_length_bytes;
     len = header_len + token_len + message_length;
-    if (msg->length != len) {
+    // data after the declared message are not part of it
+    if (msg->length < len) {
       return 0;
     }
   }
