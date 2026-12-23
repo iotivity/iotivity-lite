@@ -249,6 +249,23 @@ log_free_session(oc_endpoint_t *endpoint, int sock)
 
 #endif /* OC_DBG_IS_ENABLED */
 
+static void
+tcp_set_send_timeout(int sock, oc_clock_time_t ticks)
+{
+  struct timeval tv = {
+    .tv_sec = (time_t)(ticks / OC_CLOCK_SECOND),
+    .tv_usec =
+      (suseconds_t)((ticks % OC_CLOCK_SECOND) * 1000000 / OC_CLOCK_SECOND),
+  };
+  if (tv.tv_sec == 0 && tv.tv_usec == 0) {
+    // zero means no timeout
+    tv.tv_usec = 1;
+  }
+  if (setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv)) != 0) {
+    OC_WRN("failed to set send timeout of TCP session: %d", (int)errno);
+  }
+}
+
 static tcp_session_t *
 add_new_session_locked(int sock, ip_context_t *dev, oc_endpoint_t *endpoint,
                        uint32_t session_id, tcp_csm_state_t state)
@@ -284,11 +301,8 @@ add_new_session_locked(int sock, ip_context_t *dev, oc_endpoint_t *endpoint,
   session->recv_start = 0;
 
   // a peer that does not read must not block the network thread forever
-  struct timeval send_timeout = { .tv_sec = OC_TCP_SEND_TIMEOUT, .tv_usec = 0 };
-  if (setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, &send_timeout,
-                 sizeof(send_timeout)) != 0) {
-    OC_WRN("failed to set send timeout of TCP session: %d", (int)errno);
-  }
+  tcp_set_send_timeout(sock,
+                       (oc_clock_time_t)OC_TCP_SEND_TIMEOUT * OC_CLOCK_SECOND);
 
   oc_list_add(g_session_list, session);
 
@@ -1047,31 +1061,52 @@ oc_tcp_session_state(uint32_t session_id)
 static int
 tcp_send_message(int sockfd, const oc_message_t *message)
 {
+  // SO_SNDTIMEO limits a single send, the whole message has one deadline
+  const oc_clock_time_t timeout =
+    (oc_clock_time_t)OC_TCP_SEND_TIMEOUT * OC_CLOCK_SECOND;
+  const oc_clock_time_t deadline = oc_clock_time_monotonic() + timeout;
+  bool timeout_changed = false;
+  int error = 0;
   size_t bytes_sent = 0;
-  do {
-    const void *data = message->data + bytes_sent;
-    size_t data_length = message->length - bytes_sent;
-    ssize_t send_len = send(sockfd, data, data_length, MSG_NOSIGNAL);
+  while (bytes_sent < message->length) {
+    if (bytes_sent > 0) {
+      oc_clock_time_t now = oc_clock_time_monotonic();
+      if (now >= deadline) {
+        error = ETIMEDOUT;
+        break;
+      }
+      tcp_set_send_timeout(sockfd, deadline - now);
+      timeout_changed = true;
+    }
+    ssize_t send_len = send(sockfd, message->data + bytes_sent,
+                            message->length - bytes_sent, MSG_NOSIGNAL);
     if (send_len < 0) {
       if (errno == EINTR) {
         continue;
       }
-      OC_WRN("send() returned errno %d", (int)errno);
-      if (bytes_sent > 0) {
-        // a part of the message was sent, the stream cannot be used anymore;
-        // the session is closed by the network thread
-        OC_ERR("message sent partially(%zu of %zu bytes), closing the stream",
-               bytes_sent, message->length);
-        shutdown(sockfd, SHUT_RDWR);
-      }
-      return -1;
+      error = errno;
+      break;
     }
     // overflow check for coverity scan
     assert(bytes_sent <= SIZE_MAX - (size_t)send_len &&
            "Integer overflow detected");
     bytes_sent += (size_t)send_len;
-  } while (bytes_sent < message->length);
+  }
+  if (timeout_changed) {
+    tcp_set_send_timeout(sockfd, timeout);
+  }
 
+  if (error != 0) {
+    OC_WRN("send() failed with error %d", error);
+    if (bytes_sent > 0) {
+      // a part of the message was sent, the stream cannot be used anymore;
+      // the session is closed by the network thread
+      OC_ERR("message sent partially(%zu of %zu bytes), closing the stream",
+             bytes_sent, message->length);
+      shutdown(sockfd, SHUT_RDWR);
+    }
+    return -1;
+  }
   OC_TRACE("Sent %zu bytes", bytes_sent);
   assert(bytes_sent <= INT_MAX);
   return (int)bytes_sent;
@@ -1403,6 +1438,11 @@ tcp_check_receive_timeouts(oc_clock_time_t now_mt)
     (oc_clock_time_t)OC_TCP_RECEIVE_TIMEOUT * OC_CLOCK_SECOND;
   oc_clock_time_t expires_in = 0;
   pthread_mutex_lock(&g_mutex);
+  // the mutex could be held by a blocking send, refresh the time sample
+  oc_clock_time_t now_locked = oc_clock_time_monotonic();
+  if (now_locked > now_mt) {
+    now_mt = now_locked;
+  }
   tcp_session_t *session = (tcp_session_t *)oc_list_head(g_session_list);
   while (session != NULL) {
     tcp_session_t *next = session->next;
