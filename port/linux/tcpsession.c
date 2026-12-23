@@ -1111,14 +1111,17 @@ tcp_send_message(int sockfd, const oc_message_t *message)
   bool timeout_changed = false;
   int error = 0;
   size_t bytes_sent = 0;
+  bool first_send = true;
   while (bytes_sent < message->length) {
     ssize_t send_len;
-    if (bytes_sent > 0) {
+    if (!first_send) {
+      // a retry or the rest of the message, keep the deadline
       timeout_changed = true;
       send_len = tcp_send_until(sockfd, message->data + bytes_sent,
                                 message->length - bytes_sent, deadline);
     } else {
       send_len = send(sockfd, message->data, message->length, MSG_NOSIGNAL);
+      first_send = false;
     }
     if (send_len < 0) {
       if (errno == EINTR) {
