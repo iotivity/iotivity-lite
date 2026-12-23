@@ -1419,8 +1419,12 @@ oc_discovery_process_payload(const uint8_t *payload, size_t len,
           if (oc_string_len(*anchor) > OC_SCHEME_OCF_LEN &&
               memcmp(oc_string(*anchor), OC_SCHEME_OCF, OC_SCHEME_OCF_LEN) ==
                 0) {
-            oc_str_to_uuid_v1(oc_string(*anchor) + OC_SCHEME_OCF_LEN,
-                              oc_string_len(*anchor) - OC_SCHEME_OCF_LEN, &di);
+            if (oc_str_to_uuid_v1(oc_string(*anchor) + OC_SCHEME_OCF_LEN,
+                                  oc_string_len(*anchor) - OC_SCHEME_OCF_LEN,
+                                  &di) < 0) {
+              // do not use a partially parsed device ID
+              memset(&di, 0, sizeof(di));
+            }
           }
         } else if (oc_string_len(link->name) == 4 &&
                    memcmp(oc_string(link->name), "href", 4) == 0) {

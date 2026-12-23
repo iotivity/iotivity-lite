@@ -511,6 +511,35 @@ TEST_F(TestRepDecodeJson, DecodeNested)
   json = oc::GetVector<uint8_t>(nested(1000), true);
   EXPECT_EQ(CborErrorNestingTooDeep,
             oc_rep_parse_json(json.data(), json.size(), &result));
+
+  // an array is a level of nesting regardless of the type of its items
+  auto nestedArray = [](size_t depth, const std::string &array) {
+    std::string json{};
+    for (size_t i = 0; i < depth; ++i) {
+      json += R"({"a":)";
+    }
+    json += array;
+    json += std::string(depth, '}');
+    return json;
+  };
+  for (const char *array : { "[]", "[1]", "[true]", R"(["x"])", R"([{}])" }) {
+    // the objects and the array are at the limit
+    size_t objects = OC_REP_MAX_NESTING_DEPTH - 1;
+    if (std::string(array) == R"([{}])") {
+      --objects;
+    }
+    json = oc::GetVector<uint8_t>(nestedArray(objects, array), true);
+    oc_rep_parse_result_t ok{};
+    ASSERT_EQ(CborNoError, oc_rep_parse_json(json.data(), json.size(), &ok))
+      << array;
+    if (ok.type == OC_REP_PARSE_RESULT_REP) {
+      oc_free_rep(ok.rep);
+    }
+    json = oc::GetVector<uint8_t>(nestedArray(objects + 1, array), true);
+    EXPECT_EQ(CborErrorNestingTooDeep,
+              oc_rep_parse_json(json.data(), json.size(), &result))
+      << array;
+  }
 }
 
 TEST_F(TestRepDecodeJson, DecodeMultipleRootValues_Fail)

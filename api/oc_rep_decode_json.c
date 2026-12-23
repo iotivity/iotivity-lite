@@ -443,10 +443,6 @@ json_parse_array_object(rep_data_t *data, const char *start, size_t len,
                         size_t array_size)
 {
   (void)array_size;
-  if (data->depth >= OC_REP_MAX_NESTING_DEPTH) {
-    data->err = CborErrorNestingTooDeep;
-    return false;
-  }
   jsmn_parser_t parser;
   jsmn_init(&parser);
   rep_data_t obj_data = {
@@ -481,6 +477,11 @@ typedef bool (*json_array_value_parser_t)(rep_data_t *data, const char *start,
 static bool
 json_parse_array(rep_data_t *data, const char *start, size_t len)
 {
+  // the array is a level of nesting regardless of the type of its items
+  if (data->depth >= OC_REP_MAX_NESTING_DEPTH) {
+    data->err = CborErrorNestingTooDeep;
+    return false;
+  }
   array_scan_data_t array_scan_data = {
     .type = OC_REP_UNKNOWN_TYPE,
     .size = 0,

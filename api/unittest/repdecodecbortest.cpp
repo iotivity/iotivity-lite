@@ -198,7 +198,27 @@ TEST_F(TestRepDecodeCbor, DecodeNested)
   EXPECT_EQ(CborErrorNestingTooDeep,
             parseCbor(nestedObjects(OC_REP_MAX_NESTING_DEPTH + 1), &result));
   EXPECT_EQ(CborErrorNestingTooDeep, parseCbor(nestedObjects(1000), &result));
+  // an object of an array is another level of nesting:
+  // nestedArrays(n) has 2 * n + 1 containers
+  static_assert(OC_REP_MAX_NESTING_DEPTH % 2 == 0);
+  EXPECT_EQ(CborNoError,
+            parseCbor(nestedArrays(OC_REP_MAX_NESTING_DEPTH / 2 - 1), &result));
+  EXPECT_EQ(CborErrorNestingTooDeep,
+            parseCbor(nestedArrays(OC_REP_MAX_NESTING_DEPTH / 2), &result));
   EXPECT_EQ(CborErrorNestingTooDeep, parseCbor(nestedArrays(1000), &result));
+}
+
+TEST_F(TestRepDecodeCbor, DecodeNestedInArray)
+{
+  // {"a": [1, [[ ... [1] ... ]]]}: the items of an array are counted with the
+  // nesting limit
+  std::vector<uint8_t> data{ 0xa1, 0x61, 'a', 0x82, 0x01 };
+  for (int i = 0; i < 1000; ++i) {
+    data.push_back(0x81);
+  }
+  data.push_back(0x01);
+  oc_rep_parse_result_t result{};
+  EXPECT_EQ(CborErrorNestingTooDeep, parseCbor(data, &result));
 }
 
 #ifdef OC_DYNAMIC_ALLOCATION

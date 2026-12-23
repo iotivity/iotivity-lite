@@ -115,7 +115,8 @@ TEST_F(TestDiscoveryPayload, Anchor)
 TEST_F(TestDiscoveryPayload, ShortAnchor)
 {
   oc_uuid_t empty{};
-  for (const char *anchor : { "", "o", "ocf:/", "ocf://", "ocf://1" }) {
+  for (const char *anchor :
+       { "", "o", "ocf:/", "ocf://", "ocf://1", "ocf://1234" }) {
     auto res = Process(EncodeLink(anchor));
     EXPECT_EQ(1, res.count) << anchor;
     EXPECT_EQ(anchor, res.anchor);
