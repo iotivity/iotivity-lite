@@ -109,6 +109,21 @@ oscore_check_request_piv(const oc_oscore_context_t *oscore_ctx,
   return true;
 }
 
+/* A request must contain kid and Partial IV, the Partial IV is checked against
+ * the replay window. An error response is sent if the request is invalid. */
+static bool
+oscore_check_request_ids(const coap_packet_t *oscore_pkt,
+                         const oc_endpoint_t *endpoint)
+{
+  if (oscore_pkt->code > OC_FETCH ||
+      (oscore_pkt->kid_len > 0 && oscore_pkt->piv_len > 0)) {
+    return true;
+  }
+  OC_ERR("***OSCORE protected request lacks kid or Partial IV***");
+  oscore_send_error(oscore_pkt, BAD_OPTION_4_02, endpoint);
+  return false;
+}
+
 static bool
 oscore_parse_message(oc_message_t *message)
 {
@@ -138,12 +153,7 @@ oscore_parse_message(oc_message_t *message)
   oc_oscore_context_t *oscore_ctx = NULL;
   const uint8_t *request_piv = NULL;
   uint8_t request_piv_len = 0;
-  /* A request must contain kid and Partial IV, the Partial IV is checked
-   * against the replay window */
-  if (oscore_pkt.code <= OC_FETCH &&
-      (oscore_pkt.kid_len == 0 || oscore_pkt.piv_len == 0)) {
-    OC_ERR("***OSCORE protected request lacks kid or Partial IV***");
-    oscore_send_error(&oscore_pkt, BAD_OPTION_4_02, &message->endpoint);
+  if (!oscore_check_request_ids(&oscore_pkt, &message->endpoint)) {
     return false;
   }
 

@@ -1483,6 +1483,34 @@ tcp_session_has_pending_data(const tcp_session_t *session)
               MSG_PEEK | MSG_DONTWAIT) > 0;
 }
 
+/* Close the session if its message is not received in time. Returns the time
+ * until the session should be checked again, 0 if the session is not receiving
+ * or was closed. */
+static oc_clock_time_t
+tcp_session_check_receive_timeout_locked(tcp_session_t *session,
+                                         oc_clock_time_t now_mt,
+                                         oc_clock_time_t timeout)
+{
+  if (session->recv_message == NULL) {
+    return 0;
+  }
+  // the receive could start after now_mt was taken by another thread
+  oc_clock_time_t elapsed =
+    now_mt > session->recv_start ? now_mt - session->recv_start : 0;
+  if (elapsed < timeout) {
+    return timeout - elapsed;
+  }
+  if (tcp_session_has_pending_data(session)) {
+    // the data were received while the network thread waited for the mutex,
+    // they are read in the next round, check the session again soon (about
+    // 1 ms, at least one tick) in case the socket is not watched in that round
+    return (OC_CLOCK_SECOND + 999) / 1000;
+  }
+  OC_WRN("receive of TCP message timed out(fd=%d)", session->sock);
+  free_session_locked(session, true);
+  return 0;
+}
+
 oc_clock_time_t
 tcp_check_receive_timeouts(oc_clock_time_t now_mt)
 {
@@ -1498,24 +1526,11 @@ tcp_check_receive_timeouts(oc_clock_time_t now_mt)
   tcp_session_t *session = (tcp_session_t *)oc_list_head(g_session_list);
   while (session != NULL) {
     tcp_session_t *next = session->next;
-    if (session->recv_message != NULL) {
-      // the receive could start after now_mt was taken by another thread
-      oc_clock_time_t elapsed =
-        now_mt > session->recv_start ? now_mt - session->recv_start : 0;
-      if (elapsed < timeout) {
-        if (expires_in == 0 || timeout - elapsed < expires_in) {
-          expires_in = timeout - elapsed;
-        }
-      } else if (!tcp_session_has_pending_data(session)) {
-        OC_WRN("receive of TCP message timed out(fd=%d)", session->sock);
-        free_session_locked(session, true);
-      } else {
-        // the data were received while the network thread waited for the
-        // mutex, they are read in the next round, check the session again
-        // soon in case the socket is not watched in that round
-        // about 1 ms, at least one tick
-        expires_in = (OC_CLOCK_SECOND + 999) / 1000;
-      }
+    oc_clock_time_t session_expires_in =
+      tcp_session_check_receive_timeout_locked(session, now_mt, timeout);
+    if (session_expires_in > 0 &&
+        (expires_in == 0 || session_expires_in < expires_in)) {
+      expires_in = session_expires_in;
     }
     session = next;
   }
