@@ -1506,9 +1506,12 @@ tcp_check_receive_timeouts(oc_clock_time_t now_mt)
       } else if (!tcp_session_has_pending_data(session)) {
         OC_WRN("receive of TCP message timed out(fd=%d)", session->sock);
         free_session_locked(session, true);
+      } else {
+        // the data were received while the network thread waited for the
+        // mutex, they are read in the next round, check the session again
+        // soon in case the socket is not watched in that round
+        expires_in = 1;
       }
-      // else the data were received while the network thread waited for the
-      // mutex, they are read in the next round
     }
     session = next;
   }
