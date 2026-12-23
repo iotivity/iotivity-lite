@@ -2871,6 +2871,11 @@ tls_tcp_allocate_or_schedule_read(oc_tls_peer_t *peer)
     OC_DBG("oc_tls_tcp: no buffer for the decrypted data, read later");
     oc_ri_add_timed_event_callback_ticks(peer, tls_tcp_retry_read,
                                          OC_TLS_TCP_RETRY_READ_TICKS);
+    if (!oc_ri_has_timed_event_callback(peer, tls_tcp_retry_read, false)) {
+      // no free timed callback, retry right away so that the data are not
+      // stranded
+      oc_tls_handler_schedule_read(peer);
+    }
   }
   return false;
 }
