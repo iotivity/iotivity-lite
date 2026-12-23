@@ -113,6 +113,7 @@ TEST_F(TestTransactionsWithServer, BlockwiseRequestFromOtherPeer)
   EXPECT_EQ(nullptr, oc_blockwise_find_request_buffer_by_mid(mid, &other));
   const coap_transaction_t *transaction =
     coap_get_transaction_by_mid(mid, &peer);
+  ASSERT_NE(nullptr, transaction);
 
   // ACK 4.13 Request Entity Too Large without a token from the other peer
   std::vector<uint8_t> data = { 0x60, 0x8d, static_cast<uint8_t>(mid >> 8),
