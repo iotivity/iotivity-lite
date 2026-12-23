@@ -88,43 +88,25 @@ oscore_parse_and_process_inner_message(const oc_message_t *message,
   return true;
 }
 
-/* Find the OSCORE context of the message by kid for requests or by token for
- * responses. An error response is sent if no context is found. */
-static oc_oscore_context_t *
-oscore_find_context(const coap_packet_t *oscore_pkt,
-                    const oc_endpoint_t *endpoint, const uint8_t **request_piv,
-                    uint8_t *request_piv_len)
+/* Check that the request is not a replay, the replay window is updated after
+ * the request is verified. Compose AAD using received piv and
+ * context->recvid. */
+static bool
+oscore_check_request_piv(const oc_oscore_context_t *oscore_ctx,
+                         const coap_packet_t *oscore_pkt,
+                         const oc_endpoint_t *endpoint, uint64_t *piv,
+                         uint8_t *AAD, uint8_t *AAD_len)
 {
-  oc_oscore_context_t *oscore_ctx = NULL;
-  /* If OSCORE packet contains kid... */
-  if (oscore_pkt->kid_len > 0) {
-    /* Search for OSCORE context by kid */
-    OC_DBG("--- got kid from incoming message");
-    OC_LOGbytes(oscore_pkt->kid, oscore_pkt->kid_len);
-    OC_DBG("### searching for OSCORE context by kid ###");
-    oscore_ctx = oc_oscore_find_context_by_kid(
-      oscore_ctx, endpoint->device, oscore_pkt->kid, oscore_pkt->kid_len);
-  } else {
-    if (oscore_pkt->code <= OC_FETCH) {
-      /* OSCORE message is request and lacks kid, return error */
-      OC_ERR("***OSCORE protected request lacks kid param***");
-      oscore_send_error(oscore_pkt, BAD_OPTION_4_02, endpoint);
-      return NULL;
-    }
-
-    /* If message is response */
-    /* Search for OSCORE context by token */
-    OC_DBG("### searching for OSCORE context by token ###");
-    oscore_ctx = oc_oscore_find_context_by_token_mid(
-      endpoint->device, oscore_pkt->token, oscore_pkt->token_len,
-      oscore_pkt->mid, request_piv, request_piv_len, endpoint->flags & TCP);
-  }
-
-  if (oscore_ctx == NULL) {
-    OC_ERR("***could not find matching OSCORE context***");
+  oscore_read_piv(oscore_pkt->piv, oscore_pkt->piv_len, piv);
+  if (oc_oscore_replay_window_check(oscore_ctx, *piv)) {
     oscore_send_error(oscore_pkt, UNAUTHORIZED_4_01, endpoint);
+    return false;
   }
-  return oscore_ctx;
+  oc_oscore_compose_AAD(oscore_ctx->recvid, oscore_ctx->recvid_len,
+                        oscore_pkt->piv, oscore_pkt->piv_len, AAD, AAD_len);
+  OC_DBG("---composed AAD using received Partial IV and Recipient ID");
+  OC_LOGbytes(AAD, *AAD_len);
+  return true;
 }
 
 static bool
@@ -153,11 +135,37 @@ oscore_parse_message(oc_message_t *message)
     return false;
   }
 
+  oc_oscore_context_t *oscore_ctx = NULL;
   const uint8_t *request_piv = NULL;
   uint8_t request_piv_len = 0;
-  oc_oscore_context_t *oscore_ctx = oscore_find_context(
-    &oscore_pkt, &message->endpoint, &request_piv, &request_piv_len);
-  if (oscore_ctx == NULL) {
+  /* If OSCORE packet contains kid... */
+  if (oscore_pkt.kid_len > 0) {
+    /* Search for OSCORE context by kid */
+    OC_DBG("--- got kid from incoming message");
+    OC_LOGbytes(oscore_pkt.kid, oscore_pkt.kid_len);
+    OC_DBG("### searching for OSCORE context by kid ###");
+    oscore_ctx = oc_oscore_find_context_by_kid(
+      oscore_ctx, message->endpoint.device, oscore_pkt.kid, oscore_pkt.kid_len);
+  } else {
+    if (oscore_pkt.code <= OC_FETCH) {
+      /* OSCORE message is request and lacks kid, return error */
+      OC_ERR("***OSCORE protected request lacks kid param***");
+      oscore_send_error(&oscore_pkt, BAD_OPTION_4_02, &message->endpoint);
+      return false;
+    }
+
+    /* If message is response */
+    /* Search for OSCORE context by token */
+    OC_DBG("### searching for OSCORE context by token ###");
+    oscore_ctx = oc_oscore_find_context_by_token_mid(
+      message->endpoint.device, oscore_pkt.token, oscore_pkt.token_len,
+      oscore_pkt.mid, &request_piv, &request_piv_len,
+      message->endpoint.flags & TCP);
+  }
+
+  if (!oscore_ctx) {
+    OC_ERR("***could not find matching OSCORE context***");
+    oscore_send_error(&oscore_pkt, UNAUTHORIZED_4_01, &message->endpoint);
     return false;
   }
 
@@ -185,20 +193,11 @@ oscore_parse_message(oc_message_t *message)
   if (oscore_pkt.piv_len > 0) {
     /* If message is request */
     if (oscore_pkt.code >= OC_GET && oscore_pkt.code <= OC_FETCH) {
-      /* Check if this is a repeat request and discard, the replay window is
-       * updated after the request is verified */
-      oscore_read_piv(oscore_pkt.piv, oscore_pkt.piv_len, &request_piv_value);
       is_request = true;
-      if (oc_oscore_replay_window_check(oscore_ctx, request_piv_value)) {
-        oscore_send_error(&oscore_pkt, UNAUTHORIZED_4_01, &message->endpoint);
+      if (!oscore_check_request_piv(oscore_ctx, &oscore_pkt, &message->endpoint,
+                                    &request_piv_value, AAD, &AAD_len)) {
         return false;
       }
-
-      /* Compose AAD using received piv and context->recvid */
-      oc_oscore_compose_AAD(oscore_ctx->recvid, oscore_ctx->recvid_len,
-                            oscore_pkt.piv, oscore_pkt.piv_len, AAD, &AAD_len);
-      OC_DBG("---composed AAD using received Partial IV and Recipient ID");
-      OC_LOGbytes(AAD, AAD_len);
     }
 
     /* Copy received piv into oc_message_t->endpoint */
