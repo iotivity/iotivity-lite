@@ -34,6 +34,7 @@
 
 #include "gtest/gtest.h"
 
+#include <array>
 #include <string>
 #include <vector>
 
@@ -60,6 +61,27 @@ TEST_F(TestTransactionsWithServer, GetByMid)
 
   coap_clear_transaction(t);
   EXPECT_EQ(nullptr, coap_get_transaction_by_mid(mid, &ep1));
+}
+
+TEST_F(TestTransactionsWithServer, GetByToken)
+{
+  oc_endpoint_t ep1 = oc::endpoint::FromString("coap://[::1]:42");
+  oc_endpoint_t ep2 = oc::endpoint::FromString("coap://[::1]:43");
+  std::array<uint8_t, 4> token{ 1, 2, 3, 4 };
+  coap_transaction_t *t =
+    coap_new_transaction(coap_get_mid(), token.data(), token.size(), &ep1);
+  ASSERT_NE(nullptr, t);
+
+  EXPECT_EQ(t, coap_get_transaction_by_token(token.data(), token.size(), &ep1));
+  // different peer
+  EXPECT_EQ(nullptr,
+            coap_get_transaction_by_token(token.data(), token.size(), &ep2));
+  // different token
+  std::array<uint8_t, 4> other{ 1, 2, 3, 5 };
+  EXPECT_EQ(nullptr,
+            coap_get_transaction_by_token(other.data(), other.size(), &ep1));
+
+  coap_clear_transaction(t);
 }
 
 #if defined(OC_CLIENT) && defined(OC_BLOCK_WISE)

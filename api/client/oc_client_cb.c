@@ -154,8 +154,7 @@ typedef struct
 static bool
 client_cb_is_multicast(const oc_client_cb_t *client_cb)
 {
-  if (client_cb->multicast ||
-      (client_cb->endpoint.flags & (DISCOVERY | MULTICAST)) != 0) {
+  if (client_cb->multicast) {
     return true;
   }
   if ((client_cb->endpoint.flags & IPV6) != 0) {

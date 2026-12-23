@@ -193,6 +193,13 @@ TEST_F(TestClientCB, FindByTokenAndEndpoint)
   EXPECT_EQ(cb3, oc_client_cb_find_by_token_and_endpoint(cb3->token,
                                                          cb3->token_len, &ep4));
 #endif /* OC_IPV4 */
+
+  // unicast discovery
+  oc_client_cb_t *cb4 = allocDummyClientCB("/oic/res", &ep1);
+  ASSERT_NE(nullptr, cb4);
+  cb4->discovery = true;
+  EXPECT_EQ(nullptr, oc_client_cb_find_by_token_and_endpoint(
+                       cb4->token, cb4->token_len, &ep2));
 }
 
 TEST_F(TestClientCB, FindByMid)

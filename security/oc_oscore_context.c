@@ -86,7 +86,7 @@ oc_oscore_find_context_by_token_mid(const oc_endpoint_t *endpoint,
 #endif /* OC_CLIENT */
     /* Search transactions by token and mid */
     const coap_transaction_t *t =
-      coap_get_transaction_by_token(token, token_len);
+      coap_get_transaction_by_token(token, token_len, endpoint);
     if (!t) {
       if ((endpoint->flags & TCP) == 0) {
         t = coap_get_transaction_by_mid(mid, endpoint);
