@@ -196,6 +196,18 @@ json_parse_primitive(rep_data_t *data, const char *str, size_t len)
 static bool json_parse_token(const jsmntok_t *token, const char *js,
                              void *data);
 
+/* Every member of an object must have a string key and a valid value. */
+static bool
+json_object_members_are_valid(const oc_rep_t *rep)
+{
+  for (; rep != NULL; rep = rep->next) {
+    if (oc_string(rep->name) == NULL || rep->type == OC_REP_UNKNOWN_TYPE) {
+      return false;
+    }
+  }
+  return true;
+}
+
 static bool
 json_parse_object(rep_data_t *data, const char *start, size_t len)
 {
@@ -222,10 +234,7 @@ json_parse_object(rep_data_t *data, const char *start, size_t len)
       obj_data.err != CborNoError ? obj_data.err : CborErrorUnexpectedEOF;
     return false;
   }
-  if (obj_data.root.rep != NULL &&
-      // must have a string key and a valid value
-      (oc_string(obj_data.root.rep->name) == NULL ||
-       obj_data.root.rep->type == OC_REP_UNKNOWN_TYPE)) {
+  if (!json_object_members_are_valid(obj_data.root.rep)) {
     oc_free_rep(obj_data.root.rep);
     data->err = CborErrorIllegalType;
     return false;
@@ -567,7 +576,11 @@ oc_rep_parse_json(const uint8_t *json, size_t json_len,
   int r =
     jsmn_parse(&parser, (const char *)json, json_len, json_parse_token, &data);
   // exactly one root value is allowed
-  if (r != 1 || data.root.rep == NULL) {
+  if (r != 1 || data.root.rep == NULL ||
+      data.root.rep->type == OC_REP_UNKNOWN_TYPE) {
+    if (r == 1 && data.root.rep != NULL && data.err == CborNoError) {
+      data.err = CborErrorIllegalType;
+    }
     oc_free_rep(data.root.rep);
     if (data.err != CborNoError) {
       return data.err;

@@ -131,6 +131,35 @@ TEST_F(TestRepDecodeJson, Decode_InvalidPrimitive)
   ASSERT_NE(CborNoError, parseJsonToRep("falsee", &result));
 }
 
+static int
+parseRawJson(const std::string &json)
+{
+  auto data = oc::GetVector<uint8_t>(json, true);
+  oc_rep_parse_result_t result{};
+  int err = oc_rep_parse_json(data.data(), data.size(), &result);
+  if (err == CborNoError && result.type == OC_REP_PARSE_RESULT_REP) {
+    oc_free_rep(result.rep);
+  }
+  return err;
+}
+
+TEST_F(TestRepDecodeJson, DecodeObject_InvalidMembers)
+{
+  // a member without a value
+  EXPECT_NE(CborNoError, parseRawJson(R"({"a": 1, "b"})"));
+  EXPECT_NE(CborNoError, parseRawJson(R"({"x": {"a": 1, "b"}})"));
+  // a member without a key
+  EXPECT_NE(CborNoError, parseRawJson(R"({"x": 1, {"a": 1}})"));
+  EXPECT_NE(CborNoError, parseRawJson(R"({"x": {"y": 1, {"a": 1}}})"));
+  EXPECT_NE(CborNoError, parseRawJson(R"({"x": 1, [1, 2]})"));
+  EXPECT_NE(CborNoError, parseRawJson(R"({"x": {"y": 1, [1, 2]}})"));
+  // a root that is not an object or an array
+  EXPECT_NE(CborNoError, parseRawJson(R"("abc")"));
+  // valid objects
+  EXPECT_EQ(CborNoError, parseRawJson(R"({"a": 1, "b": 2})"));
+  EXPECT_EQ(CborNoError, parseRawJson(R"({"x": {"a": 1, "b": [1, 2]}})"));
+}
+
 TEST_F(TestRepDecodeJson, DecodeString)
 {
   auto jsonRep = parseJson(R"("Hello World")");

@@ -95,7 +95,8 @@ rep_parse_object_array(CborValue *array, size_t array_len, oc_rep_t *rep,
 static CborError
 rep_array_value_type_check(const oc_rep_t *rep, oc_rep_value_type_t type)
 {
-  if ((rep->type & type) != type) {
+  // all items of the array must have the type of the array items
+  if ((oc_rep_value_type_t)(rep->type & ~OC_REP_ARRAY) != type) {
     return CborErrorIllegalType;
   }
   return CborNoError;

@@ -166,6 +166,31 @@ TEST_F(TestRepDecodeCbor, DecodeArray_InvalidLength)
             parseCbor({ 0xa1, 0x61, 'a', 0x83, 0x01, 0x02 }, &result));
 }
 
+TEST_F(TestRepDecodeCbor, DecodeArray_MixedTypes)
+{
+  oc_rep_parse_result_t result{};
+  // {"a": [true, 1]}
+  EXPECT_NE(CborNoError,
+            parseCbor({ 0xa1, 0x61, 'a', 0x82, 0xf5, 0x01 }, &result));
+  // {"a": [1, [2]]}
+  EXPECT_NE(CborNoError,
+            parseCbor({ 0xa1, 0x61, 'a', 0x82, 0x01, 0x81, 0x02 }, &result));
+  // {"a": ["b", 5]}
+  EXPECT_NE(CborNoError,
+            parseCbor({ 0xa1, 0x61, 'a', 0x82, 0x61, 'b', 0x05 }, &result));
+  // {"a": ["b", h'01']}
+  EXPECT_NE(
+    CborNoError,
+    parseCbor({ 0xa1, 0x61, 'a', 0x82, 0x61, 'b', 0x41, 0x01 }, &result));
+  // {"a": [1.5, 1]}
+  EXPECT_NE(
+    CborNoError,
+    parseCbor({ 0xa1, 0x61, 'a', 0x82, 0xf9, 0x3e, 0x00, 0x01 }, &result));
+  // {"a": [1, 2]} is valid
+  EXPECT_EQ(CborNoError,
+            parseCbor({ 0xa1, 0x61, 'a', 0x82, 0x01, 0x02 }, &result));
+}
+
 static std::vector<uint8_t>
 nestedObjects(size_t depth)
 {
