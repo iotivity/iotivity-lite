@@ -654,11 +654,12 @@ oc_tls_is_cert_otm_supported(size_t device)
 }
 #endif /* OC_PKI */
 
-static void
+static bool
 oc_tls_handler_schedule_read(oc_tls_peer_t *peer)
 {
-  oc_process_post(&oc_tls_handler,
-                  oc_event_to_oc_process_event(TLS_READ_DECRYPTED_DATA), peer);
+  return oc_process_post(&oc_tls_handler,
+                         oc_event_to_oc_process_event(TLS_READ_DECRYPTED_DATA),
+                         peer) == OC_PROCESS_ERR_OK;
 }
 
 #ifdef OC_CLIENT
@@ -1814,6 +1815,56 @@ tls_verify_certificate(void *opq, mbedtls_x509_crt *crt, int depth,
   return ret;
 }
 
+/* Check if the trustca entry is the root of the peer's chain and if its cred
+ * entry has the peer's UUID or the wildcard subject *. */
+static bool
+tls_trustca_authorizes_peer(const oc_x509_cacrt_t *ca_cert, size_t device,
+                            const mbedtls_x509_crt *root_crt,
+                            const oc_uuid_t *peer_uuid)
+{
+  if (ca_cert->device != device ||
+      ca_cert->cred->credusage != OC_CREDUSAGE_TRUSTCA) {
+    return false;
+  }
+  if (root_crt->raw.len != ca_cert->cert->raw.len ||
+      memcmp(root_crt->raw.p, ca_cert->cert->raw.p, root_crt->raw.len) != 0) {
+    OC_DBG("trustca mismatch, check next known trustca");
+    return false;
+  }
+  OC_DBG("found matching trustca; check if trustca's cred entry has a "
+         "UUID matching with the peer's UUID, or *");
+#if OC_DBG_IS_ENABLED
+  // GCOVR_EXCL_START
+  if (ca_cert->cred->subjectuuid.id[0] != '*') {
+    char ca_uuid[OC_UUID_LEN] = { 0 };
+    oc_uuid_to_str(&ca_cert->cred->subjectuuid, ca_uuid,
+                   OC_ARRAY_SIZE(ca_uuid));
+    OC_DBG("trustca cred UUID is %s", ca_uuid);
+  } else {
+    OC_DBG("trustca cred UUID is the wildcard *");
+  }
+  // GCOVR_EXCL_STOP
+#endif /* OC_DBG_IS_ENABLED */
+  if (memcmp(ca_cert->cred->subjectuuid.id, peer_uuid->id,
+             OC_ARRAY_SIZE(peer_uuid->id)) == 0) {
+    OC_DBG("trustca cred entry has subjectuuid that matches with the "
+           "peer's UUID -> authorization successful");
+    return true;
+  }
+  oc_uuid_t wildcard_sub;
+  memset(&wildcard_sub, 0, sizeof(oc_uuid_t));
+  wildcard_sub.id[0] = '*';
+  if (memcmp(ca_cert->cred->subjectuuid.id, wildcard_sub.id,
+             OC_ARRAY_SIZE(wildcard_sub.id)) == 0) {
+    OC_DBG("trustca cred entry bears the wildcard subject * -> "
+           "authorization successful");
+    return true;
+  }
+  OC_DBG("trustca cred's UUID does not match with with peer's UUID "
+         "or the wildcard subject *; checking next known trustca");
+  return false;
+}
+
 static int
 verify_manufacturer_or_identity_certificate(oc_tls_peer_t *peer,
                                             const mbedtls_x509_crt *crt,
@@ -1825,7 +1876,8 @@ verify_manufacturer_or_identity_certificate(oc_tls_peer_t *peer,
      * Find a trusted root that matches the peer's root and store it
      * in the peer. This is queried after validating the end-entity
      * certificate to authorize the peer per the OCF Specification. */
-    oc_x509_crt_t *id_cert = get_identity_cert_for_session(&peer->ssl_conf);
+    const oc_x509_crt_t *id_cert =
+      get_identity_cert_for_session(&peer->ssl_conf);
     const oc_sec_pstat_t *ps = oc_sec_get_pstat(peer->endpoint.device);
     if (oc_certs_validate_non_end_entity_cert(crt, true, ps->s == OC_DOS_RFOTM,
                                               depth, flags) < 0) {
@@ -1890,10 +1942,6 @@ verify_manufacturer_or_identity_certificate(oc_tls_peer_t *peer,
 
     if (id_cert && id_cert->cred->credusage != OC_CREDUSAGE_MFG_CERT) {
       OC_DBG("checking if peer is authorized to connect with us");
-      oc_uuid_t wildcard_sub;
-      memset(&wildcard_sub, 0, sizeof(oc_uuid_t));
-      wildcard_sub.id[0] = '*';
-
       /* Get a handle to the peer's root certificate */
       if (root_crt == NULL) {
         OC_DBG("could not find peer's root certificate");
@@ -1904,49 +1952,10 @@ verify_manufacturer_or_identity_certificate(oc_tls_peer_t *peer,
         "looking for a matching trustca entry currently tracked by oc_tls");
       const oc_x509_cacrt_t *ca_cert =
         (oc_x509_cacrt_t *)oc_list_head(g_ca_certs);
-      for (; ca_cert != NULL; ca_cert = ca_cert->next) {
-        if (ca_cert->device != id_cert->device ||
-            ca_cert->cred->credusage != OC_CREDUSAGE_TRUSTCA) {
-          continue;
-        }
-        if (root_crt->raw.len == ca_cert->cert->raw.len &&
-            memcmp(root_crt->raw.p, ca_cert->cert->raw.p, root_crt->raw.len) ==
-              0) {
-        } else {
-          OC_DBG("trustca mismatch, check next known trustca");
-          continue;
-        }
-        OC_DBG("found matching trustca; check if trustca's cred entry has a "
-               "UUID matching with the peer's UUID, or *");
-#if OC_DBG_IS_ENABLED
-        // GCOVR_EXCL_START
-        if (ca_cert->cred->subjectuuid.id[0] != '*') {
-          char ca_uuid[OC_UUID_LEN] = { 0 };
-          oc_uuid_to_str(&ca_cert->cred->subjectuuid, ca_uuid,
-                         OC_ARRAY_SIZE(ca_uuid));
-          OC_DBG("trustca cred UUID is %s", ca_uuid);
-        } else {
-          OC_DBG("trustca cred UUID is the wildcard *");
-        }
-        // GCOVR_EXCL_STOP
-#endif /* OC_DBG_IS_ENABLED */
-        if (memcmp(ca_cert->cred->subjectuuid.id, peer->uuid.id,
-                   OC_ARRAY_SIZE(peer->uuid.id)) != 0) {
-          if (memcmp(ca_cert->cred->subjectuuid.id, wildcard_sub.id,
-                     OC_ARRAY_SIZE(wildcard_sub.id)) != 0) {
-            OC_DBG("trustca cred's UUID does not match with with peer's UUID "
-                   "or the wildcard subject *; checking next known trustca");
-            continue;
-          } else {
-            OC_DBG("trustca cred entry bears the wildcard subject * -> "
-                   "authorization successful");
-            break;
-          }
-        } else {
-          OC_DBG("trustca cred entry has subjectuuid that matches with the "
-                 "peer's UUID -> authorization successful");
-          break;
-        }
+      while (ca_cert != NULL &&
+             !tls_trustca_authorizes_peer(ca_cert, id_cert->device, root_crt,
+                                          &peer->uuid)) {
+        ca_cert = ca_cert->next;
       }
 
       if (!ca_cert) {
@@ -3067,6 +3076,7 @@ static void
 oc_tls_recv_message(oc_message_t *message)
 {
   oc_tls_peer_t *peer = NULL;
+  bool created = false;
 #ifdef OC_TCP
   if ((message->endpoint.flags & (TCP | ACCEPTED)) == TCP) {
     /*
@@ -3097,6 +3107,7 @@ oc_tls_recv_message(oc_message_t *message)
   } else
 #endif /* OC_TCP */
   {
+    created = oc_tls_get_peer(&message->endpoint) == NULL;
     peer =
       oc_tls_add_or_get_peer(&message->endpoint, MBEDTLS_SSL_IS_SERVER, NULL);
   }
@@ -3124,7 +3135,12 @@ oc_tls_recv_message(oc_message_t *message)
 
   oc_list_add(peer->recv_q, message);
   peer->timestamp = oc_clock_time_monotonic();
-  oc_tls_handler_schedule_read(peer);
+  if (!oc_tls_handler_schedule_read(peer) && created) {
+    // the new peer would be kept without a handshake until the inactivity
+    // timeout, the message is freed with the peer
+    OC_ERR("oc_tls: cannot schedule read, freeing new peer(%p)", (void *)peer);
+    oc_tls_free_peer(peer, false, true, false);
+  }
 }
 
 static void

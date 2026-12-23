@@ -104,7 +104,7 @@ TEST_F(TestDTLSWithServer, DTLSInactivityMonitor)
   oc_clock_time_t timeout_default = oc_dtls_inactivity_timeout();
   oc_dtls_set_inactivity_timeout(OC_CLOCK_SECOND);
 
-  // DTLS endpoint
+  // secured UDP endpoint (TCP endpoints are excluded)
   auto epOpt = oc::TestDevice::GetEndpoint(kDeviceID, SECURED, TCP);
   ASSERT_TRUE(epOpt.has_value());
   auto ep = std::move(*epOpt);
@@ -165,10 +165,26 @@ TEST_F(TestDTLSWithServer, DTLSInactivityMonitor)
 
 #ifndef MINGW_WINTHREAD
 
+// connect and send only the ClientHello without a cookie
+static bool
+SendClientHelloWithoutCookie(oc::tls::DTLSClient &dtls, uint16_t port)
+{
+  if (dtls.Connect("::1", port) < 0) {
+    return false;
+  }
+  mbedtls_ssl_context *ssl = dtls.GetSSLContext();
+  while (ssl->state != MBEDTLS_SSL_SERVER_HELLO) {
+    if (mbedtls_ssl_handshake_step(ssl) != 0) {
+      return false;
+    }
+  }
+  return true;
+}
+
 // the server must not keep a peer for a ClientHello without a valid cookie
 TEST_F(TestDTLSWithServer, ClientHelloWithoutCookie)
 {
-  // DTLS endpoint
+  // secured UDP endpoint (TCP endpoints are excluded)
   auto epOpt = oc::TestDevice::GetEndpoint(kDeviceID, SECURED, TCP);
   ASSERT_TRUE(epOpt.has_value());
   auto ep = std::move(*epOpt);
@@ -187,21 +203,15 @@ TEST_F(TestDTLSWithServer, ClientHelloWithoutCookie)
   std::atomic<bool> proceed{ false };
   std::atomic dtls_status{ DTLS_STATUS::DTLS_INIT };
   std::thread dtls_thread{ [&dtls, &ep, &hello_sent, &proceed, &dtls_status] {
-    if (dtls.Connect("::1", static_cast<uint16_t>(oc_endpoint_port(&ep))) < 0) {
+    bool sent = SendClientHelloWithoutCookie(
+      dtls, static_cast<uint16_t>(oc_endpoint_port(&ep)));
+    if (!sent) {
       dtls_status.store(DTLS_STATUS::DTLS_ERROR);
-      hello_sent.store(true);
-      return;
-    }
-    // send only the ClientHello without a cookie
-    mbedtls_ssl_context *ssl = dtls.GetSSLContext();
-    while (ssl->state != MBEDTLS_SSL_SERVER_HELLO) {
-      if (int ret = mbedtls_ssl_handshake_step(ssl); ret != 0) {
-        dtls_status.store(DTLS_STATUS::DTLS_ERROR);
-        hello_sent.store(true);
-        return;
-      }
     }
     hello_sent.store(true);
+    if (!sent) {
+      return;
+    }
     while (!proceed.load()) {
       std::this_thread::yield();
     }

@@ -201,7 +201,8 @@ TEST_F(TestTLSVerifyCertificate, AuthorizeByTrustAnchorSubject)
                  device_kp.private_key.data(), device_kp.private_key_size));
   oc_tls_resolve_new_identity_certs();
 
-  oc_endpoint_t ep = oc::endpoint::FromString("coaps://[ff02::43]:1338");
+  oc_endpoint_t ep =
+    oc::endpoint::FromString("coaps://[ff02::43]:1338"); // NOSONAR
   oc_tls_peer_t *peer =
     oc_tls_add_or_get_peer(&ep, MBEDTLS_SSL_IS_SERVER, nullptr);
   ASSERT_NE(nullptr, peer);
@@ -210,8 +211,8 @@ TEST_F(TestTLSVerifyCertificate, AuthorizeByTrustAnchorSubject)
     IdentityCertificate(allowed, peer_kp, owner_name, owner_kp);
   auto other_cert = IdentityCertificate("cccccccc-cccc-cccc-cccc-cccccccccccc",
                                         peer_kp, owner_name, owner_kp);
-  auto mfg_cert = IdentityCertificate("dddddddd-dddd-dddd-dddd-dddddddddddd",
-                                      peer_kp, mfg_name, mfg_kp);
+  // the subject matches the owner trust anchor, but the root does not
+  auto mfg_cert = IdentityCertificate(allowed, peer_kp, mfg_name, mfg_kp);
   std::vector<std::vector<unsigned char>> roots = { mfg_root, owner_root };
 
   // a manufacturer certificate is not authorized by the owner trust anchor
