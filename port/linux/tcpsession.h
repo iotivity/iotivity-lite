@@ -120,6 +120,23 @@ void tcp_session_handle_signal(void);
  */
 void tcp_session_shutdown(const ip_context_t *dev);
 
+#ifndef OC_TCP_RECEIVE_TIMEOUT
+/// timeout in seconds of receiving a started message from a TCP session
+#define OC_TCP_RECEIVE_TIMEOUT (10)
+#endif /* OC_TCP_RECEIVE_TIMEOUT */
+
+/**
+ * @brief Deallocate sessions that did not finish receiving of a started message
+ * in time. Get the nearest timeout of a session that is receiving a message.
+ *
+ * @param now_mt current monotonic time
+ * @return 0 no session is receiving a message
+ * @return >0 the nearest timeout of a session that is receiving a message
+ *
+ * @note thread-safe
+ */
+oc_clock_time_t tcp_check_receive_timeouts(oc_clock_time_t now_mt);
+
 #ifdef OC_HAS_FEATURE_TCP_ASYNC_CONNECT
 
 /**

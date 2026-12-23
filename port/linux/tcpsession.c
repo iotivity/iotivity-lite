@@ -66,6 +66,8 @@ typedef struct tcp_session_t
   oc_message_t *recv_message; ///< partially received message
   size_t recv_total_length;   ///< total length of the received message, 0 if
                               ///< the header has not been received yet
+  oc_clock_time_t recv_start; ///< monotonic time when receiving of the
+                              ///< message started
 } tcp_session_t;
 
 #define OC_TCP_TLS_HEADER_SIZE (5)
@@ -279,6 +281,7 @@ add_new_session_locked(int sock, ip_context_t *dev, oc_endpoint_t *endpoint,
   session->notify_session_end = true;
   session->recv_message = NULL;
   session->recv_total_length = 0;
+  session->recv_start = 0;
 
   // a peer that does not read must not block the network thread forever
   struct timeval send_timeout = { .tv_sec = OC_TCP_SEND_TIMEOUT, .tv_usec = 0 };
@@ -514,6 +517,7 @@ tcp_session_receive_message_locked(tcp_session_t *session,
     recv_message->length = 0;
     session->recv_message = recv_message;
     session->recv_total_length = 0;
+    session->recv_start = oc_clock_time_monotonic();
   }
 
   while (true) {
@@ -571,6 +575,13 @@ tcp_session_receive_message_locked(tcp_session_t *session,
     return ADAPTER_STATUS_ERROR;
   }
   if (recv_message != message) {
+    if (recv_message->length > oc_message_buffer_size(message)) {
+      OC_ERR("received message(%zu) does not fit into the buffer(%zu)",
+             recv_message->length, oc_message_buffer_size(message));
+      oc_message_unref(recv_message);
+      free_session_locked(session, true);
+      return ADAPTER_STATUS_ERROR;
+    }
     memcpy(message->data, recv_message->data, recv_message->length);
     message->length = recv_message->length;
     memcpy(&message->endpoint, &recv_message->endpoint, sizeof(oc_endpoint_t));
@@ -1367,6 +1378,35 @@ tcp_retry_waiting_session_locked(tcp_waiting_session_t *ws,
   }
   return -1;
 }
+
+#endif /* OC_HAS_FEATURE_TCP_ASYNC_CONNECT */
+
+oc_clock_time_t
+tcp_check_receive_timeouts(oc_clock_time_t now_mt)
+{
+  const oc_clock_time_t timeout =
+    (oc_clock_time_t)OC_TCP_RECEIVE_TIMEOUT * OC_CLOCK_SECOND;
+  oc_clock_time_t expires_in = 0;
+  pthread_mutex_lock(&g_mutex);
+  tcp_session_t *session = (tcp_session_t *)oc_list_head(g_session_list);
+  while (session != NULL) {
+    tcp_session_t *next = session->next;
+    if (session->recv_message != NULL) {
+      oc_clock_time_t elapsed = now_mt - session->recv_start;
+      if (elapsed >= timeout) {
+        OC_WRN("receive of TCP message timed out(fd=%d)", session->sock);
+        free_session_locked(session, true);
+      } else if (expires_in == 0 || timeout - elapsed < expires_in) {
+        expires_in = timeout - elapsed;
+      }
+    }
+    session = next;
+  }
+  pthread_mutex_unlock(&g_mutex);
+  return expires_in;
+}
+
+#ifdef OC_HAS_FEATURE_TCP_ASYNC_CONNECT
 
 oc_clock_time_t
 tcp_check_expiring_sessions(oc_clock_time_t now_mt)
