@@ -245,7 +245,8 @@ TEST_F(TestDTLSWithServer, ClientHelloWithoutCookie)
 #endif /* !MINGW_WINTHREAD */
 
 static int
-CaptureSend(void *ctx, const unsigned char *buf, size_t len)
+CaptureSend(void *ctx, const unsigned char *buf,
+            size_t len) // NOSONAR(cpp:S5008)
 {
   auto *out = static_cast<std::vector<unsigned char> *>(ctx);
   out->insert(out->end(), buf, buf + len);
@@ -253,7 +254,7 @@ CaptureSend(void *ctx, const unsigned char *buf, size_t len)
 }
 
 static int
-NoReceive(void *, unsigned char *, size_t, uint32_t)
+NoReceive(void *, unsigned char *, size_t, uint32_t) // NOSONAR(cpp:S5008)
 {
   return MBEDTLS_ERR_SSL_WANT_READ;
 }
