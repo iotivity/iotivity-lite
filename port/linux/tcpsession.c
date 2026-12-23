@@ -611,6 +611,11 @@ tcp_session_receive_message_locked(tcp_session_t *session,
 
   tcp_session_read_t ret = tcp_session_read_locked(session, recv_message);
   if (ret == TCP_SESSION_READ_WAIT) {
+    if (recv_message->length == 0) {
+      // nothing was received, do not keep the buffer and the receive timeout
+      session->recv_message = NULL;
+      oc_message_unref(recv_message);
+    }
     return ADAPTER_STATUS_NONE;
   }
   if (ret != TCP_SESSION_READ_COMPLETE) {
@@ -1466,6 +1471,15 @@ tcp_retry_waiting_session_locked(tcp_waiting_session_t *ws,
 
 #endif /* OC_HAS_FEATURE_TCP_ASYNC_CONNECT */
 
+/* Check if received data are waiting in the socket of the session. */
+static bool
+tcp_session_has_pending_data(const tcp_session_t *session)
+{
+  uint8_t byte;
+  return recv(session->sock, &byte, 1, // NOSONAR(c:S5314) not blocking
+              MSG_PEEK | MSG_DONTWAIT) > 0;
+}
+
 oc_clock_time_t
 tcp_check_receive_timeouts(oc_clock_time_t now_mt)
 {
@@ -1485,12 +1499,16 @@ tcp_check_receive_timeouts(oc_clock_time_t now_mt)
       // the receive could start after now_mt was taken by another thread
       oc_clock_time_t elapsed =
         now_mt > session->recv_start ? now_mt - session->recv_start : 0;
-      if (elapsed >= timeout) {
+      if (elapsed < timeout) {
+        if (expires_in == 0 || timeout - elapsed < expires_in) {
+          expires_in = timeout - elapsed;
+        }
+      } else if (!tcp_session_has_pending_data(session)) {
         OC_WRN("receive of TCP message timed out(fd=%d)", session->sock);
         free_session_locked(session, true);
-      } else if (expires_in == 0 || timeout - elapsed < expires_in) {
-        expires_in = timeout - elapsed;
       }
+      // else the data were received while the network thread waited for the
+      // mutex, they are read in the next round
     }
     session = next;
   }
