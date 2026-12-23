@@ -1199,12 +1199,14 @@ TEST_F(TestConnectivityWithServer, tcp_check_receive_timeouts)
 
   const oc_clock_time_t timeout =
     static_cast<oc_clock_time_t>(OC_TCP_RECEIVE_TIMEOUT) * OC_CLOCK_SECOND;
-  oc_clock_time_t expires_in = 0;
-  for (int i = 0; i < 100 && expires_in == 0; ++i) {
-    expires_in = tcp_check_receive_timeouts(oc_clock_time_monotonic());
-    if (expires_in == 0) {
-      oc::TestDevice::PoolEventsMsV1(20ms);
+  oc_clock_time_t expires_in =
+    tcp_check_receive_timeouts(oc_clock_time_monotonic());
+  for (int i = 0; i < 100; ++i) {
+    if (expires_in != 0) {
+      break;
     }
+    oc::TestDevice::PoolEventsMsV1(20ms);
+    expires_in = tcp_check_receive_timeouts(oc_clock_time_monotonic());
   }
   EXPECT_LT(0, expires_in);
   EXPECT_GE(timeout, expires_in);

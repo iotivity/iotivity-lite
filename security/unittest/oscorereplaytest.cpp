@@ -186,7 +186,7 @@ public:
                                    AAD.data(), AAD_len, payload.data()));
     size_t payload_len = plaintext_len + OSCORE_AEAD_TAG_LEN;
     if (req.tamper) {
-      payload[payload_len - 1] ^= 0xFF;
+      payload[payload_len - 1] ^= 0xFF; // NOSONAR(cpp:S6022) CoAP payload
     }
     pkt.payload = payload.data();
     pkt.payload_len = static_cast<uint32_t>(payload_len);
@@ -234,9 +234,8 @@ public:
       return false;
     }
     auto *msg = static_cast<oc_message_t *>(data);
-    coap_packet_t pkt;
-    if (coap_udp_parse_message(&pkt, msg->data, msg->length, false) ==
-        COAP_NO_ERROR) {
+    if (coap_packet_t pkt; coap_udp_parse_message(&pkt, msg->data, msg->length,
+                                                  false) == COAP_NO_ERROR) {
       *static_cast<const ErrorResponse *>(user_data)->code = pkt.code;
     }
     oc_message_unref(msg);
