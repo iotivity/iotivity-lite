@@ -56,6 +56,7 @@ typedef struct tcp_session
   HANDLE sock_event;
   tcp_csm_state_t csm_state;
   bool notify_session_end;
+  oc_tcp_receive_t recv; ///< partially received message
 } tcp_session_t;
 
 OC_LIST(session_list);
@@ -164,6 +165,16 @@ get_interface_index(SOCKET sock)
 }
 
 static void
+release_message(oc_message_t *message)
+{
+  if (message != NULL) {
+    oc_message_unref(message);
+  }
+}
+
+/* Free the session. Returns the partially received message that must be
+ * released (with oc_message_unref) without holding the mutex, NULL if none. */
+static oc_message_t *
 free_tcp_session_locked(tcp_session_t *session, oc_endpoint_t *endpoint,
                         SOCKET *sock, HANDLE *sock_event,
                         bool *notify_session_end)
@@ -177,10 +188,12 @@ free_tcp_session_locked(tcp_session_t *session, oc_endpoint_t *endpoint,
   if (notify_session_end != NULL) {
     *notify_session_end = session->notify_session_end;
   }
+  oc_message_t *recv_message = oc_tcp_receive_reset(&session->recv);
   oc_memb_free(&tcp_session_s, session);
   oc_tcp_adapter_mutex_unlock();
 
   OC_DBG("freed TCP session");
+  return recv_message;
 }
 
 static void
@@ -190,8 +203,9 @@ free_tcp_session(tcp_session_t *session)
   SOCKET sock;
   HANDLE sock_event;
   bool notify_session_end;
-  free_tcp_session_locked(session, &endpoint, &sock, &sock_event,
-                          &notify_session_end);
+  oc_message_t *recv_message = free_tcp_session_locked(
+    session, &endpoint, &sock, &sock_event, &notify_session_end);
+  release_message(recv_message);
   WSACloseEvent(sock_event);
   closesocket(sock);
   if (!oc_session_events_disconnect_is_ongoing() && notify_session_end) {
@@ -437,19 +451,13 @@ oc_tcp_send_buffer(ip_context_t *dev, oc_message_t *message,
     }
   }
 
-  do {
-    int send_len = send(send_sock, (const char *)message->data + bytes_sent,
-                        (int)message->length - bytes_sent, 0);
-    if (send_len == SOCKET_ERROR) {
-      int err = WSAGetLastError();
-      if (err == WSAEWOULDBLOCK) {
-        continue;
-      }
-      OC_WRN("send() returned error %d", err);
-      goto oc_tcp_send_buffer_done;
-    }
-    bytes_sent += send_len;
-  } while (bytes_sent < (int)message->length);
+  // a peer that does not read must not block the network thread forever
+  int send_len =
+    oc_tcp_socket_send(send_sock, message->data, message->length,
+                       (oc_clock_time_t)OC_TCP_SEND_TIMEOUT * OC_CLOCK_SECOND);
+  if (send_len > 0) {
+    bytes_sent = send_len;
+  }
 
   OC_TRACE("Sent %d bytes", bytes_sent);
 oc_tcp_send_buffer_done:
@@ -460,72 +468,6 @@ oc_tcp_send_buffer_done:
   }
 
   return bytes_sent;
-}
-
-static int
-recv_message_with_tcp_session(tcp_session_t *session, oc_message_t *message)
-{
-  size_t total_length = 0;
-  size_t want_read = OC_TCP_DEFAULT_RECEIVE_SIZE;
-  message->length = 0;
-  do {
-    int count = recv(session->sock, (char *)message->data + message->length,
-                     (int)want_read, 0);
-    if (count == SOCKET_ERROR) {
-      int err = WSAGetLastError();
-      if (err == WSAEWOULDBLOCK) {
-        continue;
-      }
-      OC_ERR("recv error! %d", err);
-      free_tcp_session(session);
-      return ADAPTER_STATUS_ERROR;
-    } else if (count == 0) {
-      OC_DBG("peer closed TCP session\n");
-      free_tcp_session(session);
-      return ADAPTER_STATUS_NONE;
-    }
-
-    OC_TRACE("recv(): %d bytes.", count);
-    message->length += (size_t)count;
-    want_read -= (size_t)count;
-
-    if (total_length == 0) {
-      memcpy(&message->endpoint, &session->endpoint, sizeof(oc_endpoint_t));
-#ifdef OC_SECURITY
-      if (message->endpoint.flags & SECURED) {
-        message->encrypted = 1;
-      }
-#endif /* OC_SECURITY */
-
-      long length_from_header =
-        oc_tcp_get_total_length_from_message_header(message);
-      if (length_from_header < 0) {
-        OC_ERR("invalid message size in header");
-        free_tcp_session(session);
-        return ADAPTER_STATUS_ERROR;
-      }
-
-      total_length = (size_t)length_from_header;
-      // check to avoid buffer overflow
-      if (total_length > oc_message_buffer_size(message)) {
-        OC_ERR(
-          "total receive length(%zu) is bigger than message buffer size(%zu)",
-          total_length, oc_message_buffer_size(message));
-        free_tcp_session(session);
-        return ADAPTER_STATUS_ERROR;
-      }
-      OC_DBG("tcp packet total length : %zu bytes.", total_length);
-
-      want_read = (int)total_length - count;
-    }
-  } while (total_length > message->length);
-
-  if (!oc_tcp_is_valid_message(message)) {
-    free_tcp_session(session);
-    return ADAPTER_STATUS_ERROR;
-  }
-
-  return ADAPTER_STATUS_RECEIVE;
 }
 
 static void
@@ -543,13 +485,26 @@ recv_message(SOCKET s, void *ctx)
   if (!(network_events.lNetworkEvents & (FD_READ | FD_CLOSE))) {
     return;
   }
-  oc_message_t *message = oc_allocate_message();
-  if (!message) {
+  oc_message_t *message = NULL;
+  // a partially received message continues without a new buffer
+  if (session->recv.message == NULL) {
+    message = oc_allocate_message();
+    if (message == NULL) {
+      return;
+    }
+  }
+  // receive the available data without blocking, the event is signaled again
+  // when more data arrive
+  oc_message_t *release = NULL;
+  oc_tcp_receive_status_t status = oc_tcp_socket_receive(
+    session->sock, &session->endpoint, &session->recv, &message, &release);
+  release_message(release);
+  if (status == OC_TCP_RECEIVE_WAIT) {
     return;
   }
-  int ret = recv_message_with_tcp_session(session, message);
-  if (ret != ADAPTER_STATUS_RECEIVE) {
-    oc_message_unref(message);
+  if (status != OC_TCP_RECEIVE_COMPLETE) {
+    OC_DBG("TCP session closed(status=%d)", (int)status);
+    free_tcp_session(session);
     return;
   }
 
@@ -715,25 +670,65 @@ fill_sockets_handlers(ip_context_t *dev, sockets_handler_t *s)
   return n;
 }
 
+/* Close the sessions of the device that did not receive a started message in
+ * time. Returns the time until the next check, 0 if no session is receiving a
+ * message. */
+static oc_clock_time_t
+check_receive_timeouts(const ip_context_t *dev, oc_clock_time_t now)
+{
+  const oc_clock_time_t timeout =
+    (oc_clock_time_t)OC_TCP_RECEIVE_TIMEOUT * OC_CLOCK_SECOND;
+  oc_clock_time_t expires_in = 0;
+  oc_tcp_adapter_mutex_lock();
+  tcp_session_t *session = (tcp_session_t *)oc_list_head(session_list);
+  while (session != NULL) {
+    tcp_session_t *next = session->next;
+    oc_clock_time_t session_expires_in = 0;
+    if (session->dev == dev &&
+        oc_tcp_receive_timed_out(session->sock, &session->recv, now, timeout,
+                                 &session_expires_in)) {
+      OC_WRN("receive of TCP message timed out");
+      // freed by the signal handler of the network thread
+      free_tcp_session_async_locked(session, true);
+    } else if (session_expires_in > 0 &&
+               (expires_in == 0 || session_expires_in < expires_in)) {
+      expires_in = session_expires_in;
+    }
+    session = next;
+  }
+  oc_tcp_adapter_mutex_unlock();
+  return expires_in;
+}
+
 static DWORD
 network_event_thread(void *data)
 {
   ip_context_t *dev = (ip_context_t *)data;
   sockets_handler_t socks;
+  oc_clock_time_t expires_in = 0;
   while (!dev->terminate) {
     DWORD size = fill_sockets_handlers(dev, &socks);
-    DWORD ret = WaitForMultipleObjects(size, socks.handlers, FALSE, INFINITE);
+    DWORD wait_ms = INFINITE;
+    if (expires_in > 0) {
+      // wake up to check the receive timeouts of the TCP sessions
+      oc_clock_time_t ms =
+        (expires_in * 1000 + OC_CLOCK_SECOND - 1) / OC_CLOCK_SECOND;
+      wait_ms = ms < INFINITE ? (DWORD)ms : INFINITE - 1;
+    }
+    DWORD ret = WaitForMultipleObjects(size, socks.handlers, FALSE, wait_ms);
     if (ret == WAIT_FAILED) {
       OC_ERR("cannot wait for multiple objects: error_code(%ld)",
              GetLastError());
       continue;
     }
-    DWORD idx = ret - WAIT_OBJECT_0;
-    if (idx < size) {
+    if (ret != WAIT_TIMEOUT) {
+      DWORD idx = ret - WAIT_OBJECT_0;
+      if (idx >= size) {
+        oc_abort("err in network event thread");
+      }
       socks.cbks[idx](socks.sockets[idx], socks.ctxs[idx]);
-      continue;
     }
-    oc_abort("err in network event thread");
+    expires_in = check_receive_timeouts(dev, oc_clock_time_monotonic());
   }
 
   return 0;
@@ -1003,7 +998,9 @@ oc_tcp_connectivity_shutdown(ip_context_t *dev)
       oc_endpoint_t endpoint;
       SOCKET sock;
       HANDLE sock_event;
-      free_tcp_session_locked(session, &endpoint, &sock, &sock_event, NULL);
+      // the mutex is recursive, the release is done by the same thread
+      release_message(
+        free_tcp_session_locked(session, &endpoint, &sock, &sock_event, NULL));
       WSACloseEvent(sock_event);
       closesocket(sock);
       if (!oc_session_events_disconnect_is_ongoing()) {
