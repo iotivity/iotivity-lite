@@ -47,6 +47,15 @@ typedef struct
   oc_clock_time_t int_ticks;
 } oc_tls_retry_timer_t;
 
+#ifdef OC_TCP
+/** retry of the TLS over TCP read when no buffer was available */
+typedef struct
+{
+  struct oc_etimer timer;
+  bool pending; ///< the timer is set
+} oc_tls_read_retry_t;
+#endif /* OC_TCP */
+
 typedef struct oc_tls_peer_t
 {
   struct oc_tls_peer_t *next;
@@ -68,10 +77,8 @@ typedef struct oc_tls_peer_t
 #endif /* OC_PKI */
 #ifdef OC_TCP
   oc_message_t *processed_recv_message;
-  struct oc_etimer
-    read_retry_timer; ///< retry of the read when no buffer was available
-  bool read_retry;    ///< read_retry_timer is set
-#endif                /* OC_TCP */
+  oc_tls_read_retry_t read_retry;
+#endif /* OC_TCP */
 #ifdef OC_PKI
   oc_pki_user_data_t
     user_data; ///< user data for the peer, can be used by application

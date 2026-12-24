@@ -365,7 +365,7 @@ oc_tls_free_invalid_peer(oc_tls_peer_t *peer)
 
   oc_ri_remove_timed_event_callback(peer, oc_dtls_inactive);
 #ifdef OC_TCP
-  oc_etimer_stop(&peer->read_retry_timer);
+  oc_etimer_stop(&peer->read_retry.timer);
 #endif /* OC_TCP */
 
   mbedtls_ssl_free(&peer->ssl_ctx);
@@ -520,7 +520,7 @@ oc_tls_free_peer(oc_tls_peer_t *peer, bool inactivity_cb, bool from_reset,
   if (peer->processed_recv_message != NULL) {
     oc_message_unref(peer->processed_recv_message);
   }
-  oc_etimer_stop(&peer->read_retry_timer);
+  oc_etimer_stop(&peer->read_retry.timer);
 #endif /* OC_TCP */
 
   if (!inactivity_cb) {
@@ -2864,13 +2864,13 @@ tls_tcp_allocate_or_schedule_read(oc_tls_peer_t *peer)
   if (tls_tcp_allocate_recv_message(peer)) {
     return true;
   }
-  if (tls_tcp_has_pending_data(peer) && !peer->read_retry) {
+  if (tls_tcp_has_pending_data(peer) && !peer->read_retry.pending) {
     OC_DBG("oc_tls_tcp: no buffer for the decrypted data, read later");
     // the timer of the peer does not take a slot of the shared timed
     // callbacks, the read is retried by check_read_retry_timers
-    peer->read_retry = true;
+    peer->read_retry.pending = true;
     OC_PROCESS_CONTEXT_BEGIN(&oc_tls_handler)
-    oc_etimer_set(&peer->read_retry_timer, OC_TLS_TCP_RETRY_READ_TICKS);
+    oc_etimer_set(&peer->read_retry.timer, OC_TLS_TCP_RETRY_READ_TICKS);
     OC_PROCESS_CONTEXT_END(&oc_tls_handler)
   }
   return false;
@@ -2879,8 +2879,8 @@ tls_tcp_allocate_or_schedule_read(oc_tls_peer_t *peer)
 static void
 tls_read_application_data_tcp(oc_tls_peer_t *peer)
 {
-  peer->read_retry = false;
-  oc_etimer_stop(&peer->read_retry_timer);
+  peer->read_retry.pending = false;
+  oc_etimer_stop(&peer->read_retry.timer);
   if (!tls_tcp_allocate_or_schedule_read(peer)) {
     return;
   }
@@ -3113,7 +3113,8 @@ check_read_retry_timers(void)
 {
   oc_tls_peer_t *peer = (oc_tls_peer_t *)oc_list_head(g_tls_peers);
   while (peer != NULL) {
-    if (peer->read_retry && oc_etimer_expired(&peer->read_retry_timer)) {
+    if (peer->read_retry.pending &&
+        oc_etimer_expired(&peer->read_retry.timer)) {
       tls_read_application_data(peer);
       if (!is_peer_active(peer)) {
         // the read has freed the peer and the callbacks of the closed
