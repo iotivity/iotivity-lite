@@ -835,6 +835,16 @@ main(void)
   sa.sa_flags = 0;
   sa.sa_handler = handle_signal;
   sigaction(SIGINT, &sa, NULL);
+  // SIGINT stays blocked in all threads (the threads of the stack inherit the
+  // mask), the main thread unblocks it only while it waits for input
+  sigset_t sigint_set;
+  sigemptyset(&sigint_set);
+  sigaddset(&sigint_set, SIGINT);
+  pthread_sigmask(SIG_BLOCK, &sigint_set, &g_wait_for_input_sigmask);
+  sigdelset(&g_wait_for_input_sigmask, SIGINT);
+  // unbuffered, so no input is left in the stdio buffer while waiting on the
+  // file descriptor
+  setvbuf(stdin, NULL, _IONBF, 0);
 
   pthread_condattr_t attr;
   if (pthread_condattr_init(&attr) != 0) {
@@ -884,16 +894,6 @@ main(void)
     return -1;
   }
 #elif defined(__linux__)
-  // SIGINT stays blocked: the event thread inherits the mask and the main
-  // thread unblocks it only while it waits for input
-  sigset_t sigint_set;
-  sigemptyset(&sigint_set);
-  sigaddset(&sigint_set, SIGINT);
-  pthread_sigmask(SIG_BLOCK, &sigint_set, &g_wait_for_input_sigmask);
-  sigdelset(&g_wait_for_input_sigmask, SIGINT);
-  // unbuffered, so no input is left in the stdio buffer while waiting on the
-  // file descriptor
-  setvbuf(stdin, NULL, _IONBF, 0);
   int err = pthread_create(&event_thread, NULL, &ocf_event_thread, NULL);
   if (err != 0) {
     return -1;
@@ -956,6 +956,8 @@ main(void)
       break;
     }
   }
+  // make sure the event loop sees the quit flag
+  signal_event_loop();
 
 #if defined(_WIN32)
   WaitForSingleObject(event_thread, INFINITE);

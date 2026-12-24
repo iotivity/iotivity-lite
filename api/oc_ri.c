@@ -567,10 +567,11 @@ ri_delete_resource(oc_resource_t *resource, bool notify)
 #if defined(OC_RES_BATCH_SUPPORT) && defined(OC_DISCOVERY_RESOURCE_OBSERVABLE)
   bool needsBatchDispatch = false;
 #endif /* OC_RES_BATCH_SUPPORT && OC_DISCOVERY_RESOURCE_OBSERVABLE */
-  // remove the links to the resource from the collections of all devices
-  if (oc_collections_remove_links_to_resource(resource, notify,
-                                              /*discoveryBatchDispatch*/
-                                              false)) {
+  // remove the links to the resource from the collections of all devices;
+  // without notify only the collections of other devices are notified and
+  // their discovery batch is dispatched right away
+  if (oc_collections_remove_links_to_resource(
+        resource, notify, /*discoveryBatchDispatch*/ !notify)) {
 #if defined(OC_RES_BATCH_SUPPORT) && defined(OC_DISCOVERY_RESOURCE_OBSERVABLE)
     needsBatchDispatch = true;
 #endif /* OC_RES_BATCH_SUPPORT && OC_DISCOVERY_RESOURCE_OBSERVABLE */
