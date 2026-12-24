@@ -19,6 +19,7 @@
 #ifdef OC_SECURITY
 
 #include "api/oc_core_res_internal.h"
+#include "api/oc_helpers_internal.h"
 #include "api/oc_ri_internal.h"
 #include "api/oc_runtime_internal.h"
 #include "oc_base64.h"
@@ -30,12 +31,14 @@
 #include "security/oc_cred_internal.h"
 #include "security/oc_cred_util_internal.h"
 #include "security/oc_obt_internal.h"
+#include "security/oc_roles_internal.h"
 #include "security/oc_security_internal.h"
 #include "security/oc_svr_internal.h"
 #include "security/oc_tls_internal.h"
 #include "tests/gtest/Device.h"
 #include "tests/gtest/KeyPair.h"
 #include "tests/gtest/PKI.h"
+#include "tests/gtest/Role.h"
 
 #ifdef OC_HAS_FEATURE_PUSH
 #include "api/oc_push_internal.h"
@@ -305,6 +308,83 @@ TEST_F(TestCreds, RemoveBySubjectID)
   EXPECT_EQ(nullptr, oc_cred_find_by_subject(uuid1_str.data(), kDeviceID));
   EXPECT_EQ(0, countCreds(kDeviceID));
 }
+
+#if defined(OC_PKI) && defined(OC_CLIENT) && defined(OC_DYNAMIC_ALLOCATION)
+
+static size_t
+countRoleCreds(const std::string &role, const std::string &authority)
+{
+  size_t count = 0;
+  for (const oc_role_t *r = oc_sec_role_creds_get(); r != nullptr;
+       r = r->next) {
+    if (oc_string_view_is_equal(oc_string_view2(&r->role),
+                                oc_string_view(role.c_str(), role.length())) &&
+        oc_string_view_is_equal(
+          oc_string_view2(&r->authority),
+          oc_string_view(authority.c_str(), authority.length()))) {
+      ++count;
+    }
+  }
+  return count;
+}
+
+TEST_F(TestCreds, RemoveRoleCertKeepsSharedRoleRegistration)
+{
+  auto kp = oc::GetECPKeyPair(MBEDTLS_ECP_DP_SECP256R1);
+  std::string issuer{ "C=US, O=OCF, CN=IoTivity-Lite Test" };
+  std::string role{ "role" };
+  std::string authority{ "authority" };
+  oc::Roles roles{};
+  roles.Add(role, authority);
+  ASSERT_LT(
+    0, oc::pki::obt::GenerateSelfSignedRootCertificate(kDeviceID, issuer, kp));
+
+  auto add_role_cert = [&](const oc_uuid_t &uuid) {
+    std::array<char, 50> cn{};
+    if (!oc_certs_encode_CN_with_UUID(&uuid, cn.data(), cn.size())) {
+      return -1;
+    }
+    auto pem =
+      oc::pki::obt::GenerateRoleCertificate(cn.data(), issuer, kp, roles);
+    if (pem.empty()) {
+      return -1;
+    }
+    std::array<char, OC_UUID_LEN> uuid_str{};
+    if (oc_uuid_to_str_v1(&uuid, &uuid_str[0], uuid_str.size()) == -1) {
+      return -1;
+    }
+    oc_sec_encoded_data_t publicdata = { pem.data(), pem.size() - 1,
+                                         OC_ENCODING_PEM };
+    return oc_sec_add_new_cred(
+      kDeviceID, false, nullptr, -1, OC_CREDTYPE_CERT, OC_CREDUSAGE_ROLE_CERT,
+      uuid_str.data(), { nullptr, 0, OC_ENCODING_UNSUPPORTED }, publicdata,
+      oc_string_view(role.c_str(), role.length()),
+      oc_string_view(authority.c_str(), authority.length()),
+      OC_STRING_VIEW_NULL, nullptr);
+  };
+
+  oc_uuid_t uuid1{};
+  oc_gen_uuid(&uuid1);
+  oc_uuid_t uuid2{};
+  do {
+    oc_gen_uuid(&uuid2);
+  } while (oc_uuid_is_equal(uuid1, uuid2));
+  int credid1 = add_role_cert(uuid1);
+  ASSERT_NE(-1, credid1);
+  int credid2 = add_role_cert(uuid2);
+  ASSERT_NE(-1, credid2);
+  // both credentials share a single role registration
+  EXPECT_EQ(1, countRoleCreds(role, authority));
+
+  // the registration is kept while another credential has the role
+  EXPECT_TRUE(oc_sec_remove_cred_by_credid(credid1, kDeviceID));
+  EXPECT_EQ(1, countRoleCreds(role, authority));
+
+  EXPECT_TRUE(oc_sec_remove_cred_by_credid(credid2, kDeviceID));
+  EXPECT_EQ(0, countRoleCreds(role, authority));
+}
+
+#endif /* OC_PKI && OC_CLIENT && OC_DYNAMIC_ALLOCATION */
 
 #ifdef OC_PKI
 

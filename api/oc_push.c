@@ -26,6 +26,7 @@
 
 #include "oc_push.h"
 
+#include "api/client/oc_client_cb_internal.h"
 #include "api/oc_helpers_internal.h"
 #include "api/oc_rep_internal.h"
 #include "api/oc_endpoint_internal.h"
@@ -761,6 +762,27 @@ get_ns_instance(const char *href, const oc_string_array_t *types,
  * by calling `oc_delete_resource()`)
  *
  */
+static void response_to_push_rsc(oc_client_response_t *data);
+
+static bool
+push_client_cb_filter_by_ns(const oc_client_cb_t *cb, const void *user_data)
+{
+  return cb->handler.response == response_to_push_rsc &&
+         cb->user_data == user_data;
+}
+
+/* Cancel the pending push update requests of the notification selector, so
+ * their response callbacks don't access the freed instance. */
+static void
+push_cancel_requests(const oc_ns_t *ns_instance)
+{
+  oc_client_cb_t *cb;
+  while ((cb = oc_client_cb_find_by_filter(push_client_cb_filter_by_ns,
+                                           ns_instance)) != NULL) {
+    oc_client_cb_free(cb);
+  }
+}
+
 static void
 free_ns_instance(oc_resource_t *resource)
 {
@@ -775,6 +797,7 @@ free_ns_instance(oc_resource_t *resource)
 
       /* remove oc_ns_t instance from list */
       oc_list_remove(g_ns_list, ns_instance);
+      push_cancel_requests(ns_instance);
 
       /* free each field of ns_instance */
       oc_free_string(&ns_instance->phref);

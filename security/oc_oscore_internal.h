@@ -30,6 +30,9 @@ extern "C" {
 
 OC_PROCESS_NAME(oc_oscore_handler);
 
+/** @brief Cancel the scheduled dump of the credentials of the device. */
+void oc_oscore_cancel_dump_cred(size_t device);
+
 #ifdef __cplusplus
 }
 #endif

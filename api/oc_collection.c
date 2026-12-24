@@ -21,6 +21,7 @@
 #if defined(OC_COLLECTIONS) && defined(OC_SERVER)
 #include "api/oc_collection_internal.h"
 #include "api/oc_endpoint_internal.h"
+#include "api/oc_event_callback_internal.h"
 #include "api/oc_helpers_internal.h"
 #include "api/oc_link_internal.h"
 #include "api/oc_resource_internal.h"
@@ -132,6 +133,7 @@ collection_free(oc_collection_t *collection, bool notify)
   oc_remove_delayed_callback(collection, collection_notify_batch_async);
   oc_remove_delayed_callback(collection, collection_notify_baseline_async);
   oc_remove_delayed_callback(collection, collection_notify_links_list_async);
+  oc_periodic_observe_callback_remove(&collection->res);
 
   oc_ri_free_resource_properties(&collection->res);
   collection_free_resource_types(collection->supported_rts);
@@ -140,12 +142,39 @@ collection_free(oc_collection_t *collection, bool notify)
   oc_memb_free(&g_collections_s, collection);
 }
 
+/* Remove the links to the target from all other collections (of any device),
+ * so no link keeps a dangling pointer after the target is freed. */
+static void
+collection_remove_links_to_target(const oc_resource_t *target,
+                                  bool notify_same_device)
+{
+  oc_collection_t *col = (oc_collection_t *)oc_list_head(g_collections);
+  for (; col != NULL; col = (oc_collection_t *)col->res.next) {
+    if (&col->res == target) {
+      continue;
+    }
+    bool notify = notify_same_device || col->res.device != target->device;
+    oc_link_t *link = (oc_link_t *)oc_list_head(col->links);
+    while (link != NULL) {
+      oc_link_t *next = link->next;
+      if (link->resource == target) {
+        oc_collection_remove_link_and_notify(&col->res, link, notify,
+                                             /*discoveryBatchDispatch*/ true);
+        oc_delete_link(link);
+      }
+      link = next;
+    }
+  }
+}
+
 void
 oc_collection_free(oc_collection_t *collection)
 {
   if (collection == NULL) {
     return;
   }
+  collection_remove_links_to_target(&collection->res,
+                                    /*notify_same_device*/ true);
   collection_free(collection, true);
 }
 
@@ -162,6 +191,10 @@ oc_collections_free_per_device(size_t device)
       if (collection->res.num_observers > 0) {
         coap_remove_observers_by_resource(&collection->res);
       }
+      // collections of the removed device are freed too, notify only the
+      // collections of other devices
+      collection_remove_links_to_target(&collection->res,
+                                        /*notify_same_device*/ false);
       collection_free(collection, false);
     }
     collection = next;

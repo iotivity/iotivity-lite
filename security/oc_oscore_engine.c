@@ -49,6 +49,12 @@ dump_cred(void *data)
   return OC_EVENT_DONE;
 }
 
+void
+oc_oscore_cancel_dump_cred(size_t device)
+{
+  oc_remove_delayed_callback((void *)device, dump_cred);
+}
+
 static bool
 check_if_replayed_request(oc_oscore_context_t *oscore_ctx, uint64_t piv)
 {
