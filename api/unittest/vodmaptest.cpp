@@ -206,9 +206,31 @@ encodeInvalidEntries(size_t, const void *)
     oc_rep_set_int(vods, index, entry.index);
     oc_rep_object_array_end_item(vods);
   }
+  // econame with an embedded NUL byte
+  oc_rep_object_array_begin_item(vods);
+  oc_rep_set_byte_string(vods, vod_id,
+                         reinterpret_cast<const uint8_t *>("vod7"), 4);
+  oc_rep_set_text_string_v1(vods, econame, "BLE\0X", 5);
+  oc_rep_set_int(vods, index, 5);
+  oc_rep_object_array_end_item(vods);
   oc_rep_close_array(root, vods);
   oc_rep_end_root_object();
   return oc_rep_get_cbor_errno();
+}
+
+TEST_F(TestVodMap, AddMappingEntry_StoreFailure)
+{
+  size_t index1 = Add("vod1", "BLE");
+  ASSERT_NE(0, index1);
+  // the list cannot be stored (it is larger than the storage buffer)
+  std::string id(OC_MAX_APP_DATA_SIZE + 1, 'x');
+  EXPECT_EQ(0, Add(id, "BLE"));
+  EXPECT_EQ(0, Get(id, "BLE"));
+  // the stored list is not changed
+  oc_vod_map_free();
+  oc_vod_map_init(kBridgeDeviceID);
+  EXPECT_EQ(index1, Get("vod1", "BLE"));
+  EXPECT_EQ(index1 + 1, Add("vod2", "BLE"));
 }
 
 TEST_F(TestVodMap, LoadInvalidEntries)
@@ -224,6 +246,7 @@ TEST_F(TestVodMap, LoadInvalidEntries)
   EXPECT_EQ(0, Get("vod4", "BLE"));
   EXPECT_EQ(0, Get("vod5", "BLE"));
   EXPECT_EQ(4, Get("vod6", "BLE"));
+  EXPECT_EQ(0, Get("vod7", "BLE"));
   size_t count = 0;
   for (const oc_virtual_device_t *v = oc_vod_map_get_mapping_list();
        v != nullptr; v = v->next) {

@@ -159,6 +159,9 @@ bool oc_bridge_is_valid_econame(const char *econame);
  *       oc_bridge_add_vod()) and its index is returned.
  * @note The connectivity of an unowned virtual device is initialized only when
  *       the bridge device is owned (Security Specification, clause 15.1).
+ * @note If the connectivity of the virtual device cannot be initialized, `0` is
+ *       returned, but the virtual device stays added (offline). The call can be
+ *       retried (or oc_bridge_add_vod() can be used).
  *
  * @see init
  */
@@ -177,7 +180,8 @@ size_t oc_bridge_add_virtual_device(
  * or the bridge device is owned.
  *
  * @param device_index index of the virtual device
- * @return 0: success, -1: failure (not a virtual device)
+ * @return 0: success, -1: failure (not a virtual device or the connectivity
+ * cannot be initialized)
  */
 OC_API
 int oc_bridge_add_vod(size_t device_index);
@@ -219,7 +223,8 @@ int oc_bridge_remove_virtual_device(size_t device_index);
  *
  * @return
  *   - `0` on success
- *   - `-1` on failure
+ *   - `-1` on failure (if the persistent settings cannot be removed, the
+ *     virtual device is kept offline and the deletion can be retried)
  */
 OC_API
 int oc_bridge_delete_virtual_device(size_t device_index);

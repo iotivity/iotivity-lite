@@ -182,6 +182,54 @@ TEST_F(TestBridge, AddVirtualDevice_F)
   EXPECT_EQ(-1, oc_bridge_delete_virtual_device(42));
 }
 
+TEST_F(TestBridge, InitFailure)
+{
+  oc::TestDevice::StopServer();
+  // the initialization fails after the bridge device was added
+  oc::TestDevice::SetAddDevices([] {
+    EXPECT_EQ(0, AddBridge());
+    return -1;
+  });
+  EXPECT_FALSE(oc::TestDevice::StartServer());
+  oc::TestDevice::StopServer();
+
+  // the bridge was cleaned up, so it can be added again
+  StartBridge();
+  EXPECT_NE(nullptr, oc_ri_get_app_resource_by_uri(kVODlistURI.c_str(),
+                                                   kVODlistURI.length(),
+                                                   kBridgeDeviceID));
+  EXPECT_NE(0, AddVOD(kVOD1));
+}
+
+TEST_F(TestBridge, AddVirtualDevice_KeepStoredMapping)
+{
+  // the stored mapping of a VOD (e.g. after a restart) is kept when the device
+  // cannot be added
+  size_t index = oc_vod_map_add_mapping_entry(
+    reinterpret_cast<const uint8_t *>(kVOD1.id.c_str()), kVOD1.id.length(),
+    kVOD1.econame.c_str());
+  ASSERT_NE(0, index);
+  EXPECT_EQ(0, oc_bridge_add_virtual_device(
+                 reinterpret_cast<const uint8_t *>(kVOD1.id.c_str()),
+                 kVOD1.id.length(), kVOD1.econame.c_str(), nullptr,
+                 "oic.d.light", kVOD1.name.c_str(), "ocf.2.2.7",
+                 "ocf.res.1.3.0", nullptr, nullptr));
+  EXPECT_EQ(index, oc_vod_map_get_vod_index(
+                     reinterpret_cast<const uint8_t *>(kVOD1.id.c_str()),
+                     kVOD1.id.length(), kVOD1.econame.c_str()));
+  EXPECT_EQ(index, AddVOD(kVOD1));
+
+  // a new mapping is removed when the device cannot be added
+  EXPECT_EQ(0, oc_bridge_add_virtual_device(
+                 reinterpret_cast<const uint8_t *>(kVOD2.id.c_str()),
+                 kVOD2.id.length(), kVOD2.econame.c_str(), nullptr,
+                 "oic.d.light", kVOD2.name.c_str(), "ocf.2.2.7",
+                 "ocf.res.1.3.0", nullptr, nullptr));
+  EXPECT_EQ(0, oc_vod_map_get_vod_index(
+                 reinterpret_cast<const uint8_t *>(kVOD2.id.c_str()),
+                 kVOD2.id.length(), kVOD2.econame.c_str()));
+}
+
 TEST_F(TestBridge, AddVirtualDevice)
 {
   size_t index1 = AddVOD(kVOD1);
@@ -246,6 +294,38 @@ TEST_F(TestBridge, UnownedBridge)
   EXPECT_EQ(1, CountVods());
 }
 
+TEST_F(TestBridge, UnownedBridge_OfflineVOD)
+{
+  size_t index = AddVOD(kVOD1);
+  ASSERT_NE(0, index);
+  size_t index2 = AddVOD(kVOD2);
+  ASSERT_NE(0, index2);
+  SetOwned(kBridgeDeviceID, true);
+  SetOwned(index2, true);
+  ASSERT_TRUE(IsConnected(index));
+
+  // the VODs are offline when the bridge becomes unowned
+  ASSERT_EQ(0, oc_bridge_remove_virtual_device(index));
+  ASSERT_EQ(0, oc_bridge_remove_virtual_device(index2));
+  oc_uuid_t uuid = oc_sec_get_doxm(index)->deviceuuid;
+  oc_uuid_t uuid2 = oc_sec_get_doxm(index2)->deviceuuid;
+  SetOwned(kBridgeDeviceID, false);
+  // the unowned VOD is reset (a new temporary device UUID is generated)
+  EXPECT_FALSE(oc_uuid_is_equal(uuid, oc_sec_get_doxm(index)->deviceuuid));
+  // the owned VOD is not changed
+  EXPECT_TRUE(oc_uuid_is_equal(uuid2, oc_sec_get_doxm(index2)->deviceuuid));
+  EXPECT_TRUE(oc_is_owned_device(index2));
+
+  // the VODs are online again, the unowned VOD is not reset again
+  uuid = oc_sec_get_doxm(index)->deviceuuid;
+  ASSERT_EQ(0, oc_bridge_add_vod(index));
+  ASSERT_EQ(0, oc_bridge_add_vod(index2));
+  SetOwned(index2, true);
+  EXPECT_FALSE(IsConnected(index));
+  EXPECT_TRUE(IsConnected(index2));
+  EXPECT_TRUE(oc_uuid_is_equal(uuid, oc_sec_get_doxm(index)->deviceuuid));
+}
+
 TEST_F(TestBridge, OwnedVOD)
 {
   size_t index = AddVOD(kVOD1);
@@ -297,6 +377,10 @@ TEST_F(TestBridge, DeleteVirtualDevice)
   EXPECT_GE(0, oc_storage_data_load("doxm", index, decode, nullptr));
   EXPECT_GE(
     0, oc_storage_data_load(OCF_SEC_PSTAT_STORE_NAME, index, decode, nullptr));
+#ifdef OC_PKI
+  // the keypair stored by the reset of the VOD is removed
+  EXPECT_GE(0, oc_storage_data_load("keypair", index, decode, nullptr));
+#endif /* OC_PKI */
 #endif /* OC_STORAGE */
   EXPECT_FALSE(IsConnected(index));
   EXPECT_TRUE(oc_core_device_is_removed(index));
