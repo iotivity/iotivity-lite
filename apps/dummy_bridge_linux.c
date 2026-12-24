@@ -85,20 +85,21 @@ typedef struct virtual_light_t
   bool on;
   bool discovered;
   bool added_to_bridge;
+  bool resources_set_up;
 } virtual_light_t;
 
 #define VOD_COUNT 5
 struct virtual_light_t virtual_lights[VOD_COUNT] = {
   { "Light 1", "1b32e152-3756-4fb6-b3f2-d8db7aafe39f", "Zigbee", true, false,
-    false },
+    false, false },
   { "Light 2", "f959f6fd-8d08-4766-849b-74c3eec5e041", "Zigbee", false, false,
-    false },
+    false, false },
   { "Light 3", "686ef93d-36e0-47fc-8316-fbd7045e850a", "Zigbee", true, false,
-    false },
+    false, false },
   { "Light 4", "02feb15a-bf94-4f33-9794-adfb25c7bc60", "BLE", false, false,
-    false },
+    false, false },
   { "Light 5", "e2f0109f-ef7d-496a-9676-d3d87b38e52f", "BLE", true, false,
-    false }
+    false, false }
 };
 
 #if defined(_WIN32)
@@ -414,49 +415,52 @@ setup_virtual_light(size_t i, size_t virtual_device_index)
 static void
 poll_for_discovered_devices(void)
 {
-  size_t virtual_device_index;
   for (size_t i = 0; i < VOD_COUNT; i++) {
-    if (virtual_lights[i].discovered && !virtual_lights[i].added_to_bridge) {
-      OC_PRINTF("Adding %s to bridge\n", virtual_lights[i].device_name);
+    if (!virtual_lights[i].discovered || virtual_lights[i].added_to_bridge) {
+      continue;
+    }
+    OC_PRINTF("Adding %s to bridge\n", virtual_lights[i].device_name);
 
-      virtual_device_index = oc_bridge_get_virtual_device_index(
-        (uint8_t *)virtual_lights[i].uuid, OC_UUID_LEN,
-        virtual_lights[i].eco_system);
-      if (virtual_device_index != 0) {
-        // the virtual device and its resources exist, bring it online
-        if (oc_bridge_add_vod(virtual_device_index) != 0) {
-          OC_PRINTF("FAILED to bring %s online\n",
-                    virtual_lights[i].device_name);
-          continue;
-        }
-        virtual_lights[i].added_to_bridge = true;
-        continue;
-      }
-
+    bool online;
+    size_t virtual_device_index = oc_bridge_get_virtual_device_index(
+      (uint8_t *)virtual_lights[i].uuid, OC_UUID_LEN,
+      virtual_lights[i].eco_system);
+    if (virtual_device_index != 0) {
+      // the virtual device exists, bring it online
+      online = oc_bridge_add_vod(virtual_device_index) == 0;
+    } else {
       virtual_device_index = oc_bridge_add_virtual_device(
         (uint8_t *)virtual_lights[i].uuid, OC_UUID_LEN,
         virtual_lights[i].eco_system, "/oic/d", "oic.d.light",
         virtual_lights[i].device_name, "ocf.2.0.0",
         "ocf.res.1.0.0, ocf.sh.1.0.0", NULL, NULL);
-      bool online = virtual_device_index != 0;
+      online = virtual_device_index != 0;
       if (!online) {
         // the device can be created but kept offline, when its connectivity
         // cannot be initialized; it is brought online by the next poll
         virtual_device_index = oc_bridge_get_virtual_device_index(
           (uint8_t *)virtual_lights[i].uuid, OC_UUID_LEN,
           virtual_lights[i].eco_system);
-        OC_PRINTF("FAILED to add %s to the bridge\n",
-                  virtual_lights[i].device_name);
-        if (virtual_device_index == 0) {
-          continue;
-        }
       }
+    }
+    if (virtual_device_index == 0) {
+      OC_PRINTF("FAILED to add %s to the bridge\n",
+                virtual_lights[i].device_name);
+      continue;
+    }
+    if (!online) {
+      OC_PRINTF("FAILED to bring %s online\n", virtual_lights[i].device_name);
+    }
+    // the resources are created once per virtual device, also when it was kept
+    // offline or when an earlier setup failed
+    if (!virtual_lights[i].resources_set_up) {
       if (!setup_virtual_light(i, virtual_device_index)) {
         oc_bridge_delete_virtual_device(virtual_device_index);
         continue;
       }
-      virtual_lights[i].added_to_bridge = online;
+      virtual_lights[i].resources_set_up = true;
     }
+    virtual_lights[i].added_to_bridge = online;
   }
 }
 
@@ -722,7 +726,9 @@ delete_light(unsigned int index)
     (uint8_t *)virtual_lights[index].uuid, OC_UUID_LEN,
     virtual_lights[index].eco_system);
   if (device_index != 0) {
-    oc_bridge_delete_virtual_device(device_index);
+    if (oc_bridge_delete_virtual_device(device_index) == 0) {
+      virtual_lights[index].resources_set_up = false;
+    }
     virtual_lights[index].discovered = false;
     virtual_lights[index].added_to_bridge = false;
   }
