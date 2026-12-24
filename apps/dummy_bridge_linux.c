@@ -257,13 +257,12 @@ handle_signal(int signal)
 {
   (void)signal;
   OC_ATOMIC_STORE8(quit, 1);
-  // do not take the mutex in the signal handler, the interrupted thread might
-  // hold it
 #if defined(_WIN32)
+  // the console handler runs in its own thread
   WakeConditionVariable(&cv);
-#elif defined(__linux__)
-  pthread_cond_signal(&cv);
 #endif
+  // on Linux, SIGINT is delivered only to the main thread, its read of the
+  // standard input is interrupted and it requests the shutdown
 }
 
 static virtual_light_t *
@@ -843,7 +842,14 @@ main(void)
     return -1;
   }
 #elif defined(__linux__)
-  if (pthread_create(&event_thread, NULL, &ocf_event_thread, NULL) != 0) {
+  // the event thread does not handle SIGINT, the main thread does
+  sigset_t sigint_set;
+  sigemptyset(&sigint_set);
+  sigaddset(&sigint_set, SIGINT);
+  pthread_sigmask(SIG_BLOCK, &sigint_set, NULL);
+  int err = pthread_create(&event_thread, NULL, &ocf_event_thread, NULL);
+  pthread_sigmask(SIG_UNBLOCK, &sigint_set, NULL);
+  if (err != 0) {
     return -1;
   }
 #endif
