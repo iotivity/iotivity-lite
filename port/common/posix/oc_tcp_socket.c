@@ -41,7 +41,12 @@
 
 #include <errno.h>
 #include <netinet/in.h>
+#ifdef ESP_PLATFORM
+// ESP-IDF provides select() but no poll()
+#include <sys/select.h>
+#else /* !ESP_PLATFORM */
 #include <poll.h>
+#endif /* ESP_PLATFORM */
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -548,7 +553,20 @@ tcp_socket_wait_for_send(OC_SOCKET_T sock, oc_clock_time_t deadline)
     .tv_usec = (timeout_ms % 1000) * 1000,
   };
   return select(0, NULL, &wfds, NULL, &tv) > 0;
-#else  /* !_WIN32 */
+#elif defined(ESP_PLATFORM)
+  int ret;
+  do {
+    fd_set wfds;
+    FD_ZERO(&wfds);
+    FD_SET(sock, &wfds);
+    struct timeval tv = {
+      .tv_sec = timeout_ms / 1000,
+      .tv_usec = (timeout_ms % 1000) * 1000,
+    };
+    ret = select(sock + 1, NULL, &wfds, NULL, &tv);
+  } while (ret < 0 && errno == EINTR);
+  return ret > 0;
+#else  /* !_WIN32 && !ESP_PLATFORM */
   struct pollfd pfd = {
     .fd = sock,
     .events = POLLOUT,
