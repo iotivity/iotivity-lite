@@ -663,7 +663,7 @@ push_configurator_multithread_linux: libiotivity-lite-client-server.a $(ROOT_DIR
 	@mkdir -p $@_creds
 	${CC} -o $@ ../../apps/$@.c libiotivity-lite-client-server.a -DOC_CLIENT -DOC_SERVER ${CFLAGS}  ${LIBS}
 
-dummy_bridge_linux: libiotivity-lite-client-server.a $(ROOT_DIR)/apps/dummy_bridge_linux.c
+dummy_bridge_linux: libiotivity-lite-client-server.a $(ROOT_DIR)/apps/dummy_bridge_linux.c copy_idd_files
 	@mkdir -p $@_creds
 	${CC} -o $@ ../../apps/$@.c libiotivity-lite-client-server.a -DOC_CLIENT -DOC_SERVER ${CFLAGS}  ${LIBS}
 

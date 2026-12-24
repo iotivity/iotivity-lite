@@ -19,6 +19,7 @@
 #include "oc_bridge.h"
 #include "oc_core_res.h"
 #include "port/oc_clock.h"
+#include "util/oc_atomic.h"
 #if defined(_WIN32)
 #include <windows.h>
 #elif defined(__linux__)
@@ -47,18 +48,16 @@ static CRITICAL_SECTION cs;
 
 #elif defined(__linux__)
 static pthread_t event_thread;
-static pthread_mutex_t app_sync_lock;
-static pthread_mutex_t mutex;
+static pthread_mutex_t app_sync_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t cv;
 
 /* OS specific definition for lock/unlock */
 #define app_mutex_lock(m) pthread_mutex_lock(&(m))
 #define app_mutex_unlock(m) pthread_mutex_unlock(&(m))
-
-static struct timespec ts;
 #endif
 
-int quit = 0;
+static OC_ATOMIC_INT8_T quit = 0;
 
 /*
  * There are two ways that GET/POST/PUT calls can get the information about a
@@ -247,11 +246,24 @@ signal_event_loop(void)
 }
 
 static void
+request_quit(void)
+{
+  OC_ATOMIC_STORE8(quit, 1);
+  signal_event_loop();
+}
+
+static void
 handle_signal(int signal)
 {
   (void)signal;
-  signal_event_loop();
-  quit = 1;
+  OC_ATOMIC_STORE8(quit, 1);
+  // do not take the mutex in the signal handler, the interrupted thread might
+  // hold it
+#if defined(_WIN32)
+  WakeConditionVariable(&cv);
+#elif defined(__linux__)
+  pthread_cond_signal(&cv);
+#endif
 }
 
 static virtual_light_t *
@@ -321,25 +333,17 @@ post_binary_switch(oc_request_t *request, oc_interface_mask_t iface_mask,
   light = (virtual_light_t *)user_data;
 #endif
   OC_PRINTF("POST_BinarySwitch\n");
-  if (light) {
-    oc_rep_t *rep = request->request_payload;
-    if (rep != NULL) {
-      switch (rep->type) {
-      case OC_REP_BOOL:
-        oc_rep_get_bool(rep, "value", &light->on);
-        break;
-      default:
-        oc_send_response(request, OC_STATUS_BAD_REQUEST);
-        break;
-      }
-    }
-    if (display_ascii_ui) {
-      print_ascii_lights_ui();
-    }
-    oc_send_response(request, OC_STATUS_CHANGED);
-  } else {
+  bool value = false;
+  if (light == NULL ||
+      !oc_rep_get_bool(request->request_payload, "value", &value)) {
     oc_send_response(request, OC_STATUS_BAD_REQUEST);
+    return;
   }
+  light->on = value;
+  if (display_ascii_ui) {
+    print_ascii_lights_ui();
+  }
+  oc_send_response(request, OC_STATUS_CHANGED);
 }
 
 static void
@@ -349,11 +353,14 @@ put_binary_switch(oc_request_t *request, oc_interface_mask_t iface_mask,
   post_binary_switch(request, iface_mask, user_data);
 }
 
-static void
+static bool
 register_binaryswitch_resource(const char *name, const char *uri,
                                size_t device_index, void *user_data)
 {
   oc_resource_t *r = oc_new_resource(name, uri, 1, device_index);
+  if (r == NULL) {
+    return false;
+  }
   oc_resource_bind_resource_type(r, "oic.r.switch.binary");
   oc_resource_bind_resource_interface(r, OC_IF_A);
   oc_resource_set_default_interface(r, OC_IF_A);
@@ -361,13 +368,19 @@ register_binaryswitch_resource(const char *name, const char *uri,
   oc_resource_set_request_handler(r, OC_GET, get_binary_switch, user_data);
   oc_resource_set_request_handler(r, OC_POST, post_binary_switch, user_data);
   oc_resource_set_request_handler(r, OC_PUT, put_binary_switch, user_data);
-  oc_add_resource(r);
+  if (!oc_add_resource(r)) {
+    oc_delete_resource(r);
+    return false;
+  }
+  return true;
 }
 
 /*
  * TODO place this in a thread loop
  * When a device is discovered it will be added to
  * the bridge as a virtual_device
+ *
+ * Must be called with app_sync_lock held.
  */
 static void
 poll_for_discovered_devices(void)
@@ -376,7 +389,6 @@ poll_for_discovered_devices(void)
   for (size_t i = 0; i < VOD_COUNT; i++) {
     if (virtual_lights[i].discovered && !virtual_lights[i].added_to_bridge) {
       OC_PRINTF("Adding %s to bridge\n", virtual_lights[i].device_name);
-      app_mutex_lock(app_sync_lock);
 
       virtual_device_index = oc_bridge_get_virtual_device_index(
         (uint8_t *)virtual_lights[i].uuid, OC_UUID_LEN,
@@ -386,8 +398,8 @@ poll_for_discovered_devices(void)
         if (oc_bridge_add_vod(virtual_device_index) != 0) {
           OC_PRINTF("FAILED to bring %s online\n",
                     virtual_lights[i].device_name);
+          continue;
         }
-        app_mutex_unlock(app_sync_lock);
         virtual_lights[i].added_to_bridge = true;
         continue;
       }
@@ -397,26 +409,31 @@ poll_for_discovered_devices(void)
         virtual_lights[i].eco_system, "/oic/d", "oic.d.light",
         virtual_lights[i].device_name, "ocf.2.0.0",
         "ocf.res.1.0.0, ocf.sh.1.0.0", NULL, NULL);
-      if (virtual_device_index != 0) {
-#if USE_VIRTUAL_DEVICE_LOOKUP
-        register_binaryswitch_resource(virtual_lights[i].device_name,
-                                       "/bridge/light/switch",
-                                       virtual_device_index, NULL);
-#else
-        register_binaryswitch_resource(
-          virtual_lights[i].device_name, "/bridge/light/switch",
-          virtual_device_index, &virtual_lights[i]);
-#endif
-        // the immutable_device_identifier ("piid")
-        oc_uuid_t piid;
-        oc_str_to_uuid(virtual_lights[i].uuid, &piid);
-        oc_set_immutable_device_identifier(virtual_device_index, &piid);
-        // Set Introspection Device Data
-        set_idd_from_file("dummy_bridge_virtual_light_IDD.cbor",
-                          virtual_device_index);
+      if (virtual_device_index == 0) {
+        OC_PRINTF("FAILED to add %s to the bridge\n",
+                  virtual_lights[i].device_name);
+        continue;
       }
-
-      app_mutex_unlock(app_sync_lock);
+#if USE_VIRTUAL_DEVICE_LOOKUP
+      void *switch_user_data = NULL;
+#else
+      void *switch_user_data = &virtual_lights[i];
+#endif
+      if (!register_binaryswitch_resource(
+            virtual_lights[i].device_name, "/bridge/light/switch",
+            virtual_device_index, switch_user_data)) {
+        OC_PRINTF("FAILED to create switch resource of %s\n",
+                  virtual_lights[i].device_name);
+        oc_bridge_delete_virtual_device(virtual_device_index);
+        continue;
+      }
+      // the immutable_device_identifier ("piid")
+      oc_uuid_t piid;
+      oc_str_to_uuid(virtual_lights[i].uuid, &piid);
+      oc_set_immutable_device_identifier(virtual_device_index, &piid);
+      // Set Introspection Device Data
+      set_idd_from_file("dummy_bridge_virtual_light_IDD.cbor",
+                        virtual_device_index);
       virtual_lights[i].added_to_bridge = true;
     }
   }
@@ -427,7 +444,7 @@ DWORD WINAPI
 ocf_event_thread(LPVOID lpParam)
 {
   oc_clock_time_t next_event;
-  while (quit != 1) {
+  while (OC_ATOMIC_LOAD8(quit) != 1) {
     app_mutex_lock(app_sync_lock);
     next_event = oc_main_poll();
     app_mutex_unlock(app_sync_lock);
@@ -451,20 +468,25 @@ static void *
 ocf_event_thread(void *data)
 {
   (void)data;
-  oc_clock_time_t next_event;
-  while (quit != 1) {
+  oc_clock_time_t next_event_mt;
+  while (OC_ATOMIC_LOAD8(quit) != 1) {
     app_mutex_lock(app_sync_lock);
-    next_event = oc_main_poll_v1();
+    next_event_mt = oc_main_poll_v1();
     app_mutex_unlock(app_sync_lock);
 
     app_mutex_lock(mutex);
-    if (next_event == 0) {
+    if (OC_ATOMIC_LOAD8(quit) == 1) {
+      // quit was requested before the lock was acquired, don't wait
+    } else if (next_event_mt == 0) {
       pthread_cond_wait(&cv, &mutex);
     } else {
-      ts.tv_sec = (__time_t)(next_event / OC_CLOCK_SECOND);
-      ts.tv_nsec = (__syscall_slong_t)((double)(next_event % OC_CLOCK_SECOND) *
-                                       1.e09 / OC_CLOCK_SECOND);
-      pthread_cond_timedwait(&cv, &mutex, &ts);
+      struct timespec next_event = { 1, 0 };
+      oc_clock_time_t next_event_cv;
+      if (oc_clock_monotonic_time_to_posix(next_event_mt, CLOCK_MONOTONIC,
+                                           &next_event_cv)) {
+        next_event = oc_clock_time_to_timespec(next_event_cv);
+      }
+      pthread_cond_timedwait(&cv, &mutex, &next_event);
     }
     app_mutex_unlock(mutex);
   }
@@ -477,9 +499,11 @@ static void
 display_menu(void)
 {
   OC_PRINTF("\n");
+  app_mutex_lock(app_sync_lock);
   if (display_ascii_ui) {
     print_ascii_lights_ui();
   }
+  app_mutex_unlock(app_sync_lock);
   OC_PRINTF("################################################\n");
   OC_PRINTF("Dummy Bridge\n");
   OC_PRINTF("################################################\n");
@@ -508,6 +532,7 @@ display_menu(void)
   OC_PRINTF("Select option: \n");
 }
 
+/* Must be called with app_sync_lock held. */
 static void
 disconnect_light(unsigned int index)
 {
@@ -532,6 +557,7 @@ disconnect_light(unsigned int index)
 static void
 discover_light(unsigned int index)
 {
+  app_mutex_lock(app_sync_lock);
   virtual_lights[index].discovered = !virtual_lights[index].discovered;
   // virtual_lights[index].discovered = true;
   // TODO Move the poll code into its own thread.
@@ -543,11 +569,13 @@ discover_light(unsigned int index)
       disconnect_light(index);
     }
   }
+  app_mutex_unlock(app_sync_lock);
 }
 
 static void
 display_summary(void)
 {
+  app_mutex_lock(app_sync_lock);
   for (size_t i = 0; i < VOD_COUNT; i++) {
     char di_str[OC_UUID_LEN] = "\0";
     if (virtual_lights[i].added_to_bridge) {
@@ -573,18 +601,37 @@ display_summary(void)
   }
   OC_PRINTF((discover_vitual_devices) ? "ACTIVELY DISCOVERING DEVICES\n"
                                       : "NOT DISCOVERING DEVICES\n");
+  app_mutex_unlock(app_sync_lock);
 }
-#define SCANF(...)                                                             \
-  do {                                                                         \
-    if (scanf(__VA_ARGS__) <= 0) {                                             \
-      OC_PRINTF("ERROR Invalid input\n");                                      \
-      while ((c = getchar()) != EOF && c != '\n')                              \
-        ;                                                                      \
-      fflush(stdin);                                                           \
-    }                                                                          \
-  } while (0)
+
+/*
+ * Read a menu option from stdin. Returns false if no valid option was read. On
+ * EOF the application shutdown is requested.
+ */
+static bool
+read_option(int *option)
+{
+  int ret = scanf("%d", option);
+  if (ret == 1) {
+    return true;
+  }
+  if (ret == EOF) {
+    request_quit();
+    return false;
+  }
+  OC_PRINTF("ERROR Invalid input\n");
+  int ch;
+  while ((ch = getchar()) != EOF && ch != '\n') {
+    // drain the rest of the line
+  }
+  if (ch == EOF) {
+    request_quit();
+  }
+  return false;
+}
 
 #ifdef OC_SECURITY
+/* Must be called with app_sync_lock held. */
 static void
 reset_light(unsigned int index)
 {
@@ -615,8 +662,11 @@ reset_device(void)
   OC_PRINTF("[5] Reset 'Light 5'\n");
   OC_PRINTF("################################################\n");
   OC_PRINTF("Select option: \n");
-  int c = 1000;
-  SCANF("%d", &c);
+  int c;
+  if (!read_option(&c)) {
+    return;
+  }
+  app_mutex_lock(app_sync_lock);
   switch (c) {
   case 0:
     oc_reset_device(0u);
@@ -639,9 +689,11 @@ reset_device(void)
   default:
     break;
   }
+  app_mutex_unlock(app_sync_lock);
 }
 #endif /* OC_SECURITY */
 
+/* Must be called with app_sync_lock held. */
 static void
 delete_light(unsigned int index)
 {
@@ -666,8 +718,11 @@ delete_device(void)
   OC_PRINTF("[5] Delete 'Light 5'\n");
   OC_PRINTF("################################################\n");
   OC_PRINTF("Select option: \n");
-  int c = 1000;
-  SCANF("%d", &c);
+  int c;
+  if (!read_option(&c)) {
+    return;
+  }
+  app_mutex_lock(app_sync_lock);
   switch (c) {
   case 1:
     delete_light(0u);
@@ -687,6 +742,7 @@ delete_device(void)
   default:
     break;
   }
+  app_mutex_unlock(app_sync_lock);
 }
 
 static bool
@@ -716,6 +772,17 @@ main(void)
   sa.sa_flags = 0;
   sa.sa_handler = handle_signal;
   sigaction(SIGINT, &sa, NULL);
+
+  pthread_condattr_t attr;
+  if (pthread_condattr_init(&attr) != 0) {
+    return -1;
+  }
+  if (pthread_condattr_setclock(&attr, CLOCK_MONOTONIC) != 0 ||
+      pthread_cond_init(&cv, &attr) != 0) {
+    pthread_condattr_destroy(&attr);
+    return -1;
+  }
+  pthread_condattr_destroy(&attr);
 #endif
 
 #if 0
@@ -760,9 +827,11 @@ main(void)
 #endif
 
   int c;
-  while (quit != 1) {
+  while (OC_ATOMIC_LOAD8(quit) != 1) {
     display_menu();
-    SCANF("%d", &c);
+    if (!read_option(&c)) {
+      continue;
+    }
     switch (c) {
     case 0:
       continue;
@@ -786,10 +855,17 @@ main(void)
       display_summary();
       break;
     case 7:
+      app_mutex_lock(app_sync_lock);
       discover_vitual_devices = !discover_vitual_devices;
+      if (discover_vitual_devices) {
+        poll_for_discovered_devices();
+      }
+      app_mutex_unlock(app_sync_lock);
       break;
     case 8:
+      app_mutex_lock(app_sync_lock);
       display_ascii_ui = !display_ascii_ui;
+      app_mutex_unlock(app_sync_lock);
       break;
 #ifdef OC_SECURITY
     case 9:
@@ -800,7 +876,7 @@ main(void)
       delete_device();
       break;
     case 99:
-      handle_signal(0);
+      request_quit();
       break;
     default:
       break;
