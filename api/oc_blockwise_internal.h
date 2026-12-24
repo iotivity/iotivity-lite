@@ -210,40 +210,50 @@ oc_blockwise_state_t *oc_blockwise_find_response_buffer(
 void oc_blockwise_scrub_buffers_for_client_cb(const void *cb);
 
 /**
- * @brief find client blockwise request based on mid
+ * @brief find client blockwise request based on mid and the endpoint of the
+ * peer
  *
  * @param mid the message id
+ * @param endpoint the endpoint of the peer (cannot be NULL)
  * @return oc_blockwise_state_t* the blocktranfer
  */
-oc_blockwise_state_t *oc_blockwise_find_request_buffer_by_mid(uint16_t mid);
+oc_blockwise_state_t *oc_blockwise_find_request_buffer_by_mid(
+  uint16_t mid, const oc_endpoint_t *endpoint) OC_NONNULL();
 
 /**
- * @brief find client blockwise response based on mid
+ * @brief find client blockwise response based on mid and the endpoint of the
+ * peer
  *
  * @param mid the message id
+ * @param endpoint the endpoint of the peer (cannot be NULL)
  * @return oc_blockwise_state_t* the blocktranfer
  */
-oc_blockwise_state_t *oc_blockwise_find_response_buffer_by_mid(uint16_t mid);
+oc_blockwise_state_t *oc_blockwise_find_response_buffer_by_mid(
+  uint16_t mid, const oc_endpoint_t *endpoint) OC_NONNULL();
 
 /**
- * @brief find client blockwise request by token
+ * @brief find client blockwise request by token and the endpoint of the peer
  *
  * @param token the token
  * @param token_len the token length
+ * @param endpoint the endpoint of the peer (cannot be NULL)
  * @return oc_blockwise_state_t* the blocktranfer
  */
 oc_blockwise_state_t *oc_blockwise_find_request_buffer_by_token(
-  const uint8_t *token, uint8_t token_len);
+  const uint8_t *token, uint8_t token_len, const oc_endpoint_t *endpoint)
+  OC_NONNULL(3);
 
 /**
- * @brief find client blockwise response by token
+ * @brief find client blockwise response by token and the endpoint of the peer
  *
  * @param token the token
  * @param token_len the token length
+ * @param endpoint the endpoint of the peer (cannot be NULL)
  * @return oc_blockwise_state_t* the blocktransfer
  */
 oc_blockwise_state_t *oc_blockwise_find_response_buffer_by_token(
-  const uint8_t *token, uint8_t token_len);
+  const uint8_t *token, uint8_t token_len, const oc_endpoint_t *endpoint)
+  OC_NONNULL(3);
 
 /**
  * @brief find client request by client callback & endpoint

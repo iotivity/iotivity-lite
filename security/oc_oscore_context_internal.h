@@ -20,8 +20,10 @@
 #define OC_OSCORE_CONTEXT_INTERNAL_H
 
 #include "messaging/coap/oscore_constants.h"
+#include "oc_endpoint.h"
 #include "oc_helpers.h"
 #include "oc_uuid.h"
+#include "util/oc_compiler.h"
 #include <inttypes.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -77,9 +79,14 @@ oc_oscore_context_t *oc_oscore_find_context_by_kid(oc_oscore_context_t *ctx,
                                                    const uint8_t *kid,
                                                    uint8_t kid_len);
 
+/**
+ * @brief find the OSCORE context of a request by the token and the message id
+ * of the response and the endpoint of the peer that sent the response
+ */
 oc_oscore_context_t *oc_oscore_find_context_by_token_mid(
-  size_t device, const uint8_t *token, uint8_t token_len, uint16_t mid,
-  const uint8_t **request_piv, uint8_t *request_piv_len, bool tcp);
+  const oc_endpoint_t *endpoint, const uint8_t *token, uint8_t token_len,
+  uint16_t mid, const uint8_t **request_piv, uint8_t *request_piv_len)
+  OC_NONNULL(1, 5, 6);
 
 oc_oscore_context_t *oc_oscore_find_group_context(void);
 

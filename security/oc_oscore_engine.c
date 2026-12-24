@@ -155,9 +155,8 @@ oscore_parse_message(oc_message_t *message)
     /* Search for OSCORE context by token */
     OC_DBG("### searching for OSCORE context by token ###");
     oscore_ctx = oc_oscore_find_context_by_token_mid(
-      message->endpoint.device, oscore_pkt.token, oscore_pkt.token_len,
-      oscore_pkt.mid, &request_piv, &request_piv_len,
-      message->endpoint.flags & TCP);
+      &message->endpoint, oscore_pkt.token, oscore_pkt.token_len,
+      oscore_pkt.mid, &request_piv, &request_piv_len);
   }
 
   if (!oscore_ctx) {

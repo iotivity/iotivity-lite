@@ -145,6 +145,56 @@ oc_ri_find_client_cb_by_token(const uint8_t *token, uint8_t token_len)
                                      &match);
 }
 
+typedef struct
+{
+  client_cb_match_token_t token;
+  const oc_endpoint_t *endpoint;
+} client_cb_match_token_endpoint_t;
+
+static bool
+client_cb_is_multicast(const oc_client_cb_t *client_cb)
+{
+  if (client_cb->multicast) {
+    return true;
+  }
+  if ((client_cb->endpoint.flags & IPV6) != 0) {
+    return client_cb->endpoint.addr.ipv6.address[0] == 0xff;
+  }
+#ifdef OC_IPV4
+  if ((client_cb->endpoint.flags & IPV4) != 0) {
+    return (client_cb->endpoint.addr.ipv4.address[0] & 0xf0) == 0xe0;
+  }
+#endif /* OC_IPV4 */
+  return false;
+}
+
+static bool
+client_cb_filter_is_equal_by_token_and_endpoint(const oc_client_cb_t *client_cb,
+                                                const void *user_data)
+{
+  const client_cb_match_token_endpoint_t *match =
+    (const client_cb_match_token_endpoint_t *)user_data;
+  // responses to a multicast request are sent by any device
+  return client_cb_filter_is_equal_by_token(client_cb, &match->token) &&
+         (client_cb_is_multicast(client_cb) ||
+          oc_endpoint_compare(&client_cb->endpoint, match->endpoint) == 0);
+}
+
+oc_client_cb_t *
+oc_client_cb_find_by_token_and_endpoint(const uint8_t *token, uint8_t token_len,
+                                        const oc_endpoint_t *endpoint)
+{
+  client_cb_match_token_endpoint_t match = {
+    .token = {
+      .data = token,
+      .length = token_len,
+    },
+    .endpoint = endpoint,
+  };
+  return oc_client_cb_find_by_filter(
+    client_cb_filter_is_equal_by_token_and_endpoint, &match);
+}
+
 static bool
 client_cb_filter_is_equal_by_mid(const oc_client_cb_t *client_cb,
                                  const void *user_data)
