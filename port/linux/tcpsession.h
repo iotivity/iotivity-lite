@@ -26,6 +26,7 @@
 
 #include "port/oc_clock.h"
 #include "port/oc_connectivity.h"
+#include "port/oc_tcp_socket_internal.h"
 #include "ipcontext.h"
 #include "oc_endpoint.h"
 #include "tcpcontext.h"
@@ -121,11 +122,6 @@ void tcp_session_handle_signal(void);
  * @brief Stop and deallocate all sessions.
  */
 void tcp_session_shutdown(const ip_context_t *dev);
-
-#ifndef OC_TCP_RECEIVE_TIMEOUT
-/// timeout in seconds of receiving a started message from a TCP session
-#define OC_TCP_RECEIVE_TIMEOUT (10)
-#endif /* OC_TCP_RECEIVE_TIMEOUT */
 
 /**
  * @brief Deallocate sessions that did not finish receiving of a started message
