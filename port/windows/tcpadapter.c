@@ -1072,27 +1072,32 @@ oc_tcp_connectivity_shutdown(ip_context_t *dev)
 #endif /* OC_IPV4 */
 #endif /* OC_SECURITY */
 
-  oc_tcp_adapter_mutex_lock();
-  tcp_session_t *session = (tcp_session_t *)oc_list_head(session_list), *next;
-  while (session != NULL) {
-    next = session->next;
-    if (session->dev->device == dev->device) {
-      oc_endpoint_t endpoint;
-      SOCKET sock;
-      HANDLE sock_event;
-      // the mutex is recursive, the release is done by the same thread
-      release_message(
-        free_tcp_session_locked(session, &endpoint, &sock, &sock_event, NULL));
-      WSACloseEvent(sock_event);
-      closesocket(sock);
-      if (!oc_session_events_disconnect_is_ongoing()) {
-        oc_session_end_event(&endpoint);
-      }
-      OC_DBG("freed TCP session");
+  // free one session at a time, the message and the session end event are
+  // released without holding the mutex
+  for (;;) {
+    oc_tcp_adapter_mutex_lock();
+    tcp_session_t *session = (tcp_session_t *)oc_list_head(session_list);
+    while (session != NULL && session->dev->device != dev->device) {
+      session = session->next;
     }
-    session = next;
+    if (session == NULL) {
+      oc_tcp_adapter_mutex_unlock();
+      break;
+    }
+    oc_endpoint_t endpoint;
+    SOCKET sock;
+    HANDLE sock_event;
+    oc_message_t *message =
+      free_tcp_session_locked(session, &endpoint, &sock, &sock_event, NULL);
+    oc_tcp_adapter_mutex_unlock();
+    release_message(message);
+    WSACloseEvent(sock_event);
+    closesocket(sock);
+    if (!oc_session_events_disconnect_is_ongoing()) {
+      oc_session_end_event(&endpoint);
+    }
+    OC_DBG("freed TCP session");
   }
-  oc_tcp_adapter_mutex_unlock();
   // sessions scheduled to be freed by other threads meanwhile
   process_signal(INVALID_SOCKET, dev);
 

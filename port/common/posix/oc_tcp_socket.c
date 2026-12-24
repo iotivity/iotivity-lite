@@ -554,28 +554,29 @@ tcp_socket_wait_for_send(OC_SOCKET_T sock, oc_clock_time_t deadline)
   };
   return select(0, NULL, &wfds, NULL, &tv) > 0;
 #elif defined(ESP_PLATFORM)
-  int ret;
-  do {
-    fd_set wfds;
-    FD_ZERO(&wfds);
-    FD_SET(sock, &wfds);
-    struct timeval tv = {
-      .tv_sec = timeout_ms / 1000,
-      .tv_usec = (timeout_ms % 1000) * 1000,
-    };
-    ret = select(sock + 1, NULL, &wfds, NULL, &tv);
-  } while (ret < 0 && errno == EINTR);
-  return ret > 0;
+  if (sock < 0 || sock >= FD_SETSIZE) {
+    return false;
+  }
+  fd_set wfds;
+  FD_ZERO(&wfds);
+  FD_SET(sock, &wfds);
+  struct timeval tv = {
+    .tv_sec = timeout_ms / 1000,
+    .tv_usec = (timeout_ms % 1000) * 1000,
+  };
+  int ret = select(sock + 1, NULL, &wfds, NULL, &tv);
+  // after an interrupt the caller tries to send again and waits only until
+  // the deadline
+  return ret > 0 || (ret < 0 && errno == EINTR);
 #else  /* !_WIN32 && !ESP_PLATFORM */
   struct pollfd pfd = {
     .fd = sock,
     .events = POLLOUT,
   };
-  int ret;
-  do {
-    ret = poll(&pfd, 1, (int)timeout_ms);
-  } while (ret < 0 && errno == EINTR);
-  return ret > 0;
+  int ret = poll(&pfd, 1, (int)timeout_ms);
+  // after an interrupt the caller tries to send again and waits only until
+  // the deadline
+  return ret > 0 || (ret < 0 && errno == EINTR);
 #endif /* _WIN32 */
 }
 
