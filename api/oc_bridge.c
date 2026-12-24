@@ -70,6 +70,10 @@
 OC_LIST(g_vods);
 static oc_resource_t *g_vodlist_res = NULL;
 static size_t g_bridge_device = 0;
+#ifdef OC_SECURITY
+/* The bridge became unowned: the unowned VODs must be reset. */
+static bool g_reset_unowned_vods = false;
+#endif /* OC_SECURITY */
 
 /* Allowed values of the econame property (OCF Bridging Framework) */
 static const char *g_econames[] = {
@@ -343,20 +347,21 @@ bridge_vod_should_be_connected(const oc_virtual_device_t *vod)
           bridge_device_is_owned(vod->index));
 }
 
-static void
+static bool
 bridge_vod_connect(oc_virtual_device_t *vod)
 {
   if (vod->is_vod_connected) {
-    return;
+    return true;
   }
   oc_connectivity_ports_t ports;
   memset(&ports, 0, sizeof(ports));
   if (oc_connectivity_init(vod->index, ports) < 0) {
     OC_ERR("oc_bridge: cannot initialize connectivity of VOD(%zu)", vod->index);
-    return;
+    return false;
   }
   vod->is_vod_connected = true;
   OC_DBG("oc_bridge: connectivity of VOD(%zu) initialized", vod->index);
+  return true;
 }
 
 static void
@@ -370,30 +375,38 @@ bridge_vod_disconnect(oc_virtual_device_t *vod)
   OC_DBG("oc_bridge: connectivity of VOD(%zu) shut down", vod->index);
 }
 
-static void
+/* Returns false if the connectivity of the VOD cannot be initialized (a VOD
+ * that should be disconnected is not a failure). */
+static bool
 bridge_vod_update_connectivity(oc_virtual_device_t *vod)
 {
   if (bridge_vod_should_be_connected(vod)) {
-    bridge_vod_connect(vod);
-    return;
+    return bridge_vod_connect(vod);
   }
-#ifdef OC_SECURITY
-  if (vod->is_vod_connected && vod->is_vod_online &&
-      !bridge_device_is_owned(vod->index)) {
-    // the bridge became unowned: the unowned VOD will be accessible again in
-    // RFOTM as if it had just transitioned from RESET to RFOTM
-    oc_reset_device(vod->index);
-  }
-#endif /* OC_SECURITY */
   bridge_vod_disconnect(vod);
+  return true;
 }
 
 static oc_event_callback_retval_t
 bridge_update_connectivity_async(void *data)
 {
   (void)data;
+#ifdef OC_SECURITY
+  bool reset_unowned =
+    g_reset_unowned_vods && !bridge_device_is_owned(g_bridge_device);
+  g_reset_unowned_vods = false;
+#endif /* OC_SECURITY */
   for (oc_virtual_device_t *vod = oc_vod_map_get_mapping_list(); vod != NULL;
        vod = vod->next) {
+#ifdef OC_SECURITY
+    if (reset_unowned && bridge_is_virtual_device(vod->index) &&
+        !bridge_device_is_owned(vod->index)) {
+      // the bridge became unowned: the unowned VOD (online or not) will be
+      // accessible again in RFOTM as if it had just transitioned from RESET to
+      // RFOTM
+      oc_reset_device(vod->index);
+    }
+#endif /* OC_SECURITY */
     bridge_vod_update_connectivity(vod);
   }
   return OC_EVENT_DONE;
@@ -419,6 +432,9 @@ bridge_owned_changed(const oc_uuid_t *device_uuid, size_t device_index,
   }
   if (device_index == g_bridge_device) {
     OC_DBG("oc_bridge: bridge %s", owned ? "owned" : "unowned");
+    if (!owned) {
+      g_reset_unowned_vods = true;
+    }
     bridge_schedule_update_connectivity();
     return;
   }
@@ -471,11 +487,20 @@ oc_bridge_add_bridge_device(const char *name, const char *spec_version,
   }
   size_t bridge_device = oc_core_get_num_devices() - 1;
 
+#ifdef OC_SECURITY
+  // required to update the vods list and the connectivity of the VODs
+  if (oc_add_ownership_status_cb_v1(bridge_owned_changed, NULL) != 0) {
+    OC_ERR("oc_bridge: cannot add ownership status callback");
+    return -1;
+  }
+  g_reset_unowned_vods = false;
+#endif /* OC_SECURITY */
+
   oc_resource_t *res =
     oc_new_resource(name, OC_BRIDGE_VODLIST_URI, 1, bridge_device);
   if (res == NULL) {
     OC_ERR("oc_bridge: cannot allocate %s resource", OC_BRIDGE_VODLIST_RT);
-    return -1;
+    goto error;
   }
   oc_resource_bind_resource_type(res, OC_BRIDGE_VODLIST_RT);
   oc_resource_bind_resource_interface(res, OC_IF_R);
@@ -489,7 +514,7 @@ oc_bridge_add_bridge_device(const char *name, const char *spec_version,
   if (!oc_add_resource(res)) {
     OC_ERR("oc_bridge: cannot add %s resource", OC_BRIDGE_VODLIST_RT);
     oc_delete_resource(res);
-    return -1;
+    goto error;
   }
   g_vodlist_res = res;
   g_bridge_device = bridge_device;
@@ -500,13 +525,13 @@ oc_bridge_add_bridge_device(const char *name, const char *spec_version,
     OC_DBG("oc_bridge: no stored list of VODs");
   }
   oc_vod_map_init(bridge_device);
-
-#ifdef OC_SECURITY
-  if (oc_add_ownership_status_cb_v1(bridge_owned_changed, NULL) != 0) {
-    OC_ERR("oc_bridge: cannot add ownership status callback");
-  }
-#endif /* OC_SECURITY */
   return 0;
+
+error:
+#ifdef OC_SECURITY
+  oc_remove_ownership_status_cb(bridge_owned_changed, NULL);
+#endif /* OC_SECURITY */
+  return -1;
 }
 
 void
@@ -519,6 +544,9 @@ oc_bridge_shutdown(void)
   oc_remove_ownership_status_cb(bridge_owned_changed, NULL);
 #endif /* OC_SECURITY */
   oc_remove_delayed_callback(NULL, bridge_update_connectivity_async);
+#ifdef OC_SECURITY
+  g_reset_unowned_vods = false;
+#endif /* OC_SECURITY */
   vods_free();
   oc_vod_map_free();
   // the resource is deleted with the other application resources
@@ -567,6 +595,10 @@ oc_bridge_add_virtual_device(const uint8_t *virtual_device_id,
     oc_vod_map_remove_mapping_entry(index);
   }
 
+  // a stored mapping (e.g. after a restart) is kept if the device cannot be
+  // added, so the VOD keeps its index (and its stored data) for a retry
+  bool new_mapping = oc_vod_map_get_vod_index(
+                       virtual_device_id, virtual_device_id_size, econame) == 0;
   index = oc_vod_map_add_mapping_entry(virtual_device_id,
                                        virtual_device_id_size, econame);
   if (index == 0) {
@@ -587,7 +619,9 @@ oc_bridge_add_virtual_device(const uint8_t *virtual_device_id,
   oc_device_info_t *device = oc_core_add_new_device_at_index(cfg, index);
   if (device == NULL) {
     OC_ERR("oc_bridge: cannot add VOD(%zu)", index);
-    oc_vod_map_remove_mapping_entry(index);
+    if (new_mapping) {
+      oc_vod_map_remove_mapping_entry(index);
+    }
     return 0;
   }
   oc_device_bind_resource_type(index, OC_BRIDGE_VIRTUAL_DEVICE_RT);
@@ -599,7 +633,11 @@ oc_bridge_add_virtual_device(const uint8_t *virtual_device_id,
 #ifndef OC_SECURITY
   vods_set_owned_vod(index, &device->di);
 #endif /* !OC_SECURITY */
-  bridge_vod_update_connectivity(vod);
+  if (!bridge_vod_update_connectivity(vod)) {
+    // the VOD is added, but it is not reachable: the caller can retry by
+    // oc_bridge_add_virtual_device or oc_bridge_add_vod
+    return 0;
+  }
   return index;
 }
 
@@ -612,8 +650,7 @@ oc_bridge_add_vod(size_t device_index)
   }
   oc_virtual_device_t *vod = oc_vod_map_get_mapping_entry(device_index);
   vod->is_vod_online = true;
-  bridge_vod_update_connectivity(vod);
-  return 0;
+  return bridge_vod_update_connectivity(vod) ? 0 : -1;
 }
 
 int
@@ -631,7 +668,7 @@ oc_bridge_remove_virtual_device(size_t device_index)
   return 0;
 }
 
-static void
+static bool
 bridge_vod_clear_storage(size_t device_index)
 {
   static const char *const stores[] = {
@@ -644,6 +681,9 @@ bridge_vod_clear_storage(size_t device_index)
     OCF_SEC_SP_STORE_NAME,
     OCF_SEC_AEL_STORE_NAME,
     OCF_SEC_SDI_STORE_NAME,
+#ifdef OC_PKI
+    "keypair",
+#endif /* OC_PKI */
 #endif /* OC_SECURITY */
 #ifdef OC_SOFTWARE_UPDATE
     OCF_SW_UPDATE_STORE_NAME,
@@ -656,9 +696,14 @@ bridge_vod_clear_storage(size_t device_index)
 #endif /* OC_CLOUD */
     OC_INTROSPECTION_WK_STORE_NAME,
   };
+  bool ok = true;
   for (size_t i = 0; i < OC_ARRAY_SIZE(stores); ++i) {
-    oc_storage_data_clear(stores[i], device_index);
+    if (!oc_storage_data_clear(stores[i], device_index)) {
+      OC_ERR("oc_bridge: cannot clear %s of VOD(%zu)", stores[i], device_index);
+      ok = false;
+    }
   }
+  return ok;
 }
 
 int
@@ -684,8 +729,12 @@ oc_bridge_delete_virtual_device(size_t device_index)
   oc_reset_device(device_index);
 #endif /* OC_SECURITY */
   vods_remove_vod(&di);
-  // a new device at the same index must not inherit the stored data
-  bridge_vod_clear_storage(device_index);
+  // a new device at the same index must not inherit the stored data, the
+  // device and its index are kept until the stored data are cleared, so the
+  // deletion can be retried
+  if (!bridge_vod_clear_storage(device_index)) {
+    return -1;
+  }
 
   oc_core_remove_device_at_index(device_index);
   oc_vod_map_remove_mapping_entry(device_index);

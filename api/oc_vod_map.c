@@ -104,13 +104,15 @@ vod_map_encode(size_t device, const void *data)
   return oc_rep_get_cbor_errno();
 }
 
-static void
+static bool
 vod_map_dump(void)
 {
   if (oc_storage_data_save(OC_VOD_MAP_STORE_NAME, g_bridge_device,
                            vod_map_encode, NULL) <= 0) {
     OC_ERR("oc_vod_map: cannot store the VOD mapping list");
+    return false;
   }
+  return true;
 }
 
 static bool
@@ -139,7 +141,7 @@ vod_map_decode_entry(const oc_rep_t *rep)
   char *econame = NULL;
   size_t econame_len = 0;
   if (!oc_rep_get_string(rep, "econame", &econame, &econame_len) ||
-      !oc_bridge_is_valid_econame(econame)) {
+      econame_len != strlen(econame) || !oc_bridge_is_valid_econame(econame)) {
     OC_ERR("oc_vod_map: decode 'econame' failed");
     return false;
   }
@@ -267,7 +269,13 @@ oc_vod_map_add_mapping_entry(const uint8_t *vod_id, size_t vod_id_size,
     return 0;
   }
   vod_map_insert_entry(vod);
-  vod_map_dump();
+  if (!vod_map_dump()) {
+    // an index that is not stored could be assigned to another VOD after a
+    // restart
+    oc_list_remove(g_vod_mapping_list, vod);
+    vod_map_free_entry(vod);
+    return 0;
+  }
   return vod->index;
 }
 

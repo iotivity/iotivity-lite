@@ -90,7 +90,7 @@ size_t oc_vod_map_get_vod_index(const uint8_t *vod_id, size_t vod_id_size,
  * @param vod_id_size size of vod_id (must be > 0)
  * @param econame ecosystem name of the bridged device (cannot be NULL)
  * @return index of the VOD
- * @return 0 on failure
+ * @return 0 on failure (a new entry that cannot be stored is not added)
  */
 size_t oc_vod_map_add_mapping_entry(const uint8_t *vod_id, size_t vod_id_size,
                                     const char *econame) OC_NONNULL();
