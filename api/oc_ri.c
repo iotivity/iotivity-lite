@@ -592,6 +592,7 @@ ri_delete_resource(oc_resource_t *resource, bool notify)
     oc_list_remove2(g_app_resources_to_be_deleted, resource) != NULL || removed;
 
   oc_remove_delayed_callback(resource, oc_delayed_delete_resource_cb);
+  oc_periodic_observe_callback_remove(resource);
   oc_notify_clear(resource);
 
   if (resource->num_observers > 0) {

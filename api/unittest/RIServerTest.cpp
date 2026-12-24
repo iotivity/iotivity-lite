@@ -209,6 +209,24 @@ TEST_F(TestOcServerRi, RiDeleteResource_F)
   EXPECT_FALSE(oc_ri_delete_resource(nullptr));
 }
 
+TEST_F(TestOcServerRi, RiDeleteResourceRemovesPeriodicObserveCallback_P)
+{
+  oc_resource_t *res =
+    oc_new_resource(kResourceName.c_str(), kResourceURI.c_str(), 1, kDeviceID);
+  ASSERT_NE(nullptr, res);
+  oc_resource_set_request_handler(res, OC_GET, dummyRequestHandler, nullptr);
+  oc_resource_set_periodic_observable(res, kObservePeriodSeconds);
+  ASSERT_TRUE(oc_ri_add_resource(res));
+
+  size_t count = oc_periodic_observe_callback_count();
+  ASSERT_TRUE(oc_periodic_observe_callback_add(res));
+  EXPECT_EQ(count + 1, oc_periodic_observe_callback_count());
+
+  // the periodic callback must not outlive the deleted resource
+  ASSERT_TRUE(oc_ri_delete_resource(res));
+  EXPECT_EQ(count, oc_periodic_observe_callback_count());
+}
+
 TEST_F(TestOcServerRi, RiDelayedDeleteResource_F)
 {
   oc_delayed_delete_resource(nullptr);

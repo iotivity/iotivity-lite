@@ -42,6 +42,7 @@
 #include "util/oc_secure_string_internal.h"
 
 #ifdef OC_OSCORE
+#include "oc_oscore_internal.h"
 #include "oc_oscore_context_internal.h"
 #include <ctype.h>
 #endif /* OC_OSCORE */
@@ -126,6 +127,9 @@ oc_sec_cred_deinit_at_index(size_t device_index)
 {
   assert(device_index < oc_core_get_num_devices());
   oc_remove_delayed_callback((void *)device_index, dump_cred);
+#ifdef OC_OSCORE
+  oc_oscore_cancel_dump_cred(device_index);
+#endif /* OC_OSCORE */
   oc_sec_cred_clear(device_index, NULL, NULL);
   memset(&g_devices[device_index], 0, sizeof(oc_sec_creds_t));
   OC_LIST_STRUCT_INIT(&g_devices[device_index], creds);
@@ -230,11 +234,40 @@ oc_sec_cred_remove_from_device_by_credid(int credid, size_t device)
   return cred;
 }
 
+#if defined(OC_PKI) && defined(OC_CLIENT)
+/* Check if a role certificate of any device other than the given credential
+ * has the same role and authority. */
+static bool
+cred_role_is_used_by_other_cred(const oc_sec_cred_t *cred)
+{
+#ifdef OC_DYNAMIC_ALLOCATION
+  if (g_devices == NULL) {
+    return false;
+  }
+#endif /* OC_DYNAMIC_ALLOCATION */
+  for (size_t device = 0; device < oc_core_get_num_devices(); ++device) {
+    const oc_sec_cred_t *c =
+      (const oc_sec_cred_t *)oc_list_head(g_devices[device].creds);
+    for (; c != NULL; c = c->next) {
+      if (c != cred && c->credtype == OC_CREDTYPE_CERT &&
+          c->credusage == OC_CREDUSAGE_ROLE_CERT &&
+          oc_string_is_equal(&c->role.role, &cred->role.role) &&
+          oc_string_is_equal(&c->role.authority, &cred->role.authority)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+#endif /* OC_PKI && OC_CLIENT */
+
 void
 oc_sec_cred_free(oc_sec_cred_t *cred)
 {
 #if defined(OC_PKI) && defined(OC_CLIENT)
-  if (!oc_string_is_empty(&cred->role.role)) {
+  // the role registration is shared by all credentials with the same role
+  if (!oc_string_is_empty(&cred->role.role) &&
+      !cred_role_is_used_by_other_cred(cred)) {
     oc_sec_role_cred_remove(oc_string_view2(&cred->role.role),
                             oc_string_view2(&cred->role.authority));
   }

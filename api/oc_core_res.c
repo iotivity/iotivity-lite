@@ -17,6 +17,7 @@
  ****************************************************************************/
 
 #include "api/oc_con_resource_internal.h"
+#include "api/oc_event_callback_internal.h"
 #include "api/oc_platform_internal.h"
 #include "messaging/coap/oc_coap.h"
 #include "oc_api.h"
@@ -750,6 +751,7 @@ core_device_resources_free(size_t device)
     if (resource->num_observers > 0) {
       coap_remove_observers_by_resource(resource);
     }
+    oc_periodic_observe_callback_remove(resource);
 #endif /* OC_SERVER */
     oc_ri_free_resource_properties(resource);
     memset(resource, 0, sizeof(oc_resource_t));
