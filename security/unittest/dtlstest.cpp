@@ -20,11 +20,14 @@
 
 #include "api/oc_core_res_internal.h"
 #include "api/oc_endpoint_internal.h"
+#include "api/oc_events_internal.h"
+#include "oc_buffer.h"
 #include "port/oc_clock.h"
 #include "port/oc_log_internal.h"
 #include "security/oc_pstat_internal.h"
 #include "security/oc_tls_internal.h"
 #include "tests/gtest/Device.h"
+#include "tests/gtest/Endpoint.h"
 #include "tests/gtest/tls/DTLS.h"
 #include "tests/gtest/tls/DTLSClient.h"
 #include "util/oc_macros_internal.h"
@@ -32,6 +35,8 @@
 #include "gtest/gtest.h"
 
 #include <atomic>
+#include <string>
+#include <vector>
 
 // TODO: upgrade mingw, because on v10.2 std::thread doesn't work correctly
 #if defined(__MINGW32__) && defined(__GNUC__) && (__GNUC__ < 12)
@@ -104,7 +109,7 @@ TEST_F(TestDTLSWithServer, DTLSInactivityMonitor)
   oc_clock_time_t timeout_default = oc_dtls_inactivity_timeout();
   oc_dtls_set_inactivity_timeout(OC_CLOCK_SECOND);
 
-  // DTLS endpoint
+  // secured UDP endpoint (TCP endpoints are excluded)
   auto epOpt = oc::TestDevice::GetEndpoint(kDeviceID, SECURED, TCP);
   ASSERT_TRUE(epOpt.has_value());
   auto ep = std::move(*epOpt);
@@ -162,6 +167,220 @@ TEST_F(TestDTLSWithServer, DTLSInactivityMonitor)
   /* restore defaults */
   oc_dtls_set_inactivity_timeout(timeout_default);
 }
+
+#ifndef MINGW_WINTHREAD
+
+// connect and send only the ClientHello without a cookie
+static bool
+SendClientHelloWithoutCookie(oc::tls::DTLSClient &dtls, uint16_t port)
+{
+  if (dtls.Connect("::1", port) < 0) {
+    return false;
+  }
+  mbedtls_ssl_context *ssl = dtls.GetSSLContext();
+  while (ssl->state != MBEDTLS_SSL_SERVER_HELLO) {
+    if (mbedtls_ssl_handshake_step(ssl) != 0) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// the server must not keep a peer for a ClientHello without a valid cookie
+TEST_F(TestDTLSWithServer, ClientHelloWithoutCookie)
+{
+  // secured UDP endpoint (TCP endpoints are excluded)
+  auto epOpt = oc::TestDevice::GetEndpoint(kDeviceID, SECURED, TCP);
+  ASSERT_TRUE(epOpt.has_value());
+  auto ep = std::move(*epOpt);
+
+  oc::tls::PreSharedKey psk = {
+    0xD1, 0xD0, 0xDB, 0x1F, 0x8B, 0xB2, 0x40, 0x55,
+    0x9B, 0x07, 0xB8, 0x76, 0x50, 0x7E, 0x25, 0xCF,
+  };
+  auto hint = oc::tls::AddPresharedKey(kDeviceID, psk);
+  ASSERT_TRUE(hint.has_value());
+
+  oc::tls::DTLSClient dtls{};
+  dtls.SetPresharedKey(psk, *hint);
+
+  std::atomic<bool> hello_sent{ false };
+  std::atomic<bool> proceed{ false };
+  std::atomic dtls_status{ DTLS_STATUS::DTLS_INIT };
+  std::thread dtls_thread{ [&dtls, &ep, &hello_sent, &proceed, &dtls_status] {
+    bool sent = SendClientHelloWithoutCookie(
+      dtls, static_cast<uint16_t>(oc_endpoint_port(&ep)));
+    if (!sent) {
+      dtls_status.store(DTLS_STATUS::DTLS_ERROR);
+    }
+    hello_sent.store(true);
+    if (!sent) {
+      return;
+    }
+    while (!proceed.load()) {
+      std::this_thread::yield();
+    }
+    // finish the handshake with the cookie
+    dtls_status.store(dtls.Handshake() == 0 ? DTLS_STATUS::DTLS_HANDSHAKE_DONE
+                                            : DTLS_STATUS::DTLS_ERROR);
+  } };
+
+  while (!hello_sent.load()) {
+    oc::TestDevice::PoolEventsMs(10);
+  }
+  // HelloVerifyRequest has been sent and no state is kept
+  oc::TestDevice::PoolEventsMs(200);
+  EXPECT_EQ(0, oc_tls_num_peers(kDeviceID));
+
+  proceed.store(true);
+  while (dtls_status.load() == DTLS_STATUS::DTLS_INIT) {
+    oc::TestDevice::PoolEventsMs(50);
+  }
+  dtls_thread.join();
+  ASSERT_EQ(DTLS_STATUS::DTLS_HANDSHAKE_DONE, dtls_status.load());
+  oc::TestDevice::PoolEventsMs(50);
+  EXPECT_EQ(1, oc_tls_num_peers(kDeviceID));
+}
+
+#endif /* !MINGW_WINTHREAD */
+
+static int
+CaptureSend(void *ctx, const unsigned char *buf,
+            size_t len) // NOSONAR(cpp:S5008)
+{
+  auto *out = static_cast<std::vector<unsigned char> *>(ctx);
+  out->insert(out->end(), buf, buf + len);
+  return static_cast<int>(len);
+}
+
+static int
+NoReceive(void *, unsigned char *, size_t, uint32_t) // NOSONAR(cpp:S5008)
+{
+  return MBEDTLS_ERR_SSL_WANT_READ;
+}
+
+// the first flight of a client: a ClientHello without a cookie
+static std::vector<unsigned char>
+ClientHelloWithoutCookie()
+{
+  oc::tls::DTLSClient dtls{};
+  oc::tls::PreSharedKey psk = {
+    0xD1, 0xD0, 0xDB, 0x1F, 0x8B, 0xB2, 0x40, 0x55,
+    0x9B, 0x07, 0xB8, 0x76, 0x50, 0x7E, 0x25, 0xCF,
+  };
+  auto hint = oc::tls::AddPresharedKey(kDeviceID, psk);
+  if (!hint.has_value()) {
+    return {};
+  }
+  dtls.SetPresharedKey(psk, *hint);
+  std::vector<unsigned char> out{};
+  mbedtls_ssl_context *ssl = dtls.GetSSLContext();
+  mbedtls_ssl_set_bio(ssl, &out, CaptureSend, nullptr, NoReceive);
+  while (ssl->state != MBEDTLS_SSL_SERVER_HELLO) {
+    if (mbedtls_ssl_handshake_step(ssl) != 0) {
+      return {};
+    }
+  }
+  return out;
+}
+
+static oc_endpoint_t
+ClientEndpoint(uint16_t port)
+{
+  std::string addr = "coaps://[::1]:" + std::to_string(port); // NOSONAR
+  oc_endpoint_t ep = oc::endpoint::FromString(addr);
+  ep.device = kDeviceID;
+  return ep;
+}
+
+static oc_message_t *
+EncryptedMessage(const oc_endpoint_t &ep,
+                 const std::vector<unsigned char> &data)
+{
+  oc_message_t *msg = oc_allocate_message();
+  if (msg == nullptr) {
+    return nullptr;
+  }
+  memcpy(&msg->endpoint, &ep, sizeof(oc_endpoint_t));
+  memcpy(msg->data, data.data(), data.size());
+  msg->length = data.size();
+  msg->encrypted = 1;
+  return msg;
+}
+
+// the server peer is freed when the retried handshake sends a
+// HelloVerifyRequest
+TEST_F(TestDTLSWithServer, RetryHandshakeWithClientHelloWithoutCookie)
+{
+  auto hello = ClientHelloWithoutCookie();
+  ASSERT_FALSE(hello.empty());
+
+  oc_endpoint_t ep = ClientEndpoint(40001);
+  oc_tls_peer_t *peer =
+    oc_tls_add_or_get_peer(&ep, MBEDTLS_SSL_IS_SERVER, nullptr);
+  ASSERT_NE(nullptr, peer);
+
+  // the retry timer of the peer is not running, so the handshake is retried;
+  // the peer waits for the ClientHello
+  ASSERT_EQ(OC_PROCESS_ERR_OK,
+            oc_process_post(&oc_tls_handler, OC_PROCESS_EVENT_TIMER, nullptr));
+  oc::TestDevice::PoolEventsMs(50);
+  ASSERT_EQ(peer, oc_tls_get_peer(&ep));
+
+  oc_message_t *msg = EncryptedMessage(ep, hello);
+  ASSERT_NE(nullptr, msg);
+  oc_list_add(peer->recv_q, msg);
+  oc_etimer_stop(&peer->timer.fin_timer);
+  ASSERT_EQ(OC_PROCESS_ERR_OK,
+            oc_process_post(&oc_tls_handler, OC_PROCESS_EVENT_TIMER, nullptr));
+  oc::TestDevice::PoolEventsMs(50);
+  EXPECT_EQ(nullptr, oc_tls_get_peer(&ep));
+}
+
+#ifndef OC_DYNAMIC_ALLOCATION
+
+static bool
+DropEvent(oc_process_event_t ev, oc_process_data_t, const void *)
+{
+  return ev == OC_PROCESS_EVENT_CONTINUE;
+}
+
+// receive the message when the queue of the events is full
+static void
+ReceiveWithFullEventQueue(oc_message_t *msg)
+{
+  while (oc_process_post(&oc_tls_handler, OC_PROCESS_EVENT_CONTINUE, nullptr) ==
+         OC_PROCESS_ERR_OK) {
+  }
+  oc_process_post_synch(&oc_tls_handler,
+                        oc_event_to_oc_process_event(UDP_TO_TLS_EVENT), msg);
+  EXPECT_LT(0, oc_process_drop(&oc_tls_handler, DropEvent, nullptr));
+}
+
+// a new peer is freed when the read of its message cannot be scheduled, an
+// existing peer is kept
+TEST_F(TestDTLSWithServer, ReceiveWhenReadCannotBeScheduled)
+{
+  auto hello = ClientHelloWithoutCookie();
+  ASSERT_FALSE(hello.empty());
+
+  oc_endpoint_t ep = ClientEndpoint(40003);
+  oc_message_t *msg = EncryptedMessage(ep, hello);
+  ASSERT_NE(nullptr, msg);
+  ReceiveWithFullEventQueue(msg);
+  EXPECT_EQ(nullptr, oc_tls_get_peer(&ep));
+
+  oc_tls_peer_t *peer =
+    oc_tls_add_or_get_peer(&ep, MBEDTLS_SSL_IS_SERVER, nullptr);
+  ASSERT_NE(nullptr, peer);
+  msg = EncryptedMessage(ep, hello);
+  ASSERT_NE(nullptr, msg);
+  ReceiveWithFullEventQueue(msg);
+  ASSERT_EQ(peer, oc_tls_get_peer(&ep));
+  EXPECT_EQ(msg, oc_list_head(peer->recv_q));
+}
+
+#endif /* !OC_DYNAMIC_ALLOCATION */
 
 #endif /* MBEDTLS_NET_C && MBEDTLS_TIMING_C */
 
