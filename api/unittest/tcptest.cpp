@@ -118,7 +118,7 @@ public:
     size_t buffer_len = coap_oscore_serialize_message(
       &packet, &buffer[0], buffer.size(), true, true, oscore);
     ASSERT_LT(0, buffer_len);
-    ValidateMessage(exp, secure, &buffer[0], buffer.size());
+    ValidateMessage(exp, secure, &buffer[0], buffer_len);
   }
 
   static void ValidateHeaderLength(long exp, bool secure, const uint8_t *data,
@@ -245,7 +245,11 @@ TEST_F(TCPMessage, ValidateMessage)
 #endif /* OC_OSCORE */
 #endif /* OC_SECURITY */
 
-  ValidateMessage(false, false, { 1, 2, 3, 4 });
+  // the declared message (3 bytes of options and payload) is longer than the
+  // data
+  ValidateMessage(false, false, { 0x31, 2, 3, 4 });
+  // the data after the declared message are ignored
+  ValidateMessage(true, false, { 0x00, 0x01, 0x00, 0x01 });
 
   coap_packet_t packet = {};
   coap_tcp_init_message(&packet, COAP_GET);

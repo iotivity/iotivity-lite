@@ -27,6 +27,7 @@
 #include "options_internal.h"
 #include "signal_internal.h"
 #include "oc_ri.h"
+#include <limits.h>
 #include <stdint.h>
 
 void
@@ -257,6 +258,11 @@ coap_parse_oscore_option(coap_packet_t *packet, const uint8_t *current_option,
   /* Partial IV length (n bytes) */
   uint8_t piv[OSCORE_PIV_LEN];
   uint8_t piv_len = (oscore_flags & OSCORE_FLAGS_PIVLEN_BITMASK);
+  /* RFC 8613, 6.1: n = 6 and n = 7 are reserved */
+  if (piv_len > OSCORE_PIV_LEN || piv_len > option_length) {
+    COAP_ERR("oscore: invalid partial IV length(%d)", (int)piv_len);
+    return -1;
+  }
   if (piv_len > 0) {
     /* Partial IV */
     memcpy(piv, current_option, piv_len);
@@ -272,12 +278,16 @@ coap_parse_oscore_option(coap_packet_t *packet, const uint8_t *current_option,
   uint8_t kid_ctx[OSCORE_IDCTX_LEN];
   uint8_t kid_ctx_len = 0;
   if ((oscore_flags & OSCORE_FLAGS_KIDCTX_BITMASK) != 0) {
+    if (option_length == 0) {
+      COAP_ERR("oscore: missing kid context length");
+      return -1;
+    }
     kid_ctx_len = *current_option;
     current_option++;
     option_length--;
 
     /* Store kid context */
-    if (kid_ctx_len > OSCORE_IDCTX_LEN) {
+    if (kid_ctx_len > OSCORE_IDCTX_LEN || kid_ctx_len > option_length) {
       COAP_ERR("oscore: invalid kid context length(%d)", kid_ctx_len);
       return -1;
     }
@@ -410,6 +420,10 @@ oscore_parse_inner_message(uint8_t *data, size_t data_len,
 {
   /* initialize packet */
   memset(packet, 0, sizeof(coap_packet_t));
+  if (data_len == 0) {
+    COAP_DBG("empty inner message");
+    return BAD_REQUEST_4_00;
+  }
   /* pointer to packet bytes */
   packet->buffer = data;
 
@@ -430,12 +444,21 @@ oscore_parse_inner_message(uint8_t *data, size_t data_len,
   return COAP_NO_ERROR;
 }
 
-bool
-oscore_is_oscore_message(const oc_message_t *msg)
+/* Return the length of the CoAP header including the token, or 0 if the
+ * message is shorter than the header or (for TCP) its declared size */
+static size_t
+oscore_get_header_length(const oc_message_t *msg, size_t *frame_len)
 {
-  const uint8_t *current_option = NULL;
-
-  /* Determine exact location of the CoAP options in the packet buffer */
+  if (msg->length == 0) {
+    return 0;
+  }
+  size_t header_len = COAP_HEADER_LEN;
+  size_t token_len = (COAP_HEADER_TOKEN_LEN_MASK & msg->data[0]) >>
+                     COAP_HEADER_TOKEN_LEN_POSITION;
+  if (token_len > COAP_TOKEN_LEN) {
+    return 0;
+  }
+  size_t len = msg->length;
 #ifdef OC_TCP
   if ((msg->endpoint.flags & TCP) != 0) {
     /* Calculate CoAP_TCP header length */
@@ -443,56 +466,51 @@ oscore_is_oscore_message(const oc_message_t *msg)
     uint8_t num_extended_length_bytes = 0;
     if (!coap_tcp_parse_message_length(msg->data, msg->length, &message_length,
                                        &num_extended_length_bytes)) {
-      return false;
+      return 0;
     }
-
-    current_option =
-      msg->data + COAP_TCP_DEFAULT_HEADER_LEN + num_extended_length_bytes;
-  } else
-#endif /* OC_TCP */
-  {
-    current_option = msg->data + COAP_HEADER_LEN;
+    header_len = COAP_TCP_DEFAULT_HEADER_LEN + num_extended_length_bytes;
+    len = header_len + token_len + message_length;
+    // data after the declared message are not part of it
+    if (msg->length < len) {
+      return 0;
+    }
   }
+#endif /* OC_TCP */
+  if (len < header_len || len - header_len < token_len) {
+    return 0;
+  }
+  if (frame_len != NULL) {
+    *frame_len = len;
+  }
+  return header_len + token_len;
+}
 
-  size_t token_len = (COAP_HEADER_TOKEN_LEN_MASK & msg->data[0]) >>
-                     COAP_HEADER_TOKEN_LEN_POSITION;
-
-  current_option += token_len;
+bool
+oscore_is_oscore_message(const oc_message_t *msg)
+{
+  /* Determine exact location of the CoAP options in the packet buffer */
+  size_t frame_len = 0;
+  size_t header_len = oscore_get_header_length(msg, &frame_len);
+  if (header_len == 0) {
+    return false;
+  }
+  const uint8_t *current_option = msg->data + header_len;
+  const uint8_t *end = msg->data + frame_len;
 
   /* Parse outer options */
   unsigned int option_number = 0;
   unsigned int option_delta = 0;
   size_t option_length = 0;
 
-  while (current_option < msg->data + msg->length) {
+  while (current_option < end) {
     if ((current_option[0] & 0xF0) == 0xF0) {
       break;
     }
 
-    option_delta = current_option[0] >> 4;
-    option_length = current_option[0] & 0x0F;
-    ++current_option;
-
-    if (option_delta == 13) {
-      option_delta += current_option[0];
-      ++current_option;
-    } else if (option_delta == 14) {
-      option_delta += 255;
-      option_delta += current_option[0] << 8;
-      ++current_option;
-      option_delta += current_option[0];
-      ++current_option;
-    }
-
-    if (option_length == 13) {
-      option_length += current_option[0];
-      ++current_option;
-    } else if (option_length == 14) {
-      option_length += 255;
-      option_length += current_option[0] << 8;
-      ++current_option;
-      option_length += current_option[0];
-      ++current_option;
+    if (!coap_parse_option_header(&current_option, end, &option_delta,
+                                  &option_length) ||
+        option_delta > UINT_MAX - option_number) {
+      return false;
     }
 
     option_number += option_delta;
@@ -513,6 +531,11 @@ oscore_parse_outer_message(oc_message_t *msg, coap_packet_t *packet)
 {
   /* initialize packet */
   memset(packet, 0, sizeof(coap_packet_t));
+  size_t frame_len = 0;
+  if (oscore_get_header_length(msg, &frame_len) == 0) {
+    COAP_WRN("invalid CoAP header");
+    return BAD_REQUEST_4_00;
+  }
   /* pointer to packet bytes */
   packet->buffer = msg->data;
   uint8_t *current_option = NULL;
@@ -573,10 +596,15 @@ oscore_parse_outer_message(oc_message_t *msg, coap_packet_t *packet)
 
   /* Parse outer options */
   coap_status_t ret = coap_oscore_parse_options(
-    packet, msg->data, msg->length, current_option, false, true, true, false);
+    packet, msg->data, frame_len, current_option, false, true, true, false);
   if (COAP_NO_ERROR != ret) {
     COAP_DBG("coap_oscore_parse_options failed! %d", ret);
     return ret;
+  }
+
+  if (packet->payload_len < OSCORE_AEAD_TAG_LEN) {
+    COAP_DBG("OSCORE ciphertext is shorter than the authentication tag");
+    return BAD_REQUEST_4_00;
   }
 
   return COAP_NO_ERROR;

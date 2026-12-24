@@ -1157,6 +1157,19 @@ coap_process_inbound_message(oc_message_t *msg)
   /* extract block options */
   coap_block_options_t block1 = coap_packet_get_block_options(&message, false);
   coap_block_options_t block2 = coap_packet_get_block_options(&message, true);
+  // initialize the context before any jump to receive_result, no state of the
+  // previous message may be used
+  ctx = (coap_receive_ctx_t){
+    .message = &message,
+    .response = &response,
+    .transaction = NULL,
+#ifdef OC_BLOCK_WISE
+    .block1 = block1,
+    .block2 = block2,
+    .request_buffer = NULL,
+    .response_buffer = NULL,
+#endif /* OC_BLOCK_WISE */
+  };
 #ifdef OC_BLOCK_WISE
 #ifdef OC_TCP
   if ((msg->endpoint.flags & TCP) != 0 && (block1.enabled || block2.enabled)) {
@@ -1173,18 +1186,6 @@ coap_process_inbound_message(oc_message_t *msg)
     goto receive_result;
   }
 #endif /* OC_BLOCK_WISE */
-
-  ctx = (coap_receive_ctx_t){
-    .message = &message,
-    .response = &response,
-    .transaction = NULL,
-#ifdef OC_BLOCK_WISE
-    .block1 = block1,
-    .block2 = block2,
-    .request_buffer = NULL,
-    .response_buffer = NULL,
-#endif /* OC_BLOCK_WISE */
-  };
 
   ret = coap_receive(&ctx, &msg->endpoint, oc_ri_parse_coap_request_header,
                      NULL, oc_ri_invoke_coap_entity_handler, NULL);
@@ -1211,10 +1212,13 @@ receive_result:
     }
   }
   if (ret == COAP_RECEIVE_SKIP_DUPLICATE_MESSAGE) {
+    memset(&ctx, 0, sizeof(ctx));
     return COAP_NO_ERROR;
   }
 
   coap_send_response(&ctx);
+  // the buffers and the transaction may be freed, do not keep the pointers
+  memset(&ctx, 0, sizeof(ctx));
 
 #ifdef OC_BLOCK_WISE
   oc_blockwise_free_all_buffers(false);
