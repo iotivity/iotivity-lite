@@ -98,10 +98,16 @@ dps_on_apply_acl(oc_sec_on_apply_acl_data_t acl_data, void *user_data)
 }
 #endif /* DPS_DBG_IS_ENABLED */
 
-static int
-dps_handle_get_acls_response(oc_client_response_t *data)
+int
+dps_handle_get_acls_response(const oc_client_response_t *data)
 {
   const plgd_dps_context_t *ctx = (plgd_dps_context_t *)data->user_data;
+  if (data->payload == NULL) {
+    // the response has no ACLs or its payload cannot be parsed, keep the
+    // current ACLs
+    DPS_ERR("cannot apply acls of device(%zu): no acls", ctx->device);
+    return -1;
+  }
   const oc_resource_t *res =
     oc_core_get_resource_by_index(OCF_SEC_ACL, ctx->device);
   if (res == NULL) {

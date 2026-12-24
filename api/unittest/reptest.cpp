@@ -1708,7 +1708,11 @@ public:
 
   static void TearDownTestCase() { oc::TestDevice::StopServer(); }
 
-  void TearDown() override { oc::TestDevice::Reset(); }
+  void TearDown() override
+  {
+    oc::TestDevice::ClearDynamicResources();
+    oc::TestDevice::Reset();
+  }
 };
 
 TEST_F(TestRepWithServer, EncodePostPayload)
@@ -1738,6 +1742,65 @@ TEST_F(TestRepWithServer, EncodePostPayload)
 
   oc::TestDevice::PoolEventsMsV1(timeout, true);
   ASSERT_TRUE(invoked);
+}
+
+TEST_F(TestRepWithServer, ResponseWithInvalidPayload)
+{
+  // {"a": {"a": ... {"a": 1} ... }} nested deeper than the decoder allows
+  static std::vector<uint8_t> payload{};
+  payload.clear();
+  for (size_t i = 0; i < OC_REP_MAX_NESTING_DEPTH + 1; ++i) {
+    payload.insert(payload.end(), { 0xa1, 0x61, 'a' });
+  }
+  payload.push_back(0x01);
+
+  auto onGet = [](oc_request_t *request, oc_interface_mask_t, void *) {
+    oc_send_response_raw(request, payload.data(), payload.size(),
+                         APPLICATION_VND_OCF_CBOR, OC_STATUS_OK);
+  };
+  oc::DynamicResourceHandler handlers{};
+  handlers.onGet = onGet;
+  oc_resource_t *res = oc::TestDevice::AddDynamicResource(
+    oc::makeDynamicResourceToAdd("Invalid Payload", "/invalid-payload",
+                                 { "oic.d.test" }, { OC_IF_BASELINE },
+                                 handlers),
+    kDeviceID);
+  ASSERT_NE(nullptr, res);
+
+  auto epOpt = oc::TestDevice::GetEndpoint(kDeviceID);
+  ASSERT_TRUE(epOpt.has_value());
+  auto ep = std::move(*epOpt);
+
+  struct Response
+  {
+    bool invoked;
+    oc_status_t code;
+    bool hasPayload;
+    size_t rawPayloadLen;
+  };
+  auto get_handler = [](oc_client_response_t *data) {
+    auto *r = static_cast<Response *>(data->user_data);
+    r->invoked = true;
+    r->code = data->code;
+    r->hasPayload = data->payload != nullptr;
+    const uint8_t *raw = nullptr;
+    oc_content_format_t cf{};
+    oc_get_response_payload_raw(data, &raw, &r->rawPayloadLen, &cf);
+    oc::TestDevice::Terminate();
+  };
+
+  Response response{};
+  auto timeout = 1s;
+  ASSERT_TRUE(oc_do_get_with_timeout(oc_string(res->uri), &ep, nullptr,
+                                     timeout.count(), get_handler, HIGH_QOS,
+                                     &response));
+  oc::TestDevice::PoolEventsMsV1(timeout, true);
+
+  // the handler gets the status of the response without the representation
+  EXPECT_TRUE(response.invoked);
+  EXPECT_EQ(OC_STATUS_OK, response.code);
+  EXPECT_FALSE(response.hasPayload);
+  EXPECT_EQ(payload.size(), response.rawPayloadLen);
 }
 
 #endif /* !OC_SECURITY || OC_HAS_FEATURE_RESOURCE_ACCESS_IN_RFOTM */

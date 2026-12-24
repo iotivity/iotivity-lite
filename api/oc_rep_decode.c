@@ -30,10 +30,35 @@ static oc_rep_decoder_t g_rep_decoder = {
   .parse = &oc_rep_parse_cbor,
 };
 
-static CborError rep_parse_object(CborValue *value, oc_rep_t **rep);
+// the root array and its objects are the first two levels of nesting
+#if OC_REP_MAX_NESTING_DEPTH < 2
+#error "OC_REP_MAX_NESTING_DEPTH must be at least 2"
+#endif
+
+static CborError rep_parse_object(CborValue *value, oc_rep_t **rep, int depth);
+
+/* Parse the properties of the map in value into the list obj. The properties
+ * are at the given nesting depth. */
+static CborError
+rep_parse_map_properties(const CborValue *value, oc_rep_t **obj, int depth)
+{
+  CborValue map;
+  CborError err = cbor_value_enter_container(value, &map);
+  while (err == CborNoError && !cbor_value_at_end(&map)) {
+    err = rep_parse_object(&map, obj, depth);
+    if (err != CborNoError) {
+      return err;
+    }
+    (*obj)->next = NULL;
+    obj = &(*obj)->next;
+    err = cbor_value_advance(&map);
+  }
+  return err;
+}
 
 static CborError
-rep_parse_object_array(CborValue *array, size_t array_len, oc_rep_t *rep)
+rep_parse_object_array(CborValue *array, size_t array_len, oc_rep_t *rep,
+                       int depth)
 {
   oc_rep_t **prev = &rep->value.object_array;
   size_t k = 0;
@@ -56,18 +81,13 @@ rep_parse_object_array(CborValue *array, size_t array_len, oc_rep_t *rep)
     }
     (*prev)->type = OC_REP_OBJECT;
     (*prev)->next = NULL;
-    oc_rep_t **obj = &(*prev)->value.object;
+    // an object of the array is another level of nesting
+    if (depth >= OC_REP_MAX_NESTING_DEPTH) {
+      return CborErrorNestingTooDeep;
+    }
     /* Process a series of properties that make up an object of the array */
-    CborValue map;
-    CborError err = cbor_value_enter_container(array, &map);
-    if (err != CborNoError) {
-      return err;
-    }
-    while (!cbor_value_at_end(&map) && (err == CborNoError)) {
-      err |= rep_parse_object(&map, obj);
-      obj = &(*obj)->next;
-      err |= cbor_value_advance(&map);
-    }
+    CborError err =
+      rep_parse_map_properties(array, &(*prev)->value.object, depth + 1);
     if (err != CborNoError) {
       return err;
     }
@@ -87,7 +107,8 @@ rep_parse_object_array(CborValue *array, size_t array_len, oc_rep_t *rep)
 static CborError
 rep_array_value_type_check(const oc_rep_t *rep, oc_rep_value_type_t type)
 {
-  if ((rep->type & type) != type) {
+  // all items of the array must have the type of the array items
+  if ((oc_rep_value_type_t)(rep->type & ~OC_REP_ARRAY) != type) {
     return CborErrorIllegalType;
   }
   return CborNoError;
@@ -212,6 +233,10 @@ rep_array_init(oc_rep_t *rep, oc_rep_value_type_t array_type, size_t len)
   default:
     return OC_REP_ERROR_INTERNAL;
   }
+  if (array_type != OC_REP_OBJECT_ARRAY &&
+      oc_cast(rep->value.array, void) == NULL) {
+    return OC_REP_ERROR_OUT_OF_MEMORY;
+  }
 
   rep->type = array_type;
   return OC_REP_NO_ERROR;
@@ -224,25 +249,55 @@ typedef struct
   size_t length;
 } oc_parse_array_rep_t;
 
+/* Skip a value, the containers are entered only up to the nesting limit.
+ * The depth is the number of containers that enclose the value. */
 static CborError
-rep_parse_array_init(const CborValue *value, oc_parse_array_rep_t *rep_array)
+rep_skip_value(CborValue *value, int depth)
+{
+  if (!cbor_value_is_container(value)) {
+    return cbor_value_advance(value);
+  }
+  if (depth >= OC_REP_MAX_NESTING_DEPTH) {
+    return CborErrorNestingTooDeep;
+  }
+  CborValue inner;
+  CborError err = cbor_value_enter_container(value, &inner);
+  if (err != CborNoError) {
+    return err;
+  }
+  while (!cbor_value_at_end(&inner)) {
+    err = rep_skip_value(&inner, depth + 1);
+    if (err != CborNoError) {
+      return err;
+    }
+  }
+  return cbor_value_leave_container(value, &inner);
+}
+
+static CborError
+rep_parse_array_init(const CborValue *value, int depth,
+                     oc_parse_array_rep_t *rep_array)
 {
   CborValue array;
   CborError err = cbor_value_enter_container(value, &array);
   if (err != CborNoError) {
     return err;
   }
+  // count the items in the payload, the length in the header cannot be trusted
+  // for the allocation
   size_t len = 0;
-  cbor_value_get_array_length(value, &len);
-  if (len == 0) {
-    CborValue t = array;
-    while (!cbor_value_at_end(&t)) {
-      len++;
-      err = cbor_value_advance(&t);
-      if (err != CborNoError) {
-        return err;
-      }
+  CborValue t = array;
+  while (!cbor_value_at_end(&t)) {
+    len++;
+    err = rep_skip_value(&t, depth);
+    if (err != CborNoError) {
+      return err;
     }
+  }
+  size_t declared_len = 0;
+  if (cbor_value_get_array_length(value, &declared_len) == CborNoError &&
+      declared_len != len) {
+    return CborErrorUnexpectedEOF;
   }
 
   if (len == 0) {
@@ -266,10 +321,10 @@ rep_parse_array_init(const CborValue *value, oc_parse_array_rep_t *rep_array)
 }
 
 static CborError
-rep_parse_array(const CborValue *value, oc_rep_t *rep)
+rep_parse_array(const CborValue *value, oc_rep_t *rep, int depth)
 {
   oc_parse_array_rep_t rep_array;
-  CborError err = rep_parse_array_init(value, &rep_array);
+  CborError err = rep_parse_array_init(value, depth, &rep_array);
   if (err != CborNoError) {
     return err;
   }
@@ -286,13 +341,14 @@ rep_parse_array(const CborValue *value, oc_rep_t *rep)
   }
 
   if (rep->type == OC_REP_OBJECT_ARRAY) {
-    return rep_parse_object_array(&rep_array.value, rep_array.length, rep);
+    return rep_parse_object_array(&rep_array.value, rep_array.length, rep,
+                                  depth);
   }
   return rep_parse_simple_array(&rep_array.value, rep_array.length, rep);
 }
 
 static CborError
-oc_parse_rep_value(CborValue *value, oc_rep_t **rep)
+oc_parse_rep_value(CborValue *value, oc_rep_t **rep, int depth)
 {
   /* skip over CBOR Tags */
   CborError err = cbor_value_skip_tag(value);
@@ -329,6 +385,9 @@ oc_parse_rep_value(CborValue *value, oc_rep_t **rep)
     }
     cur->type = OC_REP_BYTE_STRING;
     oc_alloc_string(&cur->value.string, len);
+    if (oc_string(cur->value.string) == NULL) {
+      return CborErrorOutOfMemory;
+    }
     err |= cbor_value_copy_byte_string(
       value, oc_cast(cur->value.string, uint8_t), &len, NULL);
     return err;
@@ -345,28 +404,25 @@ oc_parse_rep_value(CborValue *value, oc_rep_t **rep)
     }
     cur->type = OC_REP_STRING;
     oc_alloc_string(&cur->value.string, len);
+    if (oc_string(cur->value.string) == NULL) {
+      return CborErrorOutOfMemory;
+    }
     err |= cbor_value_copy_text_string(value, oc_string(cur->value.string),
                                        &len, NULL);
     return err;
   }
   case CborMapType: {
-    oc_rep_t **obj = &cur->value.object;
-    cur->type = OC_REP_OBJECT;
-    CborValue map;
-    err = cbor_value_enter_container(value, &map);
-    while (!cbor_value_at_end(&map)) {
-      err = rep_parse_object(&map, obj);
-      if (err != CborNoError) {
-        return err;
-      }
-      (*obj)->next = NULL;
-      obj = &(*obj)->next;
-      err |= cbor_value_advance(&map);
+    if (depth >= OC_REP_MAX_NESTING_DEPTH) {
+      return CborErrorNestingTooDeep;
     }
-    return err;
+    cur->type = OC_REP_OBJECT;
+    return rep_parse_map_properties(value, &cur->value.object, depth + 1);
   }
   case CborArrayType:
-    return rep_parse_array(value, cur);
+    if (depth >= OC_REP_MAX_NESTING_DEPTH) {
+      return CborErrorNestingTooDeep;
+    }
+    return rep_parse_array(value, cur, depth + 1);
   case CborInvalidType:
     return CborErrorIllegalType;
   default:
@@ -406,12 +462,15 @@ rep_parse_key(const CborValue *value, oc_rep_t **rep)
     return CborErrorInternalError;
   }
   oc_alloc_string(&cur->name, len);
+  if (oc_string(cur->name) == NULL) {
+    return CborErrorOutOfMemory;
+  }
   return cbor_value_copy_text_string(value, oc_string(cur->name), &len, NULL);
 }
 
 /* Parse single property */
 static CborError
-rep_parse_object(CborValue *value, oc_rep_t **rep)
+rep_parse_object(CborValue *value, oc_rep_t **rep, int depth)
 {
   oc_rep_t *cur = oc_alloc_rep();
   if (cur == NULL) {
@@ -433,7 +492,7 @@ rep_parse_object(CborValue *value, oc_rep_t **rep)
     return err;
   }
 
-  err = oc_parse_rep_value(value, &cur);
+  err = oc_parse_rep_value(value, &cur, depth);
   if (err != CborNoError) {
     OC_ERR("failed to parse rep: cannot parse value(%d)", err);
     oc_free_rep(cur);
@@ -450,11 +509,12 @@ rep_parse_root_object(CborValue *map, oc_rep_t **rep)
   CborError err = CborNoError;
   oc_rep_t **cur = rep;
   while (err == CborNoError && cbor_value_is_valid(map)) {
-    err |= rep_parse_object(map, cur);
+    // the root object is the first level of nesting
+    err = rep_parse_object(map, cur, 1);
     if (err != CborNoError) {
       return err;
     }
-    err |= cbor_value_advance(map);
+    err = cbor_value_advance(map);
     assert(*cur != NULL);
     cur = &(*cur)->next;
   }
@@ -467,24 +527,23 @@ rep_parse_root_array(CborValue *array, oc_rep_t **rep)
   CborError err = CborNoError;
   oc_rep_t **cur = rep;
   while (err == CborNoError && cbor_value_is_valid(array)) {
+    // only an array of objects is supported
+    if (!cbor_value_is_map(array)) {
+      return CborErrorIllegalType;
+    }
     *cur = oc_alloc_rep();
     if (*cur == NULL) {
       return CborErrorOutOfMemory;
     }
     (*cur)->type = OC_REP_OBJECT;
-    oc_rep_t **kv = &(*cur)->value.object;
-    CborValue cur_value;
-    err |= cbor_value_enter_container(array, &cur_value);
-    while (err == CborNoError && cbor_value_is_valid(&cur_value)) {
-      err |= rep_parse_object(&cur_value, kv);
-      err |= cbor_value_advance(&cur_value);
-      assert(*kv != NULL);
-      (*kv)->next = NULL;
-      kv = &(*kv)->next;
-    }
     (*cur)->next = NULL;
+    // the root array and its objects are the first two levels of nesting
+    err = rep_parse_map_properties(array, &(*cur)->value.object, 2);
+    if (err != CborNoError) {
+      return err;
+    }
     cur = &(*cur)->next;
-    err |= cbor_value_advance(array);
+    err = cbor_value_advance(array);
   }
   return err;
 }

@@ -487,25 +487,24 @@ oc_client_cb_invoke(const coap_packet_t *response, oc_client_cb_t *cb,
     } else {
       OC_MEMB_LOCAL(rep_objects, oc_rep_t, OC_MAX_NUM_REP_OBJECTS);
       oc_memb_t *prev_rep_objects = oc_rep_reset_pool(&rep_objects);
-      int err = 0;
       /* Do not parse an incoming payload when the Content-Format option
        * has not been set to the CBOR encoding.
        */
       if (cf == APPLICATION_CBOR || cf == APPLICATION_VND_OCF_CBOR) {
         oc_rep_parse_result_t parse_result;
         memset(&parse_result, 0, sizeof(oc_rep_parse_result_t));
-        err = oc_rep_parse_payload(payload, payload_len, &parse_result);
-        if (err == 0) {
+        if (oc_rep_parse_payload(payload, payload_len, &parse_result) ==
+            CborNoError) {
           client_response.payload = parse_result.rep;
+        } else {
+          /* the handler still gets the status of the response and the raw
+           * payload, but no representation */
+          OC_WRN("Error parsing payload!");
         }
       }
-      if (err == 0) {
-        oc_response_handler_t handler =
-          (oc_response_handler_t)cb->handler.response;
-        handler(&client_response);
-      } else {
-        OC_WRN("Error parsing payload!");
-      }
+      oc_response_handler_t handler =
+        (oc_response_handler_t)cb->handler.response;
+      handler(&client_response);
       if (client_response.payload) {
         oc_free_rep(client_response.payload);
       }

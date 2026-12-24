@@ -129,15 +129,15 @@ oc_event_callback_retval_t dps_pki_renew_certificates_retry_async(
  * service.
  *
  * @param device device index
- * @param rep data with certificates retrieved from the DPS service (cannot be
- * NULL)
- * @param endpoint endpoint of the credentials owner
+ * @param rep data with certificates retrieved from the DPS service; when NULL
+ * (the response has no representation), the current credentials are kept
+ * @param endpoint endpoint of the credentials owner (cannot be NULL)
  * @return true if certificates were successfully replace
  * @return false on failure
  */
 OC_NO_DISCARD_RETURN
 bool dps_pki_replace_certificates(size_t device, const oc_rep_t *rep,
-                                  const oc_endpoint_t *endpoint) OC_NONNULL();
+                                  const oc_endpoint_t *endpoint) OC_NONNULL(3);
 
 /// @brief Try replacing current (expiring) DPS certificates with newer
 /// certificates retrieved from the DPS service.

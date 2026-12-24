@@ -20,6 +20,7 @@
 
 #ifdef OC_JSON_ENCODER
 
+#include "api/oc_rep_decode_internal.h"
 #include "api/oc_rep_decode_json_internal.h"
 #include "api/oc_rep_encode_json_internal.h"
 #include "api/oc_rep_internal.h"
@@ -30,6 +31,7 @@
 
 #include "gtest/gtest.h"
 #include <string>
+#include <string_view>
 
 class TestRepDecodeJson : public testing::Test {
 public:
@@ -128,6 +130,35 @@ TEST_F(TestRepDecodeJson, Decode_InvalidPrimitive)
   ASSERT_NE(CborNoError, parseJsonToRep("FALSE", &result));
   ASSERT_NE(CborNoError, parseJsonToRep("ffalse", &result));
   ASSERT_NE(CborNoError, parseJsonToRep("falsee", &result));
+}
+
+static int
+parseRawJson(const std::string &json)
+{
+  auto data = oc::GetVector<uint8_t>(json, true);
+  oc_rep_parse_result_t result{};
+  int err = oc_rep_parse_json(data.data(), data.size(), &result);
+  if (err == CborNoError && result.type == OC_REP_PARSE_RESULT_REP) {
+    oc_free_rep(result.rep);
+  }
+  return err;
+}
+
+TEST_F(TestRepDecodeJson, DecodeObject_InvalidMembers)
+{
+  // a member without a value
+  EXPECT_NE(CborNoError, parseRawJson(R"({"a": 1, "b"})"));
+  EXPECT_NE(CborNoError, parseRawJson(R"({"x": {"a": 1, "b"}})"));
+  // a member without a key
+  EXPECT_NE(CborNoError, parseRawJson(R"({"x": 1, {"a": 1}})"));
+  EXPECT_NE(CborNoError, parseRawJson(R"({"x": {"y": 1, {"a": 1}}})"));
+  EXPECT_NE(CborNoError, parseRawJson(R"({"x": 1, [1, 2]})"));
+  EXPECT_NE(CborNoError, parseRawJson(R"({"x": {"y": 1, [1, 2]}})"));
+  // a root that is not an object or an array
+  EXPECT_NE(CborNoError, parseRawJson(R"("abc")"));
+  // valid objects
+  EXPECT_EQ(CborNoError, parseRawJson(R"({"a": 1, "b": 2})"));
+  EXPECT_EQ(CborNoError, parseRawJson(R"({"x": {"a": 1, "b": [1, 2]}})"));
 }
 
 TEST_F(TestRepDecodeJson, DecodeString)
@@ -456,6 +487,110 @@ TEST_F(TestRepDecodeJson, Decode_InvalidJson)
   oc_rep_parse_result_t result{};
   ASSERT_NE(CborNoError,
             oc_rep_parse_json(jsonObj.data(), jsonObj.size(), &result));
+}
+
+TEST_F(TestRepDecodeJson, DecodeRootObjectArray_InvalidKey)
+{
+  for (const char *json : {
+         R"([{2:3}])",
+         R"([{"a":1},{2:3}])",
+         R"([{"a":[{2:3}]}])",
+       }) {
+    auto jsonObj = oc::GetVector<uint8_t>(json, true);
+    oc_rep_parse_result_t result{};
+    EXPECT_NE(CborNoError,
+              oc_rep_parse_json(jsonObj.data(), jsonObj.size(), &result))
+      << json;
+  }
+}
+
+TEST_F(TestRepDecodeJson, DecodeRootArray_FailTrailingData)
+{
+  for (const char *json : {
+         R"([]x)",
+         R"([{}]x)",
+       }) {
+    auto jsonObj = oc::GetVector<uint8_t>(json, true);
+    oc_rep_parse_result_t result{};
+    int err = oc_rep_parse_json(jsonObj.data(), jsonObj.size(), &result);
+    EXPECT_NE(CborNoError, err) << json;
+    if (err == CborNoError && result.type == OC_REP_PARSE_RESULT_REP) {
+      oc_free_rep(result.rep);
+    }
+  }
+}
+
+TEST_F(TestRepDecodeJson, DecodeNested)
+{
+  auto nested = [](size_t depth) {
+    std::string json{};
+    for (size_t i = 0; i < depth; ++i) {
+      json += R"({"a":)";
+    }
+    json += "1";
+    json += std::string(depth, '}');
+    return json;
+  };
+  oc_rep_parse_result_t result{};
+  auto json = oc::GetVector<uint8_t>(nested(OC_REP_MAX_NESTING_DEPTH), true);
+  ASSERT_EQ(CborNoError, oc_rep_parse_json(json.data(), json.size(), &result));
+  oc_free_rep(result.rep);
+  json = oc::GetVector<uint8_t>(nested(OC_REP_MAX_NESTING_DEPTH + 1), true);
+  EXPECT_EQ(CborErrorNestingTooDeep,
+            oc_rep_parse_json(json.data(), json.size(), &result));
+  json = oc::GetVector<uint8_t>(nested(1000), true);
+  EXPECT_EQ(CborErrorNestingTooDeep,
+            oc_rep_parse_json(json.data(), json.size(), &result));
+
+  // an array is a level of nesting regardless of the type of its items
+  auto nestedArray = [](size_t depth, std::string_view array) {
+    std::string json{};
+    for (size_t i = 0; i < depth; ++i) {
+      json += R"({"a":)";
+    }
+    json += array;
+    json += std::string(depth, '}');
+    return json;
+  };
+  for (const char *array : { "[]", "[1]", "[true]", R"(["x"])", R"([{}])" }) {
+    // the objects and the array are at the limit
+    size_t objects = OC_REP_MAX_NESTING_DEPTH - 1;
+    if (std::string(array) == R"([{}])") {
+      --objects;
+    }
+    json = oc::GetVector<uint8_t>(nestedArray(objects, array), true);
+    oc_rep_parse_result_t ok{};
+    ASSERT_EQ(CborNoError, oc_rep_parse_json(json.data(), json.size(), &ok))
+      << array;
+    if (ok.type == OC_REP_PARSE_RESULT_REP) {
+      oc_free_rep(ok.rep);
+    }
+    json = oc::GetVector<uint8_t>(nestedArray(objects + 1, array), true);
+    EXPECT_EQ(CborErrorNestingTooDeep,
+              oc_rep_parse_json(json.data(), json.size(), &result))
+      << array;
+  }
+}
+
+TEST_F(TestRepDecodeJson, DecodeMultipleRootValues_Fail)
+{
+  for (const char *json : {
+         R"({} {})",
+         R"({"a":1} {"b":2})",
+         R"({} true)",
+         R"({"a":1} "b")",
+         R"([] 1)",
+         R"([{"a":1}] [{"b":2}])",
+         R"([{"a":1}] {"b":2})",
+       }) {
+    auto jsonObj = oc::GetVector<uint8_t>(json, true);
+    oc_rep_parse_result_t result{};
+    int err = oc_rep_parse_json(jsonObj.data(), jsonObj.size(), &result);
+    EXPECT_NE(CborNoError, err) << json;
+    if (err == CborNoError && result.type == OC_REP_PARSE_RESULT_REP) {
+      oc_free_rep(result.rep);
+    }
+  }
 }
 
 #endif /* OC_JSON_ENCODER */

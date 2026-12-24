@@ -46,6 +46,18 @@ int dps_provisioning_check_response(plgd_dps_context_t *ctx, oc_status_t code,
                                     const oc_rep_t *payload) OC_NONNULL(1);
 
 /**
+ * @brief Apply the ACLs of a response of the DPS service and remove the ACLs
+ * provisioned before.
+ *
+ * @param data response with the ACLs (cannot be NULL); the current ACLs are
+ * kept when the response has no representation
+ * @return 0 on success
+ * @return -1 on error
+ */
+OC_NO_DISCARD_RETURN
+int dps_handle_get_acls_response(const oc_client_response_t *data) OC_NONNULL();
+
+/**
  * @brief Starting executing missing DPS provisioning steps.
  *
  * @param ctx device provisioning context (cannot be NULL)

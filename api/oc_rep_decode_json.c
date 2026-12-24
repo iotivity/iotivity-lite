@@ -20,6 +20,7 @@
 
 #ifdef OC_JSON_ENCODER
 
+#include "api/oc_rep_decode_internal.h"
 #include "api/oc_rep_decode_json_internal.h"
 #include "api/oc_rep_internal.h"
 #include "port/oc_log_internal.h"
@@ -46,14 +47,20 @@ typedef struct
   oc_rep_t *previous;
   oc_rep_t *cur;
   int err;
+  int depth;
 } rep_data_t;
 
-static void
+static bool
 json_parse_string_value(rep_data_t *data, const char *str, size_t len)
 {
   data->cur->type = OC_REP_STRING;
   oc_new_string(&data->cur->value.string, str, len);
+  if (oc_string(data->cur->value.string) == NULL) {
+    data->err = CborErrorOutOfMemory;
+    return false;
+  }
   data->cur = NULL;
+  return true;
 }
 
 static bool
@@ -95,13 +102,16 @@ json_parse_string(rep_data_t *data, const char *str, size_t len)
       data->err = CborErrorIllegalType;
       return false;
     }
-    json_parse_string_value(data, str, len);
-    return true;
+    return json_parse_string_value(data, str, len);
   }
   if (!json_set_rep(data, OC_REP_UNKNOWN_TYPE, REP_ROOT_TYPE_OBJECT)) {
     return false;
   }
   oc_new_string(&data->cur->name, str, len);
+  if (oc_string(data->cur->name) == NULL) {
+    data->err = CborErrorOutOfMemory;
+    return false;
+  }
   return true;
 }
 
@@ -186,9 +196,25 @@ json_parse_primitive(rep_data_t *data, const char *str, size_t len)
 static bool json_parse_token(const jsmntok_t *token, const char *js,
                              void *data);
 
+/* Every member of an object must have a string key and a valid value. */
+static bool
+json_object_members_are_valid(const oc_rep_t *rep)
+{
+  for (; rep != NULL; rep = rep->next) {
+    if (oc_string(rep->name) == NULL || rep->type == OC_REP_UNKNOWN_TYPE) {
+      return false;
+    }
+  }
+  return true;
+}
+
 static bool
 json_parse_object(rep_data_t *data, const char *start, size_t len)
 {
+  if (data->depth >= OC_REP_MAX_NESTING_DEPTH) {
+    data->err = CborErrorNestingTooDeep;
+    return false;
+  }
   rep_data_t obj_data = {
     .root = {
       .rep = NULL,
@@ -197,6 +223,7 @@ json_parse_object(rep_data_t *data, const char *start, size_t len)
     .previous = NULL,
     .cur = NULL,
     .err = CborNoError,
+    .depth = data->depth + 1,
   };
   jsmn_parser_t parser;
   jsmn_init(&parser);
@@ -207,10 +234,7 @@ json_parse_object(rep_data_t *data, const char *start, size_t len)
       obj_data.err != CborNoError ? obj_data.err : CborErrorUnexpectedEOF;
     return false;
   }
-  if (obj_data.root.rep != NULL &&
-      // must have a string key and a valid value
-      (oc_string(obj_data.root.rep->name) == NULL ||
-       obj_data.root.rep->type == OC_REP_UNKNOWN_TYPE)) {
+  if (!json_object_members_are_valid(obj_data.root.rep)) {
     oc_free_rep(obj_data.root.rep);
     data->err = CborErrorIllegalType;
     return false;
@@ -299,6 +323,10 @@ json_parse_array_bool(rep_data_t *data, const char *start, size_t len,
     return false;
   }
   oc_new_bool_array(&data->cur->value.array, array_size);
+  if (oc_bool_array(data->cur->value.array) == NULL) {
+    data->err = CborErrorOutOfMemory;
+    return false;
+  }
   json_array_values_t arr_data = {
     .array = data->cur->value.array,
     .idx = 0,
@@ -340,6 +368,10 @@ json_parse_array_int(rep_data_t *data, const char *start, size_t len,
     return false;
   }
   oc_new_int_array(&data->cur->value.array, array_size);
+  if (oc_int_array(data->cur->value.array) == NULL) {
+    data->err = CborErrorOutOfMemory;
+    return false;
+  }
   json_array_values_t arr_data = {
     .array = data->cur->value.array,
     .idx = 0,
@@ -384,6 +416,10 @@ json_parse_array_string(rep_data_t *data, const char *start, size_t len,
     return false;
   }
   oc_new_string_array(&data->cur->value.array, array_size);
+  if (oc_string(data->cur->value.array) == NULL) {
+    data->err = CborErrorOutOfMemory;
+    return false;
+  }
   json_array_values_t arr_data = {
     .array = data->cur->value.array,
     .idx = 0,
@@ -422,21 +458,22 @@ json_parse_array_object(rep_data_t *data, const char *start, size_t len,
     .root = {
       .rep = NULL,
       .type = REP_ROOT_TYPE_OBJECT,
-    },  
+    },
     .cur = NULL,
     .previous = NULL,
     .err = CborNoError,
+    .depth = data->depth + 1,
   };
   int r =
     jsmn_parse(&parser, start, len, json_assign_array_object_values, &obj_data);
   if (r < 1) {
-    if (obj_data.err != CborNoError) {
-      oc_free_rep(obj_data.cur);
-      return obj_data.err;
-    }
-    return CborErrorUnexpectedEOF;
+    oc_free_rep(obj_data.root.rep);
+    data->err =
+      obj_data.err != CborNoError ? obj_data.err : CborErrorUnexpectedEOF;
+    return false;
   }
   if (!json_set_rep(data, OC_REP_OBJECT_ARRAY, REP_ROOT_TYPE_OBJECT)) {
+    oc_free_rep(obj_data.root.rep);
     return false;
   }
   data->cur->value.object_array = obj_data.root.rep;
@@ -449,6 +486,11 @@ typedef bool (*json_array_value_parser_t)(rep_data_t *data, const char *start,
 static bool
 json_parse_array(rep_data_t *data, const char *start, size_t len)
 {
+  // the array is a level of nesting regardless of the type of its items
+  if (data->depth >= OC_REP_MAX_NESTING_DEPTH) {
+    data->err = CborErrorNestingTooDeep;
+    return false;
+  }
   array_scan_data_t array_scan_data = {
     .type = OC_REP_UNKNOWN_TYPE,
     .size = 0,
@@ -529,11 +571,21 @@ oc_rep_parse_json(const uint8_t *json, size_t json_len,
     .cur = NULL,
     .previous = NULL,
     .err = CborNoError,
+    .depth = 0,
   };
   int r =
     jsmn_parse(&parser, (const char *)json, json_len, json_parse_token, &data);
-  if (r < 1) {
-    return CborErrorUnexpectedEOF;
+  // exactly one root value is allowed
+  if (r != 1 || data.root.rep == NULL ||
+      data.root.rep->type == OC_REP_UNKNOWN_TYPE) {
+    if (r == 1 && data.root.rep != NULL && data.err == CborNoError) {
+      data.err = CborErrorIllegalType;
+    }
+    oc_free_rep(data.root.rep);
+    if (data.err != CborNoError) {
+      return data.err;
+    }
+    return r > 1 ? CborErrorGarbageAtEnd : CborErrorUnexpectedEOF;
   }
   assert(data.err == CborNoError);
 

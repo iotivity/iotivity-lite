@@ -268,11 +268,19 @@ _oc_alloc_string_array(
 #endif
   oc_string_array_t *ocstringarray, size_t size)
 {
+  if (size > SIZE_MAX / STRING_ARRAY_ITEM_MAX_LEN) {
+    OC_ERR("string array size overflow");
+    memset(ocstringarray, 0, sizeof(*ocstringarray));
+    return;
+  }
   _oc_alloc_string(
 #ifdef OC_MEMORY_TRACE
     func,
 #endif
     ocstringarray, size * STRING_ARRAY_ITEM_MAX_LEN);
+  if (oc_string(*ocstringarray) == NULL) {
+    return;
+  }
 
   for (size_t i = 0; i < size; ++i) {
     size_t pos = i * STRING_ARRAY_ITEM_MAX_LEN;
