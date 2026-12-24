@@ -17,6 +17,7 @@
  *
  ******************************************************************/
 
+#include "api/cloud/oc_cloud_apis_internal.h"
 #include "api/cloud/oc_cloud_context_internal.h"
 #include "api/cloud/oc_cloud_internal.h"
 #include "api/cloud/oc_cloud_manager_internal.h"
@@ -110,6 +111,38 @@ public:
       0);
   }
 };
+
+TEST_F(TestCloudManager, HandleResponsesWithoutPayload)
+{
+  // a response without a representation (empty or the payload cannot be
+  // parsed) is an error
+  auto cb = [](oc_cloud_context_t *, oc_cloud_status_t, void *data) {
+    *static_cast<bool *>(data) = true;
+  };
+
+  m_context.store.status = OC_CLOUD_INITIALIZED;
+  bool invoked = false;
+  cloud_api_param_t *p =
+    oc_cloud_api_new_param(&m_context, cb, &invoked, /*timeout*/ 0);
+  ASSERT_NE(nullptr, p);
+  oc_client_response_t data{};
+  data.code = OC_STATUS_CHANGED;
+  data.user_data = p;
+  oc_cloud_register_handler(&data);
+  EXPECT_TRUE(invoked);
+  EXPECT_EQ(CLOUD_ERROR_RESPONSE, m_context.last_error);
+  EXPECT_EQ(0, m_context.store.status & OC_CLOUD_REGISTERED);
+
+  m_context.store.status = OC_CLOUD_INITIALIZED | OC_CLOUD_REGISTERED;
+  invoked = false;
+  p = oc_cloud_api_new_param(&m_context, cb, &invoked, /*timeout*/ 0);
+  ASSERT_NE(nullptr, p);
+  data.user_data = p;
+  oc_cloud_refresh_token_handler(&data);
+  EXPECT_TRUE(invoked);
+  EXPECT_EQ(CLOUD_ERROR_REFRESH_ACCESS_TOKEN, m_context.last_error);
+  EXPECT_STREQ("access_token", oc_string(m_context.store.access_token));
+}
 
 TEST_F(TestCloudManager, oc_cloud_manager_start_fail)
 {

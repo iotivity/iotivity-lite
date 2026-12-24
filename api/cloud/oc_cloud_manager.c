@@ -291,8 +291,10 @@ _register_handler(oc_cloud_context_t *ctx, const oc_client_response_t *data,
     goto error;
   }
 
+  // the payload is NULL when the response is empty or cannot be parsed
   const oc_rep_t *payload = data->payload;
-  if (!cloud_manager_handle_register_response(ctx, payload)) {
+  if (payload == NULL ||
+      !cloud_manager_handle_register_response(ctx, payload)) {
     err = CLOUD_ERROR_RESPONSE;
     goto error;
   }
@@ -748,8 +750,10 @@ _refresh_token_handler(oc_cloud_context_t *ctx,
     goto error;
   }
 
+  // the payload is NULL when the response is empty or cannot be parsed
   const oc_rep_t *payload = data->payload;
-  if (!cloud_manager_handle_refresh_token_response(ctx, payload)) {
+  if (payload == NULL ||
+      !cloud_manager_handle_refresh_token_response(ctx, payload)) {
     err = CLOUD_ERROR_REFRESH_ACCESS_TOKEN;
     goto error;
   }
