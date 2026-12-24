@@ -20,6 +20,9 @@
 
 #ifdef OC_HAS_FEATURE_PLGD_DEVICE_PROVISIONING
 
+#include "api/plgd/device-provisioning-client/plgd_dps_context_internal.h"
+#include "api/plgd/device-provisioning-client/plgd_dps_pki_internal.h"
+#include "api/plgd/device-provisioning-client/plgd_dps_provision_internal.h"
 #include "api/plgd/device-provisioning-client/plgd_dps_tag_internal.h"
 #include "oc_acl.h"
 #include "oc_api.h"
@@ -86,6 +89,24 @@ TEST_F(TestDPSTag, TagCredentials)
   ASSERT_TRUE(oc_sec_remove_cred_by_credid(mfg_credid, 0));
 }
 
+TEST_F(TestDPSTag, KeepCredentialsWithoutPayload)
+{
+  oc::keypair_t rootKey{ oc::GetECPKeyPair(MBEDTLS_ECP_DP_SECP256R1) };
+  oc::keypair_t identKey{ oc::GetECPKeyPair(MBEDTLS_ECP_DP_SECP256R1) };
+  int credid = dps::addIdentityCertificate(0, identKey, rootKey, true, true);
+  ASSERT_LT(0, credid);
+
+  // a response without a representation (e.g. the payload cannot be parsed)
+  oc_endpoint_t ep{};
+  EXPECT_FALSE(dps_pki_replace_certificates(0, nullptr, &ep));
+
+  const oc_sec_cred_t *cred = oc_sec_get_cred_by_credid(credid, 0);
+  ASSERT_NE(nullptr, cred);
+  EXPECT_STREQ(DPS_TAG, oc_string(cred->tag));
+
+  ASSERT_TRUE(oc_sec_remove_cred_by_credid(credid, 0));
+}
+
 #endif /* OC_DYNAMIC_ALLOCATION */
 
 TEST_F(TestDPSTag, TagNoCredentials)
@@ -122,6 +143,28 @@ TEST_F(TestDPSTag, TagACLs)
   EXPECT_STREQ(DPS_STALE_TAG, oc_string(ace->tag));
 
   dps_acls_remove_stale_tag(0);
+  ace = (oc_sec_ace_t *)oc_list_head(oc_sec_get_acl(0)->subjects);
+  ASSERT_NE(nullptr, ace);
+  EXPECT_STREQ(DPS_TAG, oc_string(ace->tag));
+
+  oc_set_string(&ace->tag, nullptr, 0);
+}
+
+TEST_F(TestDPSTag, KeepACLsWithoutPayload)
+{
+  EXPECT_TRUE(oc_sec_acl_add_bootstrap_acl(0));
+  auto *ace = (oc_sec_ace_t *)oc_list_head(oc_sec_get_acl(0)->subjects);
+  ASSERT_NE(nullptr, ace);
+  oc_set_string(&ace->tag, DPS_TAG, DPS_TAG_LEN);
+
+  // a response without a representation (e.g. the payload cannot be parsed)
+  plgd_dps_context_t ctx{};
+  ctx.device = 0;
+  oc_client_response_t data{};
+  data.code = OC_STATUS_OK;
+  data.user_data = &ctx;
+  EXPECT_NE(0, dps_handle_get_acls_response(&data));
+
   ace = (oc_sec_ace_t *)oc_list_head(oc_sec_get_acl(0)->subjects);
   ASSERT_NE(nullptr, ace);
   EXPECT_STREQ(DPS_TAG, oc_string(ace->tag));

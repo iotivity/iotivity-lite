@@ -1708,7 +1708,11 @@ public:
 
   static void TearDownTestCase() { oc::TestDevice::StopServer(); }
 
-  void TearDown() override { oc::TestDevice::Reset(); }
+  void TearDown() override
+  {
+    oc::TestDevice::ClearDynamicResources();
+    oc::TestDevice::Reset();
+  }
 };
 
 TEST_F(TestRepWithServer, EncodePostPayload)
@@ -1797,8 +1801,6 @@ TEST_F(TestRepWithServer, ResponseWithInvalidPayload)
   EXPECT_EQ(OC_STATUS_OK, response.code);
   EXPECT_FALSE(response.hasPayload);
   EXPECT_EQ(payload.size(), response.rawPayloadLen);
-
-  oc::TestDevice::ClearDynamicResources();
 }
 
 #endif /* !OC_SECURITY || OC_HAS_FEATURE_RESOURCE_ACCESS_IN_RFOTM */

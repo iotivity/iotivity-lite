@@ -181,6 +181,13 @@ bool
 dps_pki_replace_certificates(size_t device, const oc_rep_t *rep,
                              const oc_endpoint_t *endpoint)
 {
+  if (rep == NULL) {
+    // the response has no credentials or its payload cannot be parsed, keep
+    // the current credentials
+    DPS_ERR("cannot replace credentials of device(%zu): no credentials",
+            device);
+    return false;
+  }
   const oc_resource_t *sec_cred =
     oc_core_get_resource_by_index(OCF_SEC_CRED, device);
   if (sec_cred == NULL) {
