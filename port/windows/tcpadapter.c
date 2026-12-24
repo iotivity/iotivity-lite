@@ -465,7 +465,7 @@ oc_tcp_send_buffer(ip_context_t *dev, oc_message_t *message,
                        (oc_clock_time_t)OC_TCP_SEND_TIMEOUT * OC_CLOCK_SECOND);
   if (send_len > 0) {
     bytes_sent = send_len;
-  } else {
+  } else if (send_len < 0) {
     // the stream was shut down, but the socket is not signaled after a local
     // shutdown, so the network thread is asked to close the session
     tcp_session_t *session =
@@ -1093,6 +1093,8 @@ oc_tcp_connectivity_shutdown(ip_context_t *dev)
     session = next;
   }
   oc_tcp_adapter_mutex_unlock();
+  // sessions scheduled to be freed by other threads meanwhile
+  process_signal(INVALID_SOCKET, dev);
 
   CloseHandle(dev->tcp.signal_event);
 
