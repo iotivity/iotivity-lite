@@ -23,7 +23,10 @@
 #if defined(_WIN32)
 #include <windows.h>
 #elif defined(__linux__)
+#include <errno.h>
 #include <pthread.h>
+#include <sys/select.h>
+#include <unistd.h>
 #else
 #error "Unsupported OS"
 #endif
@@ -262,9 +265,36 @@ handle_signal(int signal)
   // the console handler runs in its own thread
   WakeConditionVariable(&cv);
 #endif
-  // on Linux, SIGINT is delivered only to the main thread, its read of the
-  // standard input is interrupted and it requests the shutdown
+  // on Linux, SIGINT is delivered only while the main thread waits for input
+  // (see wait_for_input), which then requests the shutdown
 }
+
+#if defined(__linux__)
+/* Signal mask of the main thread while it waits for input; SIGINT is blocked
+ * otherwise, so it cannot be lost between the check of quit and the wait. */
+static sigset_t g_wait_for_input_sigmask;
+
+/* Wait until the standard input is readable. Returns false when SIGINT was
+ * received or the wait failed. */
+static bool
+wait_for_input(void)
+{
+  while (OC_ATOMIC_LOAD8(quit) != 1) {
+    fd_set rfds;
+    FD_ZERO(&rfds);
+    FD_SET(STDIN_FILENO, &rfds);
+    int ret = pselect(STDIN_FILENO + 1, &rfds, NULL, NULL, NULL,
+                      &g_wait_for_input_sigmask);
+    if (ret > 0) {
+      return true;
+    }
+    if (ret < 0 && errno != EINTR) {
+      return false;
+    }
+  }
+  return false;
+}
+#endif /* __linux__ */
 
 static virtual_light_t *
 lookup_virtual_light(size_t device_index)
@@ -636,6 +666,12 @@ display_summary(void)
 static bool
 read_option(int *option)
 {
+#if defined(__linux__)
+  if (!wait_for_input()) {
+    request_quit();
+    return false;
+  }
+#endif /* __linux__ */
   int ret = scanf("%d", option);
   if (ret == 1) {
     return true;
@@ -848,13 +884,17 @@ main(void)
     return -1;
   }
 #elif defined(__linux__)
-  // the event thread does not handle SIGINT, the main thread does
+  // SIGINT stays blocked: the event thread inherits the mask and the main
+  // thread unblocks it only while it waits for input
   sigset_t sigint_set;
   sigemptyset(&sigint_set);
   sigaddset(&sigint_set, SIGINT);
-  pthread_sigmask(SIG_BLOCK, &sigint_set, NULL);
+  pthread_sigmask(SIG_BLOCK, &sigint_set, &g_wait_for_input_sigmask);
+  sigdelset(&g_wait_for_input_sigmask, SIGINT);
+  // unbuffered, so no input is left in the stdio buffer while waiting on the
+  // file descriptor
+  setvbuf(stdin, NULL, _IONBF, 0);
   int err = pthread_create(&event_thread, NULL, &ocf_event_thread, NULL);
-  pthread_sigmask(SIG_UNBLOCK, &sigint_set, NULL);
   if (err != 0) {
     return -1;
   }
