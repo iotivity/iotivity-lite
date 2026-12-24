@@ -666,10 +666,12 @@ cred_create(const cred_create_t *create)
 #endif /* OC_PKI */
   }
 
-  /* roleid */
-  if (!create->roles_resource && create->role.data != NULL) {
+  /* roleid, a role certificate already sets it from the certificate */
+  if (!create->roles_resource && create->role.data != NULL &&
+      oc_string(cred->role.role) == NULL) {
     oc_new_string(&cred->role.role, create->role.data, create->role.length);
     if (create->authority.data != NULL) {
+      oc_free_string(&cred->role.authority);
       oc_new_string(&cred->role.authority, create->authority.data,
                     create->authority.length);
     }

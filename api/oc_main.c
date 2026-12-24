@@ -287,6 +287,9 @@ oc_main_init(const oc_handler_t *handler)
 
 err:
   OC_ERR("oc_main: error in stack initialization");
+#ifdef OC_HAS_FEATURE_PUSH
+  oc_push_free();
+#endif /* OC_HAS_FEATURE_PUSH */
 #ifdef OC_HAS_FEATURE_BRIDGE
   oc_bridge_shutdown();
 #endif /* OC_HAS_FEATURE_BRIDGE */

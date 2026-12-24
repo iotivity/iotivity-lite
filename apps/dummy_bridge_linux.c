@@ -376,6 +376,36 @@ register_binaryswitch_resource(const char *name, const char *uri,
 }
 
 /*
+ * Create the resources of a new virtual light.
+ *
+ * Must be called with app_sync_lock held.
+ */
+static bool
+setup_virtual_light(size_t i, size_t virtual_device_index)
+{
+#if USE_VIRTUAL_DEVICE_LOOKUP
+  void *switch_user_data = NULL;
+#else
+  void *switch_user_data = &virtual_lights[i];
+#endif
+  if (!register_binaryswitch_resource(virtual_lights[i].device_name,
+                                      "/bridge/light/switch",
+                                      virtual_device_index, switch_user_data)) {
+    OC_PRINTF("FAILED to create switch resource of %s\n",
+              virtual_lights[i].device_name);
+    return false;
+  }
+  // the immutable_device_identifier ("piid")
+  oc_uuid_t piid;
+  oc_str_to_uuid(virtual_lights[i].uuid, &piid);
+  oc_set_immutable_device_identifier(virtual_device_index, &piid);
+  // Set Introspection Device Data
+  set_idd_from_file("dummy_bridge_virtual_light_IDD.cbor",
+                    virtual_device_index);
+  return true;
+}
+
+/*
  * TODO place this in a thread loop
  * When a device is discovered it will be added to
  * the bridge as a virtual_device
@@ -409,32 +439,24 @@ poll_for_discovered_devices(void)
         virtual_lights[i].eco_system, "/oic/d", "oic.d.light",
         virtual_lights[i].device_name, "ocf.2.0.0",
         "ocf.res.1.0.0, ocf.sh.1.0.0", NULL, NULL);
-      if (virtual_device_index == 0) {
+      bool online = virtual_device_index != 0;
+      if (!online) {
+        // the device can be created but kept offline, when its connectivity
+        // cannot be initialized; it is brought online by the next poll
+        virtual_device_index = oc_bridge_get_virtual_device_index(
+          (uint8_t *)virtual_lights[i].uuid, OC_UUID_LEN,
+          virtual_lights[i].eco_system);
         OC_PRINTF("FAILED to add %s to the bridge\n",
                   virtual_lights[i].device_name);
-        continue;
+        if (virtual_device_index == 0) {
+          continue;
+        }
       }
-#if USE_VIRTUAL_DEVICE_LOOKUP
-      void *switch_user_data = NULL;
-#else
-      void *switch_user_data = &virtual_lights[i];
-#endif
-      if (!register_binaryswitch_resource(
-            virtual_lights[i].device_name, "/bridge/light/switch",
-            virtual_device_index, switch_user_data)) {
-        OC_PRINTF("FAILED to create switch resource of %s\n",
-                  virtual_lights[i].device_name);
+      if (!setup_virtual_light(i, virtual_device_index)) {
         oc_bridge_delete_virtual_device(virtual_device_index);
         continue;
       }
-      // the immutable_device_identifier ("piid")
-      oc_uuid_t piid;
-      oc_str_to_uuid(virtual_lights[i].uuid, &piid);
-      oc_set_immutable_device_identifier(virtual_device_index, &piid);
-      // Set Introspection Device Data
-      set_idd_from_file("dummy_bridge_virtual_light_IDD.cbor",
-                        virtual_device_index);
-      virtual_lights[i].added_to_bridge = true;
+      virtual_lights[i].added_to_bridge = online;
     }
   }
 }
