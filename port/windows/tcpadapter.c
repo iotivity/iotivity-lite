@@ -465,6 +465,14 @@ oc_tcp_send_buffer(ip_context_t *dev, oc_message_t *message,
                        (oc_clock_time_t)OC_TCP_SEND_TIMEOUT * OC_CLOCK_SECOND);
   if (send_len > 0) {
     bytes_sent = send_len;
+  } else {
+    // the stream was shut down, but the socket is not signaled after a local
+    // shutdown, so the network thread is asked to close the session
+    tcp_session_t *session =
+      find_session_by_endpoint_locked(&message->endpoint);
+    if (session != NULL) {
+      free_tcp_session_async_locked(session, true);
+    }
   }
 
   OC_TRACE("Sent %d bytes", bytes_sent);
@@ -559,9 +567,9 @@ retry_pending_reads(const ip_context_t *dev)
     pending[count++] = session;
   }
   oc_tcp_adapter_mutex_unlock();
-  // the sessions are freed only by this thread, a session scheduled to be
-  // freed by another thread meanwhile is removed from that list when it is
-  // freed here
+  // the sessions of the device are freed only by this thread, a session
+  // scheduled to be freed by another thread meanwhile is removed from that
+  // list when it is freed here
   for (size_t i = 0; i < count; ++i) {
     if (receive_session_data(pending[i])) {
       still_pending = true;
@@ -651,13 +659,21 @@ accept_socket(SOCKET s, void *ctx)
 static void
 process_signal(SOCKET s, void *ctx)
 {
-  (void)ctx;
   (void)s;
+  const ip_context_t *dev = (const ip_context_t *)ctx;
   OC_DBG("process signal");
   tcp_session_t *session = NULL;
   do {
     oc_tcp_adapter_mutex_lock();
-    session = (tcp_session_t *)oc_list_pop(free_session_list_async);
+    // only the sessions of the device, the sessions of other devices are used
+    // by their network threads
+    session = (tcp_session_t *)oc_list_head(free_session_list_async);
+    while (session != NULL && session->dev != dev) {
+      session = session->next;
+    }
+    if (session != NULL) {
+      oc_list_remove(free_session_list_async, session);
+    }
     oc_tcp_adapter_mutex_unlock();
     if (session != NULL) {
       free_tcp_session(session);
