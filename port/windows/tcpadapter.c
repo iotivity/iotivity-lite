@@ -752,14 +752,23 @@ check_receive_timeouts(const ip_context_t *dev)
     (oc_clock_time_t)OC_TCP_RECEIVE_TIMEOUT * OC_CLOCK_SECOND;
   oc_clock_time_t expires_in = 0;
   oc_tcp_adapter_mutex_lock();
-  // the time is taken with the mutex, a send can hold it for a long time
-  oc_clock_time_t now = oc_clock_time_monotonic();
+  // the time is taken with the mutex, a send can hold it for a long time; it
+  // is taken only when a session is receiving a message
+  oc_clock_time_t now = 0;
+  bool has_now = false;
   tcp_session_t *session = (tcp_session_t *)oc_list_head(session_list);
   while (session != NULL) {
     tcp_session_t *next = session->next;
+    if (session->dev != dev || session->recv.message == NULL) {
+      session = next;
+      continue;
+    }
+    if (!has_now) {
+      now = oc_clock_time_monotonic();
+      has_now = true;
+    }
     oc_clock_time_t session_expires_in = 0;
-    if (session->dev == dev &&
-        oc_tcp_receive_timed_out(session->sock, &session->recv, now, timeout,
+    if (oc_tcp_receive_timed_out(session->sock, &session->recv, now, timeout,
                                  &session_expires_in)) {
       OC_WRN("receive of TCP message timed out");
       // freed by the signal handler of the network thread
