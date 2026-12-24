@@ -567,23 +567,13 @@ ri_delete_resource(oc_resource_t *resource, bool notify)
 #if defined(OC_RES_BATCH_SUPPORT) && defined(OC_DISCOVERY_RESOURCE_OBSERVABLE)
   bool needsBatchDispatch = false;
 #endif /* OC_RES_BATCH_SUPPORT && OC_DISCOVERY_RESOURCE_OBSERVABLE */
-  // remove the resource from the collections
-  oc_collection_t *collection =
-    oc_get_next_collection_with_link(resource, NULL);
-  while (collection != NULL) {
-    oc_link_t *link = oc_get_link_by_uri(collection, oc_string(resource->uri),
-                                         oc_string_len(resource->uri));
-    if (link != NULL) {
-      if (oc_collection_remove_link_and_notify(
-            &collection->res, link, notify,
-            /*discoveryBatchDispatch*/ false)) {
+  // remove the links to the resource from the collections of all devices
+  if (oc_collections_remove_links_to_resource(resource, notify,
+                                              /*discoveryBatchDispatch*/
+                                              false)) {
 #if defined(OC_RES_BATCH_SUPPORT) && defined(OC_DISCOVERY_RESOURCE_OBSERVABLE)
-        needsBatchDispatch = true;
+    needsBatchDispatch = true;
 #endif /* OC_RES_BATCH_SUPPORT && OC_DISCOVERY_RESOURCE_OBSERVABLE */
-      }
-      oc_delete_link(link);
-    }
-    collection = oc_get_next_collection_with_link(resource, collection);
   }
 #endif /* OC_COLLECTIONS */
 

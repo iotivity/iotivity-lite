@@ -142,12 +142,12 @@ collection_free(oc_collection_t *collection, bool notify)
   oc_memb_free(&g_collections_s, collection);
 }
 
-/* Remove the links to the target from all other collections (of any device),
- * so no link keeps a dangling pointer after the target is freed. */
-static void
-collection_remove_links_to_target(const oc_resource_t *target,
-                                  bool notify_same_device)
+bool
+oc_collections_remove_links_to_resource(const oc_resource_t *target,
+                                        bool notify_same_device,
+                                        bool discoveryBatchDispatch)
 {
+  bool notified = false;
   oc_collection_t *col = (oc_collection_t *)oc_list_head(g_collections);
   for (; col != NULL; col = (oc_collection_t *)col->res.next) {
     if (&col->res == target) {
@@ -158,13 +158,16 @@ collection_remove_links_to_target(const oc_resource_t *target,
     while (link != NULL) {
       oc_link_t *next = link->next;
       if (link->resource == target) {
-        oc_collection_remove_link_and_notify(&col->res, link, notify,
-                                             /*discoveryBatchDispatch*/ true);
+        if (oc_collection_remove_link_and_notify(&col->res, link, notify,
+                                                 discoveryBatchDispatch)) {
+          notified = true;
+        }
         oc_delete_link(link);
       }
       link = next;
     }
   }
+  return notified;
 }
 
 void
@@ -173,8 +176,9 @@ oc_collection_free(oc_collection_t *collection)
   if (collection == NULL) {
     return;
   }
-  collection_remove_links_to_target(&collection->res,
-                                    /*notify_same_device*/ true);
+  oc_collections_remove_links_to_resource(&collection->res,
+                                          /*notify_same_device*/ true,
+                                          /*discoveryBatchDispatch*/ true);
   collection_free(collection, true);
 }
 
@@ -193,8 +197,9 @@ oc_collections_free_per_device(size_t device)
       }
       // collections of the removed device are freed too, notify only the
       // collections of other devices
-      collection_remove_links_to_target(&collection->res,
-                                        /*notify_same_device*/ false);
+      oc_collections_remove_links_to_resource(&collection->res,
+                                              /*notify_same_device*/ false,
+                                              /*discoveryBatchDispatch*/ true);
       collection_free(collection, false);
     }
     collection = next;
