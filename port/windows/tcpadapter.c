@@ -47,6 +47,10 @@
 
 #define TCP_CONNECT_TIMEOUT 5
 
+/* interval in milliseconds of retrying a read that had no free message buffer
+ */
+#define OC_TCP_READ_RETRY_MS 100
+
 typedef struct tcp_session
 {
   struct tcp_session *next;
@@ -57,6 +61,7 @@ typedef struct tcp_session
   tcp_csm_state_t csm_state;
   bool notify_session_end;
   oc_tcp_receive_t recv; ///< partially received message
+  bool read_pending;     ///< the data were not read, no message buffer was free
 } tcp_session_t;
 
 OC_LIST(session_list);
@@ -470,6 +475,46 @@ oc_tcp_send_buffer_done:
   return bytes_sent;
 }
 
+/* Receive the available data of the session without blocking. The event of
+ * the socket is signaled again when more data arrive, because the read ends
+ * with WSAEWOULDBLOCK or the end of a message. Returns true if the data were
+ * not read, because no message buffer was free. */
+static bool
+receive_session_data(tcp_session_t *session)
+{
+  oc_message_t *message = NULL;
+  // a partially received message continues without a new buffer
+  if (session->recv.message == NULL) {
+    message = oc_allocate_message();
+    if (message == NULL) {
+      // nothing is read, so the event of the socket is not signaled again;
+      // the network thread retries the read
+      session->read_pending = true;
+      return true;
+    }
+  }
+  session->read_pending = false;
+  oc_message_t *release = NULL;
+  oc_tcp_receive_status_t status = oc_tcp_socket_receive(
+    session->sock, &session->endpoint, &session->recv, &message, &release);
+  release_message(release);
+  if (status != OC_TCP_RECEIVE_COMPLETE) {
+    // the buffer for a new message was not used
+    release_message(message);
+    if (status != OC_TCP_RECEIVE_WAIT) {
+      OC_DBG("TCP session closed(status=%d)", (int)status);
+      free_tcp_session(session);
+    }
+    return false;
+  }
+
+  OC_TRACE("Incoming message of size %zd bytes from", message->length);
+  OC_LOGipaddr(OC_LOG_LEVEL_TRACE, message->endpoint);
+  OC_TRACE("%s", "");
+  oc_network_receive_event(message);
+  return false;
+}
+
 static void
 recv_message(SOCKET s, void *ctx)
 {
@@ -485,33 +530,34 @@ recv_message(SOCKET s, void *ctx)
   if (!(network_events.lNetworkEvents & (FD_READ | FD_CLOSE))) {
     return;
   }
-  oc_message_t *message = NULL;
-  // a partially received message continues without a new buffer
-  if (session->recv.message == NULL) {
-    message = oc_allocate_message();
-    if (message == NULL) {
-      return;
+  (void)receive_session_data(session);
+}
+
+/* Retry the reads of the sessions of the device that had no free message
+ * buffer. Returns true if a session still waits for a buffer. */
+static bool
+retry_pending_reads(const ip_context_t *dev)
+{
+  tcp_session_t *pending[MAXIMUM_WAIT_OBJECTS];
+  size_t count = 0;
+  oc_tcp_adapter_mutex_lock();
+  for (tcp_session_t *session = (tcp_session_t *)oc_list_head(session_list);
+       session != NULL && count < MAXIMUM_WAIT_OBJECTS;
+       session = session->next) {
+    if (session->dev == dev && session->read_pending) {
+      session->read_pending = false;
+      pending[count++] = session;
     }
   }
-  // receive the available data without blocking, the event is signaled again
-  // when more data arrive
-  oc_message_t *release = NULL;
-  oc_tcp_receive_status_t status = oc_tcp_socket_receive(
-    session->sock, &session->endpoint, &session->recv, &message, &release);
-  release_message(release);
-  if (status == OC_TCP_RECEIVE_WAIT) {
-    return;
+  oc_tcp_adapter_mutex_unlock();
+  // the sessions are freed only by this thread
+  bool still_pending = false;
+  for (size_t i = 0; i < count; ++i) {
+    if (receive_session_data(pending[i])) {
+      still_pending = true;
+    }
   }
-  if (status != OC_TCP_RECEIVE_COMPLETE) {
-    OC_DBG("TCP session closed(status=%d)", (int)status);
-    free_tcp_session(session);
-    return;
-  }
-
-  OC_TRACE("Incoming message of size %zd bytes from", message->length);
-  OC_LOGipaddr(OC_LOG_LEVEL_TRACE, message->endpoint);
-  OC_TRACE("%s", "");
-  oc_network_receive_event(message);
+  return still_pending;
 }
 
 static void
@@ -706,14 +752,21 @@ network_event_thread(void *data)
   ip_context_t *dev = (ip_context_t *)data;
   sockets_handler_t socks;
   oc_clock_time_t expires_in = 0;
+  bool read_pending = false;
   while (!dev->terminate) {
     DWORD size = fill_sockets_handlers(dev, &socks);
     DWORD wait_ms = INFINITE;
+    if (read_pending) {
+      // retry the reads that had no free message buffer
+      wait_ms = OC_TCP_READ_RETRY_MS;
+    }
     if (expires_in > 0) {
       // wake up to check the receive timeouts of the TCP sessions
       oc_clock_time_t ms =
         (expires_in * 1000 + OC_CLOCK_SECOND - 1) / OC_CLOCK_SECOND;
-      wait_ms = ms < INFINITE ? (DWORD)ms : INFINITE - 1;
+      if (ms < wait_ms) {
+        wait_ms = (DWORD)ms;
+      }
     }
     DWORD ret = WaitForMultipleObjects(size, socks.handlers, FALSE, wait_ms);
     if (ret == WAIT_FAILED) {
@@ -728,6 +781,7 @@ network_event_thread(void *data)
       }
       socks.cbks[idx](socks.sockets[idx], socks.ctxs[idx]);
     }
+    read_pending = retry_pending_reads(dev);
     expires_in = check_receive_timeouts(dev, oc_clock_time_monotonic());
   }
 

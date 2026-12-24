@@ -110,7 +110,8 @@ typedef enum {
  * @param receive the receive state of the session
  * @param message the buffer to start a new message (*message can be NULL, then
  * only a started message continues); a completely received message is
- * returned in *message
+ * returned in *message, the caller releases it; for other results *message is
+ * not changed and the caller releases its buffer
  * @param[out] release a buffer that the caller must release (with
  * oc_message_unref), NULL if none; the release can call the buffers
  * availability callback of the application, so it should be done without
