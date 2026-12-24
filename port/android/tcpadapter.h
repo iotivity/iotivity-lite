@@ -58,8 +58,7 @@ adapter_receive_state_t oc_tcp_receive_message(ip_context_t *dev, fd_set *fds,
  *
  * @return time until the next check, 0 if no session is receiving a message
  */
-oc_clock_time_t oc_tcp_check_receive_timeouts(ip_context_t *dev,
-                                              oc_clock_time_t now);
+oc_clock_time_t oc_tcp_check_receive_timeouts(ip_context_t *dev);
 
 bool oc_tcp_end_session(ip_context_t *dev, const oc_endpoint_t *endpoint,
                         bool notify_session_end,

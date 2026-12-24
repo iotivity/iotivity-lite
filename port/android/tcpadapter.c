@@ -458,12 +458,14 @@ oc_tcp_receive_message_done:
 }
 
 oc_clock_time_t
-oc_tcp_check_receive_timeouts(ip_context_t *dev, oc_clock_time_t now)
+oc_tcp_check_receive_timeouts(ip_context_t *dev)
 {
   const oc_clock_time_t timeout =
     (oc_clock_time_t)OC_TCP_RECEIVE_TIMEOUT * OC_CLOCK_SECOND;
   oc_clock_time_t expires_in = 0;
   pthread_mutex_lock(&dev->tcp.mutex);
+  // the time is taken with the mutex, a send can hold it for a long time
+  oc_clock_time_t now = oc_clock_time_monotonic();
   tcp_session_t *session = (tcp_session_t *)oc_list_head(session_list);
   while (session != NULL) {
     tcp_session_t *next = session->next;
@@ -479,6 +481,7 @@ oc_tcp_check_receive_timeouts(ip_context_t *dev, oc_clock_time_t now)
       // the list could change while the mutex was unlocked
       next = (tcp_session_t *)oc_list_head(session_list);
       expires_in = 0;
+      now = oc_clock_time_monotonic();
     } else if (session_expires_in > 0 &&
                (expires_in == 0 || session_expires_in < expires_in)) {
       expires_in = session_expires_in;

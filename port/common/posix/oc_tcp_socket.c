@@ -598,13 +598,12 @@ oc_tcp_socket_send(OC_SOCKET_T sock, const uint8_t *data, size_t length,
   }
 
   if (failed) {
-    if (bytes_sent > 0) {
-      // a part of the message was sent, the stream cannot be used anymore;
-      // the session is closed by the network thread
-      OC_ERR("message sent partially(%zu of %zu bytes), closing the stream",
-             bytes_sent, length);
-      shutdown(sock, OC_TCP_SHUTDOWN_BOTH);
-    }
+    // a peer that does not read would block the next sends too, and a part
+    // of the message could be sent, so the stream cannot be used anymore; the
+    // session is closed by the network thread
+    OC_ERR("message not sent(%zu of %zu bytes), closing the stream", bytes_sent,
+           length);
+    shutdown(sock, OC_TCP_SHUTDOWN_BOTH);
     return -1;
   }
   OC_TRACE("Sent %zu bytes", bytes_sent);

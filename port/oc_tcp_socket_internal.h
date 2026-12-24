@@ -156,8 +156,8 @@ bool oc_tcp_receive_timed_out(OC_SOCKET_T sock, const oc_tcp_receive_t *receive,
 /**
  * @brief Send data to a TCP socket with a deadline.
  *
- * The thread is not blocked longer than the timeout. If a part of the data was
- * sent before an error, the stream is shut down.
+ * The thread is not blocked longer than the timeout. If the data cannot be
+ * sent, the stream is shut down.
  *
  * @param sock the socket
  * @param data the data

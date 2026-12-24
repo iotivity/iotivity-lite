@@ -1172,7 +1172,7 @@ network_event_thread(void *data)
 
     process_events(dev, &rdfds, NULL, n, max_read_fd);
 #ifdef OC_TCP
-    expires_in = oc_tcp_check_receive_timeouts(dev, oc_clock_time_monotonic());
+    expires_in = oc_tcp_check_receive_timeouts(dev);
 #endif /* OC_TCP */
   }
   pthread_exit(NULL);

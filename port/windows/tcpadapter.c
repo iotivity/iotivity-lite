@@ -186,6 +186,9 @@ free_tcp_session_locked(tcp_session_t *session, oc_endpoint_t *endpoint,
 {
   oc_tcp_adapter_mutex_lock();
   oc_list_remove(session_list, session);
+  // the session could be scheduled to be freed by another thread while it was
+  // read by the network thread
+  oc_list_remove(free_session_list_async, session);
   memcpy_s(endpoint, sizeof(*endpoint), &session->endpoint,
            sizeof(session->endpoint));
   *sock = session->sock;
@@ -540,18 +543,25 @@ retry_pending_reads(const ip_context_t *dev)
 {
   tcp_session_t *pending[MAXIMUM_WAIT_OBJECTS];
   size_t count = 0;
+  bool still_pending = false;
   oc_tcp_adapter_mutex_lock();
   for (tcp_session_t *session = (tcp_session_t *)oc_list_head(session_list);
-       session != NULL && count < MAXIMUM_WAIT_OBJECTS;
-       session = session->next) {
-    if (session->dev == dev && session->read_pending) {
-      session->read_pending = false;
-      pending[count++] = session;
+       session != NULL; session = session->next) {
+    if (session->dev != dev || !session->read_pending) {
+      continue;
     }
+    if (count == MAXIMUM_WAIT_OBJECTS) {
+      // the rest is retried in the next round
+      still_pending = true;
+      break;
+    }
+    session->read_pending = false;
+    pending[count++] = session;
   }
   oc_tcp_adapter_mutex_unlock();
-  // the sessions are freed only by this thread
-  bool still_pending = false;
+  // the sessions are freed only by this thread, a session scheduled to be
+  // freed by another thread meanwhile is removed from that list when it is
+  // freed here
   for (size_t i = 0; i < count; ++i) {
     if (receive_session_data(pending[i])) {
       still_pending = true;
@@ -720,12 +730,14 @@ fill_sockets_handlers(ip_context_t *dev, sockets_handler_t *s)
  * time. Returns the time until the next check, 0 if no session is receiving a
  * message. */
 static oc_clock_time_t
-check_receive_timeouts(const ip_context_t *dev, oc_clock_time_t now)
+check_receive_timeouts(const ip_context_t *dev)
 {
   const oc_clock_time_t timeout =
     (oc_clock_time_t)OC_TCP_RECEIVE_TIMEOUT * OC_CLOCK_SECOND;
   oc_clock_time_t expires_in = 0;
   oc_tcp_adapter_mutex_lock();
+  // the time is taken with the mutex, a send can hold it for a long time
+  oc_clock_time_t now = oc_clock_time_monotonic();
   tcp_session_t *session = (tcp_session_t *)oc_list_head(session_list);
   while (session != NULL) {
     tcp_session_t *next = session->next;
@@ -782,7 +794,7 @@ network_event_thread(void *data)
       socks.cbks[idx](socks.sockets[idx], socks.ctxs[idx]);
     }
     read_pending = retry_pending_reads(dev);
-    expires_in = check_receive_timeouts(dev, oc_clock_time_monotonic());
+    expires_in = check_receive_timeouts(dev);
   }
 
   return 0;
