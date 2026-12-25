@@ -40,12 +40,28 @@
 #include "gtest/gtest.h"
 
 #include <array>
+#include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <ctime>
 #include <optional>
 #include <string>
+#include <thread>
+#include <vector>
+
+#ifdef __linux__
+#include "port/linux/ipadapter.h"
+#include "port/linux/tcpsession.h"
+
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/select.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <unistd.h>
+#endif /* __linux__ */
 
 using namespace std::chrono_literals;
 
@@ -839,5 +855,521 @@ TEST_F(TestConnectivityWithServer, oc_tcp_send_buffer2_drop)
 #endif /* OC_DNS_LOOKUP && (OC_DNS_LOOKUP_IPV6 || OC_IPV4) */
 
 #endif /* OC_HAS_FEATURE_TCP_ASYNC_CONNECT */
+
+#ifdef __linux__
+
+/** raw TCP client connected to the unsecured TCP endpoint of the device */
+class RawTCPClient {
+public:
+  /**
+   * @param ep endpoint of the device
+   * @param rcvbuf size of the receive buffer of the client socket, 0 to keep
+   * the default
+   */
+  explicit RawTCPClient(const oc_endpoint_t &ep, int rcvbuf = 0)
+  {
+    sockaddr_storage addr{};
+    socklen_t addr_len = 0;
+#ifdef OC_IPV4
+    if ((ep.flags & IPV4) != 0) {
+      auto *a = reinterpret_cast<sockaddr_in *>(&addr); // NOSONAR
+      a->sin_family = AF_INET;
+      a->sin_port = htons(ep.addr.ipv4.port);
+      memcpy(&a->sin_addr, ep.addr.ipv4.address, sizeof(a->sin_addr));
+      addr_len = sizeof(sockaddr_in);
+    }
+#endif /* OC_IPV4 */
+    if ((ep.flags & IPV6) != 0) {
+      auto *a = reinterpret_cast<sockaddr_in6 *>(&addr); // NOSONAR
+      a->sin6_family = AF_INET6;
+      a->sin6_port = htons(ep.addr.ipv6.port);
+      memcpy(&a->sin6_addr, ep.addr.ipv6.address, sizeof(a->sin6_addr));
+      a->sin6_scope_id = ep.interface_index;
+      addr_len = sizeof(sockaddr_in6);
+    }
+    sock_ = socket(addr.ss_family, SOCK_STREAM, 0);
+    if (sock_ < 0) {
+      return;
+    }
+    if (rcvbuf > 0) {
+      // the receive window is negotiated on connect
+      setsockopt(sock_, SOL_SOCKET, SO_RCVBUF, &rcvbuf, sizeof(rcvbuf));
+    }
+    if (connect(sock_, reinterpret_cast<sockaddr *>(&addr), // NOSONAR
+                addr_len) != 0) {
+      close(sock_);
+      sock_ = -1;
+    }
+  }
+
+  ~RawTCPClient()
+  {
+    if (sock_ >= 0) {
+      close(sock_);
+    }
+  }
+
+  RawTCPClient(const RawTCPClient &) = delete;
+  RawTCPClient &operator=(const RawTCPClient &) = delete;
+
+  bool IsConnected() const { return sock_ >= 0; }
+
+  bool Send(const std::vector<uint8_t> &data) const
+  {
+    return send(sock_, data.data(), data.size(), 0) ==
+           static_cast<ssize_t>(data.size());
+  }
+
+  /** receive data until the expected size or the timeout */
+  std::vector<uint8_t> Receive(size_t size,
+                               std::chrono::milliseconds timeout) const
+  {
+    std::vector<uint8_t> data{};
+    auto deadline = std::chrono::steady_clock::now() + timeout;
+    while (data.size() < size && std::chrono::steady_clock::now() < deadline) {
+      oc::TestDevice::PoolEventsMsV1(10ms);
+      std::array<uint8_t, 64> buf{};
+      ssize_t count =
+        recv(sock_, buf.data(), std::min(buf.size(), size - data.size()),
+             MSG_DONTWAIT);
+      if (count > 0) {
+        data.insert(data.end(), buf.begin(), buf.begin() + count);
+      }
+    }
+    return data;
+  }
+
+  /** wait until the peer closes the connection */
+  bool WaitForClose(std::chrono::milliseconds timeout) const
+  {
+    auto deadline = std::chrono::steady_clock::now() + timeout;
+    while (std::chrono::steady_clock::now() < deadline) {
+      oc::TestDevice::PoolEventsMsV1(50ms);
+      std::array<uint8_t, 64> buf{};
+      ssize_t count = recv(sock_, buf.data(), buf.size(), MSG_DONTWAIT);
+      if (count == 0 ||
+          (count < 0 && errno != EAGAIN && errno != EWOULDBLOCK)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** endpoint of the session of the client in the device */
+  oc_endpoint_t SessionEndpoint() const
+  {
+    oc_endpoint_t ep{};
+    sockaddr_storage addr{};
+    socklen_t addr_len = sizeof(addr);
+    if (getsockname(sock_, reinterpret_cast<sockaddr *>(&addr), // NOSONAR
+                    &addr_len) != 0) {
+      return ep;
+    }
+    ep.device = kDeviceID;
+#ifdef OC_IPV4
+    if (addr.ss_family == AF_INET) {
+      const auto *a = reinterpret_cast<const sockaddr_in *>(&addr); // NOSONAR
+      ep.flags = static_cast<transport_flags>(IPV4 | TCP);
+      ep.addr.ipv4.port = ntohs(a->sin_port);
+      memcpy(ep.addr.ipv4.address, &a->sin_addr, sizeof(a->sin_addr));
+      return ep;
+    }
+#endif /* OC_IPV4 */
+
+    const auto *a = reinterpret_cast<const sockaddr_in6 *>(&addr); // NOSONAR
+    ep.flags = static_cast<transport_flags>(IPV6 | TCP);
+    ep.addr.ipv6.port = ntohs(a->sin6_port);
+    memcpy(ep.addr.ipv6.address, &a->sin6_addr, sizeof(a->sin6_addr));
+    return ep;
+  }
+
+  /** find the socket of the session of the client in the device */
+  int FindSessionSocket() const
+  {
+    sockaddr_storage local{};
+    socklen_t local_len = sizeof(local);
+    if (getsockname(sock_, reinterpret_cast<sockaddr *>(&local), // NOSONAR
+                    &local_len) != 0) {
+      return -1;
+    }
+    for (int fd = 0; fd < FD_SETSIZE; ++fd) {
+      if (fd == sock_) {
+        continue;
+      }
+      sockaddr_storage peer{};
+      socklen_t peer_len = sizeof(peer);
+      if (getpeername(fd, reinterpret_cast<sockaddr *>(&peer), // NOSONAR
+                      &peer_len) == 0 &&
+          peer_len == local_len && memcmp(&peer, &local, local_len) == 0) {
+        return fd;
+      }
+    }
+    return -1;
+  }
+
+  /** read and drop all received data until the peer closes the connection */
+  bool DrainUntilClose(std::chrono::milliseconds timeout) const
+  {
+    auto deadline = std::chrono::steady_clock::now() + timeout;
+    std::vector<uint8_t> buf(64 * 1024);
+    while (std::chrono::steady_clock::now() < deadline) {
+      ssize_t count = recv(sock_, buf.data(), buf.size(), MSG_DONTWAIT);
+      if (count == 0 ||
+          (count < 0 && errno != EAGAIN && errno != EWOULDBLOCK)) {
+        return true;
+      }
+      if (count < 0) {
+        oc::TestDevice::PoolEventsMsV1(10ms);
+      }
+    }
+    return false;
+  }
+
+  /** close the connection with a reset */
+  void Reset()
+  {
+    linger l{};
+    l.l_onoff = 1;
+    l.l_linger = 0;
+    setsockopt(sock_, SOL_SOCKET, SO_LINGER, &l, sizeof(l));
+    close(sock_);
+    sock_ = -1;
+  }
+
+  /** read up to size bytes without waiting */
+  ssize_t ReadSome(size_t size) const
+  {
+    std::vector<uint8_t> buf(size);
+    return recv(sock_, buf.data(), buf.size(), MSG_DONTWAIT);
+  }
+
+private:
+  int sock_{ -1 };
+};
+
+static std::optional<oc_endpoint_t>
+findUnsecuredTCPEndpoint()
+{
+  return oc::TestDevice::GetEndpoint(kDeviceID, TCP, SECURED);
+}
+
+// CoAP over TCP Ping (7.02) without a token and options
+static const std::vector<uint8_t> kPing{ 0x00, PING_7_02 };
+
+/** an incomplete message from one peer does not block other peers */
+TEST_F(TestConnectivityWithServer, tcp_receive_partial_message)
+{
+  auto ep = findUnsecuredTCPEndpoint();
+  if (!ep.has_value()) {
+    // the static pool of endpoints can be exhausted on hosts with many
+    // network interfaces
+    GTEST_SKIP() << "unsecured TCP endpoint not available";
+  }
+
+  RawTCPClient slow(*ep);
+  ASSERT_TRUE(slow.IsConnected());
+  // only the first byte of the header with 1 byte of extended length
+  ASSERT_TRUE(slow.Send({ COAP_TCP_EXTENDED_LENGTH_1 << 4 }));
+  oc::TestDevice::PoolEventsMsV1(50ms);
+
+  RawTCPClient client(*ep);
+  ASSERT_TRUE(client.IsConnected());
+  ASSERT_TRUE(client.Send(kPing));
+  auto pong = client.Receive(2, 2s);
+  ASSERT_EQ(2, pong.size());
+  EXPECT_EQ(PONG_7_03, pong[1]);
+
+  // the slow peer finishes its message: extended length 0 (13 bytes of
+  // options and payload), Ping code, payload marker and 12 bytes of payload
+  std::vector<uint8_t> rest{ 0x00, PING_7_02, 0xff };
+  rest.insert(rest.end(), 12, 'a');
+  ASSERT_TRUE(slow.Send(rest));
+  pong = slow.Receive(2, 2s);
+  ASSERT_EQ(2, pong.size());
+  EXPECT_EQ(PONG_7_03, pong[1]);
+}
+
+/** a session that does not finish a started message in time is closed */
+TEST_F(TestConnectivityWithServer, tcp_receive_partial_message_timeout)
+{
+  auto ep = findUnsecuredTCPEndpoint();
+  if (!ep.has_value()) {
+    // the static pool of endpoints can be exhausted on hosts with many
+    // network interfaces
+    GTEST_SKIP() << "unsecured TCP endpoint not available";
+  }
+
+  RawTCPClient slow(*ep);
+  ASSERT_TRUE(slow.IsConnected());
+  ASSERT_TRUE(slow.Send({ COAP_TCP_EXTENDED_LENGTH_1 << 4 }));
+  EXPECT_TRUE(
+    slow.WaitForClose(std::chrono::seconds(OC_TCP_RECEIVE_TIMEOUT) + 3s));
+}
+
+/** multiple short messages sent at once are all received */
+TEST_F(TestConnectivityWithServer, tcp_receive_pipelined_messages)
+{
+  auto ep = findUnsecuredTCPEndpoint();
+  if (!ep.has_value()) {
+    // the static pool of endpoints can be exhausted on hosts with many
+    // network interfaces
+    GTEST_SKIP() << "unsecured TCP endpoint not available";
+  }
+
+  RawTCPClient client(*ep);
+  ASSERT_TRUE(client.IsConnected());
+  std::vector<uint8_t> data{};
+  for (int i = 0; i < 3; ++i) {
+    data.insert(data.end(), kPing.begin(), kPing.end());
+  }
+  ASSERT_TRUE(client.Send(data));
+  auto pongs = client.Receive(6, 2s);
+  ASSERT_EQ(6, pongs.size());
+  for (size_t i = 0; i < pongs.size(); i += 2) {
+    EXPECT_EQ(PONG_7_03, pongs[i + 1]);
+  }
+}
+
+/** a message with the total length over the size of the buffer closes the
+ * session */
+TEST_F(TestConnectivityWithServer, tcp_receive_too_long_message)
+{
+  auto ep = findUnsecuredTCPEndpoint();
+  if (!ep.has_value()) {
+    GTEST_SKIP() << "unsecured TCP endpoint not available";
+  }
+
+  RawTCPClient client(*ep);
+  ASSERT_TRUE(client.IsConnected());
+  // 4 bytes of extended length
+  ASSERT_TRUE(
+    client.Send({ COAP_TCP_EXTENDED_LENGTH_3 << 4, 0x00, 0xff, 0xff, 0xff }));
+  EXPECT_TRUE(client.WaitForClose(5s));
+}
+
+/** an invalid CoAP message closes the session */
+TEST_F(TestConnectivityWithServer, tcp_receive_invalid_message)
+{
+  auto ep = findUnsecuredTCPEndpoint();
+  if (!ep.has_value()) {
+    GTEST_SKIP() << "unsecured TCP endpoint not available";
+  }
+
+  RawTCPClient client(*ep);
+  ASSERT_TRUE(client.IsConnected());
+  // 1 byte of options: an option with the length over the message length
+  ASSERT_TRUE(client.Send({ 0x10, COAP_GET, 0x05 }));
+  EXPECT_TRUE(client.WaitForClose(5s));
+}
+
+#ifdef OC_SECURITY
+/** an invalid TLS record header closes the session */
+TEST_F(TestConnectivityWithServer, tcp_receive_invalid_tls_header)
+{
+  auto ep = oc::TestDevice::GetEndpoint(kDeviceID, TCP | SECURED, 0);
+  if (!ep.has_value()) {
+    GTEST_SKIP() << "secured TCP endpoint not available";
+  }
+
+  RawTCPClient client(*ep);
+  ASSERT_TRUE(client.IsConnected());
+  // invalid record type
+  ASSERT_TRUE(client.Send({ 0x00, 0x03, 0x03, 0x00, 0x01 }));
+  EXPECT_TRUE(client.WaitForClose(5s));
+}
+#endif /* OC_SECURITY */
+
+/** the nearest receive timeout of the sessions receiving a message is
+ * returned */
+TEST_F(TestConnectivityWithServer, tcp_check_receive_timeouts)
+{
+  auto ep = findUnsecuredTCPEndpoint();
+  if (!ep.has_value()) {
+    GTEST_SKIP() << "unsecured TCP endpoint not available";
+  }
+
+  RawTCPClient slow1(*ep);
+  ASSERT_TRUE(slow1.IsConnected());
+  RawTCPClient slow2(*ep);
+  ASSERT_TRUE(slow2.IsConnected());
+  ASSERT_TRUE(slow1.Send({ COAP_TCP_EXTENDED_LENGTH_1 << 4 }));
+  oc::TestDevice::PoolEventsMsV1(200ms);
+  ASSERT_TRUE(slow2.Send({ COAP_TCP_EXTENDED_LENGTH_1 << 4 }));
+  oc::TestDevice::PoolEventsMsV1(200ms);
+
+  const oc_clock_time_t timeout =
+    static_cast<oc_clock_time_t>(OC_TCP_RECEIVE_TIMEOUT) * OC_CLOCK_SECOND;
+  oc_clock_time_t expires_in =
+    tcp_check_receive_timeouts(oc_clock_time_monotonic());
+  for (int i = 0; i < 100; ++i) {
+    if (expires_in != 0) {
+      break;
+    }
+    oc::TestDevice::PoolEventsMsV1(20ms);
+    expires_in = tcp_check_receive_timeouts(oc_clock_time_monotonic());
+  }
+  EXPECT_LT(0, expires_in);
+  EXPECT_GE(timeout, expires_in);
+
+  // both sessions are closed after the timeout
+  EXPECT_EQ(
+    0, tcp_check_receive_timeouts(oc_clock_time_monotonic() + 2 * timeout));
+  EXPECT_TRUE(slow1.WaitForClose(5s));
+  EXPECT_TRUE(slow2.WaitForClose(5s));
+}
+
+/** wait until the number of sessions receiving a message is (not) zero */
+static bool
+waitForReceivingSessions(bool receiving, std::chrono::milliseconds timeout)
+{
+  auto deadline = std::chrono::steady_clock::now() + timeout;
+  while (std::chrono::steady_clock::now() < deadline) {
+    if ((tcp_check_receive_timeouts(oc_clock_time_monotonic()) > 0) ==
+        receiving) {
+      return true;
+    }
+    oc::TestDevice::PoolEventsMsV1(20ms);
+  }
+  return false;
+}
+
+/** a reset of the connection during the receive of a message closes the
+ * session */
+TEST_F(TestConnectivityWithServer, tcp_receive_connection_reset)
+{
+  auto ep = findUnsecuredTCPEndpoint();
+  if (!ep.has_value()) {
+    GTEST_SKIP() << "unsecured TCP endpoint not available";
+  }
+
+  RawTCPClient slow(*ep);
+  ASSERT_TRUE(slow.IsConnected());
+  ASSERT_TRUE(slow.Send({ COAP_TCP_EXTENDED_LENGTH_1 << 4 }));
+  ASSERT_TRUE(waitForReceivingSessions(true, 2s));
+  slow.Reset();
+  // the session with the partially received message is closed
+  EXPECT_TRUE(waitForReceivingSessions(false, 5s));
+}
+
+/** a send to a closed accepted session fails */
+TEST_F(TestConnectivityWithServer, tcp_send_closed_accepted_session)
+{
+  auto ep = findUnsecuredTCPEndpoint();
+  if (!ep.has_value()) {
+    GTEST_SKIP() << "unsecured TCP endpoint not available";
+  }
+
+  oc_message_t *message = oc_allocate_message();
+  ASSERT_NE(nullptr, message);
+  memcpy(&message->endpoint, &*ep, sizeof(oc_endpoint_t));
+  message->endpoint.flags =
+    static_cast<transport_flags>(message->endpoint.flags | ACCEPTED);
+  message->length = kPing.size();
+  memcpy(message->data, kPing.data(), kPing.size());
+  EXPECT_EQ(-1, oc_tcp_send_buffer2(message, false));
+  oc_message_unref(message);
+}
+
+/** a session without received data does not keep the buffer */
+TEST_F(TestConnectivityWithServer, tcp_receive_no_data)
+{
+  auto ep = findUnsecuredTCPEndpoint();
+  if (!ep.has_value()) {
+    GTEST_SKIP() << "unsecured TCP endpoint not available";
+  }
+
+  RawTCPClient client(*ep);
+  ASSERT_TRUE(client.IsConnected());
+  // wait for the session in the device
+  ASSERT_TRUE(client.Send(kPing));
+  ASSERT_EQ(2, client.Receive(2, 2s).size());
+  int sock = client.FindSessionSocket();
+  ASSERT_LE(0, sock);
+
+  ip_context_t *dev = oc_get_ip_context_for_device(kDeviceID);
+  ASSERT_NE(nullptr, dev);
+  // the socket is reported as readable, but there is no data
+  fd_set fds;
+  FD_ZERO(&fds);
+  FD_SET(sock, &fds);
+  oc_message_t *message = oc_allocate_message();
+  ASSERT_NE(nullptr, message);
+  oc_message_t *buffer = message;
+  EXPECT_EQ(ADAPTER_STATUS_NONE, tcp_receive_message(dev, &fds, &buffer));
+  // the buffer stays with the caller, the session does not keep a reference
+  EXPECT_EQ(message, buffer);
+  EXPECT_EQ(1, message->ref_count);
+  oc_message_unref(message);
+
+  // without a buffer only a session receiving a message continues
+  FD_ZERO(&fds);
+  FD_SET(sock, &fds);
+  buffer = nullptr;
+  EXPECT_EQ(ADAPTER_STATUS_NONE, tcp_receive_message(dev, &fds, &buffer));
+  EXPECT_EQ(nullptr, buffer);
+
+  // the session still works
+  ASSERT_TRUE(client.Send(kPing));
+  auto pong = client.Receive(2, 2s);
+  ASSERT_EQ(2, pong.size());
+  EXPECT_EQ(PONG_7_03, pong[1]);
+}
+
+#ifdef OC_HAS_FEATURE_MESSAGE_DYNAMIC_BUFFER
+
+/** a message that cannot be sent in time closes the stream */
+TEST_F(TestConnectivityWithServer, tcp_send_timeout)
+{
+  auto ep = findUnsecuredTCPEndpoint();
+  if (!ep.has_value()) {
+    GTEST_SKIP() << "unsecured TCP endpoint not available";
+  }
+
+  // a small receive window of the peer
+  RawTCPClient client(*ep, 4096);
+  ASSERT_TRUE(client.IsConnected());
+  ASSERT_TRUE(client.Send(kPing));
+  ASSERT_EQ(2, client.Receive(2, 2s).size());
+  int sock = client.FindSessionSocket();
+  ASSERT_LE(0, sock);
+  // the first send returns early with a part of the message sent, the rest
+  // of the message is sent with the remaining time until the deadline
+  timeval tv{};
+  tv.tv_usec = 200 * 1000;
+  ASSERT_EQ(0, setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv)));
+
+  // the message is much larger than the socket buffers and the data read
+  // by the peer during the send
+  const size_t size = 32 * 1024 * 1024;
+  oc_message_t *message = oc_message_allocate_with_size(size);
+  ASSERT_NE(nullptr, message);
+  message->length = size;
+  message->endpoint = client.SessionEndpoint();
+
+  // the peer reads slowly, so the blocked send makes some progress
+  std::atomic<bool> sending{ true };
+  std::thread reader([&client, &sending] {
+    while (sending.load()) {
+      client.ReadSome(1024);
+      std::this_thread::sleep_for(100ms);
+    }
+  });
+  auto start = std::chrono::steady_clock::now();
+  int ret = oc_tcp_send_buffer2(message, false);
+  auto elapsed = std::chrono::steady_clock::now() - start;
+  sending.store(false);
+  reader.join();
+  oc_message_unref(message);
+
+  EXPECT_EQ(-1, ret);
+  // the send is limited by the timeout of the whole message
+  EXPECT_GT(60s, elapsed);
+  // the partially sent message closes the stream
+  EXPECT_TRUE(client.DrainUntilClose(10s));
+}
+
+#endif /* OC_HAS_FEATURE_MESSAGE_DYNAMIC_BUFFER */
+
+#endif /* __linux__ */
 
 #endif /* OC_TCP */

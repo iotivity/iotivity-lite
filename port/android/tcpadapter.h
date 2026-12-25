@@ -20,6 +20,7 @@
 #define TCP_ADAPTER_H
 
 #include "ipcontext.h"
+#include "port/oc_clock.h"
 #include "port/oc_connectivity.h"
 #include <sys/select.h>
 
@@ -39,8 +40,25 @@ void oc_tcp_add_socks_to_fd_set(ip_context_t *dev);
 void oc_tcp_add_controlflow_socks_to_rfd_set(fd_set *rfd_set,
                                              const ip_context_t *dev);
 
+/**
+ * @brief Receive the available data of a TCP socket without blocking.
+ *
+ * @param dev the device context
+ * @param fds the ready sockets
+ * @param message the buffer for a new message (*message can be NULL, then only
+ * a partially received message continues); a received message is returned in
+ * *message
+ */
 adapter_receive_state_t oc_tcp_receive_message(ip_context_t *dev, fd_set *fds,
-                                               oc_message_t *message);
+                                               oc_message_t **message);
+
+/**
+ * @brief Close the sessions of the device that did not receive a started
+ * message in time.
+ *
+ * @return time until the next check, 0 if no session is receiving a message
+ */
+oc_clock_time_t oc_tcp_check_receive_timeouts(ip_context_t *dev);
 
 bool oc_tcp_end_session(ip_context_t *dev, const oc_endpoint_t *endpoint,
                         bool notify_session_end,

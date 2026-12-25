@@ -52,6 +52,7 @@
 #include <net/if.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <sys/time.h>
 #include <unistd.h>
 
 typedef struct tcp_session_t
@@ -62,6 +63,7 @@ typedef struct tcp_session_t
   int sock;
   tcp_csm_state_t csm_state;
   bool notify_session_end;
+  oc_tcp_receive_t recv; ///< partially received message
 } tcp_session_t;
 
 static pthread_mutex_t g_mutex = PTHREAD_MUTEX_INITIALIZER;
@@ -69,6 +71,31 @@ OC_LIST(g_session_list); ///< opened sessions; guarded by g_mutex
 OC_LIST(
   g_free_session_list_async); ///< sessions to be closed; guarded by g_mutex
 OC_MEMB(g_tcp_session_s, tcp_session_t, OC_MAX_TCP_PEERS);
+OC_LIST(g_release_message_list); ///< received buffers to release after g_mutex
+                                 /// is unlocked; guarded by g_mutex
+
+/* Release the buffer after g_mutex is unlocked. The release of an incoming
+ * buffer calls the buffers availability callback of the application, which
+ * could use the TCP API. */
+static void
+tcp_release_message_locked(oc_message_t *message)
+{
+  oc_list_add(g_release_message_list, message);
+}
+
+static void
+tcp_mutex_unlock(void)
+{
+  oc_message_t *message = (oc_message_t *)oc_list_head(g_release_message_list);
+  oc_list_init(g_release_message_list);
+  pthread_mutex_unlock(&g_mutex);
+  while (message != NULL) {
+    oc_message_t *next = message->next;
+    message->next = NULL;
+    oc_message_unref(message);
+    message = next;
+  }
+}
 
 #ifdef OC_HAS_FEATURE_TCP_ASYNC_CONNECT
 
@@ -266,6 +293,7 @@ add_new_session_locked(int sock, ip_context_t *dev, oc_endpoint_t *endpoint,
   session->sock = sock;
   session->csm_state = state;
   session->notify_session_end = true;
+  memset(&session->recv, 0, sizeof(session->recv));
 
   oc_list_add(g_session_list, session);
 
@@ -341,6 +369,10 @@ free_session_locked(tcp_session_t *session, bool signal)
 #if OC_DBG_IS_ENABLED
   log_free_session(&session->endpoint, session->sock);
 #endif /* OC_DBG_IS_ENABLED */
+  oc_message_t *recv_message = oc_tcp_receive_reset(&session->recv);
+  if (recv_message != NULL) {
+    tcp_release_message_locked(recv_message);
+  }
   oc_memb_free(&g_tcp_session_s, session);
 }
 
@@ -359,14 +391,14 @@ free_session_for_device_locked(size_t device)
 
 static adapter_receive_state_t
 tcp_receive_server_message_locked(ip_context_t *dev, fd_set *fds,
-                                  oc_message_t *message)
+                                  oc_endpoint_t *endpoint)
 {
   if (oc_sock_listener_fd_isset(&dev->tcp.server, fds)) {
     OC_DBG("tcp receive server_sock(fd=%d)", dev->tcp.server.sock);
     FD_CLR(dev->tcp.server.sock, fds);
-    message->endpoint.flags = IPV6 | TCP | ACCEPTED;
-    if (accept_new_session_locked(dev, dev->tcp.server.sock, fds,
-                                  &message->endpoint) < 0) {
+    endpoint->flags = IPV6 | TCP | ACCEPTED;
+    if (accept_new_session_locked(dev, dev->tcp.server.sock, fds, endpoint) <
+        0) {
       OC_ERR("accept new session fail");
       return ADAPTER_STATUS_ERROR;
     }
@@ -376,9 +408,9 @@ tcp_receive_server_message_locked(ip_context_t *dev, fd_set *fds,
   if (oc_sock_listener_fd_isset(&dev->tcp.secure, fds)) {
     OC_DBG("tcp receive secure_sock(fd=%d)", dev->tcp.secure.sock);
     FD_CLR(dev->tcp.secure.sock, fds);
-    message->endpoint.flags = IPV6 | SECURED | TCP | ACCEPTED;
-    if (accept_new_session_locked(dev, dev->tcp.secure.sock, fds,
-                                  &message->endpoint) < 0) {
+    endpoint->flags = IPV6 | SECURED | TCP | ACCEPTED;
+    if (accept_new_session_locked(dev, dev->tcp.secure.sock, fds, endpoint) <
+        0) {
       OC_ERR("accept new session fail");
       return ADAPTER_STATUS_ERROR;
     }
@@ -389,9 +421,9 @@ tcp_receive_server_message_locked(ip_context_t *dev, fd_set *fds,
   if (oc_sock_listener_fd_isset(&dev->tcp.server4, fds)) {
     OC_DBG("tcp receive server4_sock(fd=%d)", dev->tcp.server4.sock);
     FD_CLR(dev->tcp.server4.sock, fds);
-    message->endpoint.flags = IPV4 | TCP | ACCEPTED;
-    if (accept_new_session_locked(dev, dev->tcp.server4.sock, fds,
-                                  &message->endpoint) < 0) {
+    endpoint->flags = IPV4 | TCP | ACCEPTED;
+    if (accept_new_session_locked(dev, dev->tcp.server4.sock, fds, endpoint) <
+        0) {
       OC_ERR("accept new session fail");
       return ADAPTER_STATUS_ERROR;
     }
@@ -401,9 +433,9 @@ tcp_receive_server_message_locked(ip_context_t *dev, fd_set *fds,
   if (oc_sock_listener_fd_isset(&dev->tcp.secure4, fds)) {
     OC_DBG("tcp receive secure4_sock(fd=%d)", dev->tcp.secure4.sock);
     FD_CLR(dev->tcp.secure4.sock, fds);
-    message->endpoint.flags = IPV4 | SECURED | TCP | ACCEPTED;
-    if (accept_new_session_locked(dev, dev->tcp.secure4.sock, fds,
-                                  &message->endpoint) < 0) {
+    endpoint->flags = IPV4 | SECURED | TCP | ACCEPTED;
+    if (accept_new_session_locked(dev, dev->tcp.secure4.sock, fds, endpoint) <
+        0) {
       OC_ERR("accept new session fail");
       return ADAPTER_STATUS_ERROR;
     }
@@ -415,98 +447,61 @@ tcp_receive_server_message_locked(ip_context_t *dev, fd_set *fds,
 }
 
 static tcp_session_t *
-get_ready_to_read_session_locked(const fd_set *setfds)
+get_ready_to_read_session_locked(const fd_set *setfds, bool receiving_only)
 {
   tcp_session_t *session = oc_list_head(g_session_list);
-  while (session != NULL && !FD_ISSET(session->sock, setfds)) {
+  while (session != NULL &&
+         (!FD_ISSET(session->sock, setfds) ||
+          (receiving_only && session->recv.message == NULL))) {
     session = session->next;
   }
   return session;
 }
 
+/* Receive available data of the session without blocking. The message is kept
+ * in the session until it is received completely. The buffer of a new message
+ * is taken from *message, a completely received message is returned in
+ * *message. */
 static adapter_receive_state_t
 tcp_session_receive_message_locked(tcp_session_t *session,
-                                   oc_message_t *message)
+                                   oc_message_t **message)
 {
-  size_t total_length = 0;
-  size_t want_read = OC_TCP_DEFAULT_RECEIVE_SIZE;
-  message->length = 0;
-  do {
-    ssize_t count =
-      recv(session->sock, message->data + message->length, want_read, 0);
-    if (count < 0) {
-      if (errno == EINTR) {
-        continue;
-      }
-      OC_ERR("recv error! %d", (int)errno);
-      free_session_locked(session, true);
-      return ADAPTER_STATUS_ERROR;
-    }
-    if (count == 0) {
-      OC_DBG("peer closed TCP session\n");
-      free_session_locked(session, true);
-      return ADAPTER_STATUS_NONE;
-    }
-
-    OC_TRACE("recv(): %zu bytes.", (size_t)count);
-    message->length += (size_t)count;
-    want_read -= (size_t)count;
-    OC_TRACE("written message buffer from=%p to=%p", (void *)message->data,
-             (void *)(message->data + message->length));
-
-    if (total_length == 0) {
-      memcpy(&message->endpoint, &session->endpoint, sizeof(oc_endpoint_t));
-#ifdef OC_SECURITY
-      if ((message->endpoint.flags & SECURED) != 0) {
-        message->encrypted = 1;
-      }
-#endif /* OC_SECURITY */
-
-      long length_from_header =
-        oc_tcp_get_total_length_from_message_header(message);
-      if (length_from_header < 0) {
-        OC_ERR("invalid message size in header");
-        free_session_locked(session, true);
-        return ADAPTER_STATUS_ERROR;
-      }
-
-      total_length = (size_t)length_from_header;
-      // check to avoid buffer overflow
-      if (total_length > oc_message_buffer_size(message)) {
-        OC_ERR(
-          "total receive length(%zu) is bigger than message buffer size(%zu)",
-          total_length, oc_message_buffer_size(message));
-        free_session_locked(session, true);
-        return ADAPTER_STATUS_ERROR;
-      }
-      OC_TRACE("tcp packet total length : %zu bytes.", total_length);
-
-      want_read = total_length - (size_t)count;
-    }
-  } while (total_length > message->length);
-
-  if (!oc_tcp_is_valid_message(message)) {
-    free_session_locked(session, true);
-    return ADAPTER_STATUS_ERROR;
+  oc_message_t *release = NULL;
+  oc_tcp_receive_status_t ret = oc_tcp_socket_receive(
+    session->sock, &session->endpoint, &session->recv, message, &release);
+  if (release != NULL) {
+    tcp_release_message_locked(release);
   }
-
-  return ADAPTER_STATUS_RECEIVE;
+  if (ret == OC_TCP_RECEIVE_COMPLETE) {
+    return ADAPTER_STATUS_RECEIVE;
+  }
+  if (ret == OC_TCP_RECEIVE_WAIT) {
+    return ADAPTER_STATUS_NONE;
+  }
+  free_session_locked(session, true);
+  return ret == OC_TCP_RECEIVE_CLOSED ? ADAPTER_STATUS_NONE
+                                      : ADAPTER_STATUS_ERROR;
 }
 
 adapter_receive_state_t
-tcp_receive_message(ip_context_t *dev, fd_set *fds, oc_message_t *message)
+tcp_receive_message(ip_context_t *dev, fd_set *fds, oc_message_t **message)
 {
   pthread_mutex_lock(&g_mutex);
-  message->endpoint.device = dev->device;
+  oc_endpoint_t endpoint;
+  memset(&endpoint, 0, sizeof(endpoint));
+  endpoint.device = dev->device;
 
   adapter_receive_state_t ret =
-    tcp_receive_server_message_locked(dev, fds, message);
+    tcp_receive_server_message_locked(dev, fds, &endpoint);
   if (ret != ADAPTER_STATUS_NONE) {
     goto tcp_receive_message_done;
   }
 
   // find session.
-  tcp_session_t *session = get_ready_to_read_session_locked(fds);
+  // without a buffer for a new message only sessions with a partially received
+  // message can continue
+  tcp_session_t *session =
+    get_ready_to_read_session_locked(fds, *message == NULL);
   if (session == NULL) {
     OC_TRACE("could not find TCP session socket in fd set");
     ret = ADAPTER_STATUS_NONE;
@@ -522,7 +517,7 @@ tcp_receive_message(ip_context_t *dev, fd_set *fds, oc_message_t *message)
   }
 
 tcp_receive_message_done:
-  pthread_mutex_unlock(&g_mutex);
+  tcp_mutex_unlock();
   return ret;
 }
 
@@ -785,7 +780,7 @@ tcp_end_session(const oc_endpoint_t *endpoint, bool notify_session_end,
     if (session_endpoint) {
       memcpy(session_endpoint, &s->endpoint, sizeof(oc_endpoint_t));
     }
-    pthread_mutex_unlock(&g_mutex);
+    tcp_mutex_unlock();
     return true;
   }
 
@@ -796,12 +791,12 @@ tcp_end_session(const oc_endpoint_t *endpoint, bool notify_session_end,
     if (session_endpoint) {
       memcpy(session_endpoint, &ws->endpoint, sizeof(oc_endpoint_t));
     }
-    pthread_mutex_unlock(&g_mutex);
+    tcp_mutex_unlock();
     return true;
   }
 #endif /* OC_HAS_FEATURE_TCP_ASYNC_CONNECT */
 
-  pthread_mutex_unlock(&g_mutex);
+  tcp_mutex_unlock();
   return false;
 }
 
@@ -892,7 +887,7 @@ tcp_session_shutdown(const ip_context_t *dev)
   free_waiting_session_for_device_locked(dev->device);
 #endif /* OC_HAS_FEATURE_TCP_ASYNC_CONNECT */
   tcp_process_async_sessions_locked();
-  pthread_mutex_unlock(&g_mutex);
+  tcp_mutex_unlock();
 }
 
 int
@@ -901,7 +896,7 @@ oc_tcp_connection_state(const oc_endpoint_t *endpoint)
   pthread_mutex_lock(&g_mutex);
   const tcp_session_t *s = find_session_by_endpoint_locked(endpoint);
   if (s != NULL) {
-    pthread_mutex_unlock(&g_mutex);
+    tcp_mutex_unlock();
     return OC_TCP_SOCKET_STATE_CONNECTED;
   }
 
@@ -909,11 +904,11 @@ oc_tcp_connection_state(const oc_endpoint_t *endpoint)
   const tcp_waiting_session_t *ws =
     find_waiting_session_by_endpoint_locked(endpoint);
   if (ws != NULL) {
-    pthread_mutex_unlock(&g_mutex);
+    tcp_mutex_unlock();
     return OC_TCP_SOCKET_STATE_CONNECTING;
   }
 #endif /* OC_HAS_FEATURE_TCP_ASYNC_CONNECT */
-  pthread_mutex_unlock(&g_mutex);
+  tcp_mutex_unlock();
   return -1;
 }
 
@@ -922,46 +917,25 @@ oc_tcp_session_state(uint32_t session_id)
 {
   pthread_mutex_lock(&g_mutex);
   if (find_session_by_id_locked(session_id) != NULL) {
-    pthread_mutex_unlock(&g_mutex);
+    tcp_mutex_unlock();
     return OC_TCP_SOCKET_STATE_CONNECTED;
   }
 #ifdef OC_HAS_FEATURE_TCP_ASYNC_CONNECT
   if (find_waiting_session_by_id_locked(session_id) != NULL) {
-    pthread_mutex_unlock(&g_mutex);
+    tcp_mutex_unlock();
     return OC_TCP_SOCKET_STATE_CONNECTING;
   }
 #endif /* OC_HAS_FEATURE_TCP_ASYNC_CONNECT */
-  pthread_mutex_unlock(&g_mutex);
+  tcp_mutex_unlock();
   return -1;
 }
 
 static int
 tcp_send_message(int sockfd, const oc_message_t *message)
 {
-  size_t bytes_sent = 0;
-  do {
-    const void *data = message->data + bytes_sent;
-    size_t data_length = message->length - bytes_sent;
-    ssize_t send_len = send(sockfd, data, data_length, MSG_NOSIGNAL);
-    if (send_len < 0) {
-      if (errno == EINTR) {
-        continue;
-      }
-      OC_WRN("send() returned errno %d", (int)errno);
-      if (bytes_sent == 0) {
-        return -1;
-      }
-      return (int)bytes_sent;
-    }
-    // overflow check for coverity scan
-    assert(bytes_sent <= SIZE_MAX - (size_t)send_len &&
-           "Integer overflow detected");
-    bytes_sent += (size_t)send_len;
-  } while (bytes_sent < message->length);
-
-  OC_TRACE("Sent %zu bytes", bytes_sent);
-  assert(bytes_sent <= INT_MAX);
-  return (int)bytes_sent;
+  return oc_tcp_socket_send(sockfd, message->data, message->length,
+                            (oc_clock_time_t)OC_TCP_SEND_TIMEOUT *
+                              OC_CLOCK_SECOND);
 }
 
 #ifdef OC_HAS_FEATURE_TCP_ASYNC_CONNECT
@@ -1018,7 +992,7 @@ oc_tcp_send_buffer(ip_context_t *dev, oc_message_t *message,
 #ifdef OC_HAS_FEATURE_TCP_ASYNC_CONNECT
   pthread_mutex_lock(&g_mutex);
   int bytes_sent = tcp_connect_and_send_buffer_locked(dev, message, receiver);
-  pthread_mutex_unlock(&g_mutex);
+  tcp_mutex_unlock();
   return bytes_sent;
 #else  /* !OC_HAS_FEATURE_TCP_ASYNC_CONNECT */
   (void)dev;
@@ -1035,13 +1009,13 @@ oc_tcp_send_buffer2(oc_message_t *message, bool queue)
   const tcp_session_t *s = find_session_by_endpoint_locked(ep);
   if (s != NULL) {
     int ret = tcp_send_message(s->sock, message);
-    pthread_mutex_unlock(&g_mutex);
+    tcp_mutex_unlock();
     return ret;
   }
 
   if ((ep->flags & ACCEPTED) != 0) {
     OC_ERR("connection was closed");
-    pthread_mutex_unlock(&g_mutex);
+    tcp_mutex_unlock();
     return -1;
   }
 
@@ -1049,7 +1023,7 @@ oc_tcp_send_buffer2(oc_message_t *message, bool queue)
   if (queue) {
     tcp_waiting_session_t *ws = find_waiting_session_by_endpoint_locked(ep);
     if (ws != NULL && add_message_to_waiting_session_locked(ws, message)) {
-      pthread_mutex_unlock(&g_mutex);
+      tcp_mutex_unlock();
       return OC_SEND_MESSAGE_QUEUED;
     }
   }
@@ -1057,7 +1031,7 @@ oc_tcp_send_buffer2(oc_message_t *message, bool queue)
   (void)queue;
 #endif /* OC_HAS_FEATURE_TCP_ASYNC_CONNECT */
 
-  pthread_mutex_unlock(&g_mutex);
+  tcp_mutex_unlock();
   OC_ERR("no TCP session found");
   return OC_TCP_SOCKET_ERROR_NOT_CONNECTED;
 }
@@ -1067,7 +1041,7 @@ tcp_session_handle_signal(void)
 {
   pthread_mutex_lock(&g_mutex);
   tcp_process_async_sessions_locked();
-  pthread_mutex_unlock(&g_mutex);
+  tcp_mutex_unlock();
 }
 
 tcp_csm_state_t
@@ -1080,12 +1054,12 @@ oc_tcp_get_csm_state(const oc_endpoint_t *endpoint)
   pthread_mutex_lock(&g_mutex);
   const tcp_session_t *session = find_session_by_endpoint_locked(endpoint);
   if (session == NULL) {
-    pthread_mutex_unlock(&g_mutex);
+    tcp_mutex_unlock();
     return CSM_NONE;
   }
 
   tcp_csm_state_t csm_state = session->csm_state;
-  pthread_mutex_unlock(&g_mutex);
+  tcp_mutex_unlock();
   return csm_state;
 }
 
@@ -1099,12 +1073,12 @@ oc_tcp_update_csm_state(const oc_endpoint_t *endpoint, tcp_csm_state_t csm)
   pthread_mutex_lock(&g_mutex);
   tcp_session_t *session = find_session_by_endpoint_locked(endpoint);
   if (session == NULL) {
-    pthread_mutex_unlock(&g_mutex);
+    tcp_mutex_unlock();
     return -1;
   }
 
   session->csm_state = csm;
-  pthread_mutex_unlock(&g_mutex);
+  tcp_mutex_unlock();
   return 0;
 }
 
@@ -1115,7 +1089,7 @@ oc_tcp_set_connect_retry(uint8_t max_count, uint16_t timeout)
   pthread_mutex_lock(&g_mutex);
   g_connect_retry.max_count = max_count;
   g_connect_retry.timeout = timeout;
-  pthread_mutex_unlock(&g_mutex);
+  tcp_mutex_unlock();
   OC_DBG("tcp connect retry configuration: max_count=%u timeout=%u",
          (unsigned)max_count, (unsigned)timeout);
 }
@@ -1281,6 +1255,54 @@ tcp_retry_waiting_session_locked(tcp_waiting_session_t *ws,
   return -1;
 }
 
+#endif /* OC_HAS_FEATURE_TCP_ASYNC_CONNECT */
+
+/* Close the session if its message is not received in time. Returns the time
+ * until the session should be checked again, 0 if the session is not receiving
+ * or was closed. */
+static oc_clock_time_t
+tcp_session_check_receive_timeout_locked(tcp_session_t *session,
+                                         oc_clock_time_t now_mt,
+                                         oc_clock_time_t timeout)
+{
+  oc_clock_time_t expires_in = 0;
+  if (oc_tcp_receive_timed_out(session->sock, &session->recv, now_mt, timeout,
+                               &expires_in)) {
+    OC_WRN("receive of TCP message timed out(fd=%d)", session->sock);
+    free_session_locked(session, true);
+  }
+  return expires_in;
+}
+
+oc_clock_time_t
+tcp_check_receive_timeouts(oc_clock_time_t now_mt)
+{
+  const oc_clock_time_t timeout =
+    (oc_clock_time_t)OC_TCP_RECEIVE_TIMEOUT * OC_CLOCK_SECOND;
+  oc_clock_time_t expires_in = 0;
+  pthread_mutex_lock(&g_mutex);
+  // the mutex could be held by a blocking send, refresh the time sample
+  oc_clock_time_t now_locked = oc_clock_time_monotonic();
+  if (now_locked > now_mt) {
+    now_mt = now_locked;
+  }
+  tcp_session_t *session = (tcp_session_t *)oc_list_head(g_session_list);
+  while (session != NULL) {
+    tcp_session_t *next = session->next;
+    oc_clock_time_t session_expires_in =
+      tcp_session_check_receive_timeout_locked(session, now_mt, timeout);
+    if (session_expires_in > 0 &&
+        (expires_in == 0 || session_expires_in < expires_in)) {
+      expires_in = session_expires_in;
+    }
+    session = next;
+  }
+  tcp_mutex_unlock();
+  return expires_in;
+}
+
+#ifdef OC_HAS_FEATURE_TCP_ASYNC_CONNECT
+
 oc_clock_time_t
 tcp_check_expiring_sessions(oc_clock_time_t now_mt)
 {
@@ -1320,7 +1342,7 @@ tcp_check_expiring_sessions(oc_clock_time_t now_mt)
     }
     ws = ws_next;
   }
-  pthread_mutex_unlock(&g_mutex);
+  tcp_mutex_unlock();
   return expires_in;
 }
 
@@ -1366,7 +1388,7 @@ tcp_process_waiting_sessions(fd_set *fds)
     tcp_process_waiting_session_locked(ws);
     break;
   }
-  pthread_mutex_unlock(&g_mutex);
+  tcp_mutex_unlock();
   return ret;
 }
 
@@ -1387,7 +1409,7 @@ tcp_connect_to_endpoint(ip_context_t *dev, oc_endpoint_t *endpoint,
   } else if (res.waiting_session != NULL) {
     session_id = res.waiting_session->endpoint.session_id;
   }
-  pthread_mutex_unlock(&g_mutex);
+  tcp_mutex_unlock();
   if (session_id == 0) {
     return (oc_tcp_connect_result_t){
       .error = OC_TCP_SOCKET_ERROR,

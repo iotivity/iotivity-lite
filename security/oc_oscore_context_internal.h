@@ -52,10 +52,33 @@ typedef struct oc_oscore_context_t
   uint8_t recvkey[OSCORE_KEY_LEN];
   /* Common IV */
   uint8_t commoniv[OSCORE_COMMON_IV_LEN];
-  /* Replay Window */
-  uint64_t rwin[OSCORE_REPLAY_WINDOW_SIZE];
-  uint8_t rwin_idx;
+  /* Replay Window (RFC 8613, section 7.4) */
+  uint64_t rwin_highest; ///< the highest verified Partial IV
+  uint32_t rwin_bitmap;  ///< bit i is set if Partial IV rwin_highest - i was
+                         ///< verified
+  bool rwin_valid;       ///< rwin_highest and rwin_bitmap are valid
 } oc_oscore_context_t;
+
+/**
+ * @brief Check if the Partial IV of a request was already received or is
+ * older than the replay window.
+ *
+ * @param ctx the OSCORE context (cannot be NULL)
+ * @param piv the Partial IV of the request
+ * @return true if the request must be rejected as a replay
+ */
+bool oc_oscore_replay_window_check(const oc_oscore_context_t *ctx, uint64_t piv)
+  OC_NONNULL();
+
+/**
+ * @brief Add the Partial IV of a request to the replay window. Call only after
+ * the request was successfully verified.
+ *
+ * @param ctx the OSCORE context (cannot be NULL)
+ * @param piv the Partial IV of the request
+ */
+void oc_oscore_replay_window_update(oc_oscore_context_t *ctx, uint64_t piv)
+  OC_NONNULL();
 
 int oc_oscore_context_derive_param(const uint8_t *id, uint8_t id_len,
                                    const uint8_t *id_ctx, uint8_t id_ctx_len,

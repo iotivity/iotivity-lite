@@ -50,24 +50,6 @@ dump_cred(void *data)
 }
 
 static bool
-check_if_replayed_request(oc_oscore_context_t *oscore_ctx, uint64_t piv)
-{
-  if (piv == 0 && oscore_ctx->rwin[0] == 0 &&
-      oscore_ctx->rwin[OSCORE_REPLAY_WINDOW_SIZE - 1] == 0) {
-    goto fresh_request;
-  }
-  for (uint8_t i = 0; i < OSCORE_REPLAY_WINDOW_SIZE; i++) {
-    if (oscore_ctx->rwin[i] == piv) {
-      return true;
-    }
-  }
-fresh_request:
-  oscore_ctx->rwin_idx = (oscore_ctx->rwin_idx + 1) % OSCORE_REPLAY_WINDOW_SIZE;
-  oscore_ctx->rwin[oscore_ctx->rwin_idx] = piv;
-  return false;
-}
-
-static bool
 oscore_parse_and_process_inner_message(const oc_message_t *message,
                                        const coap_packet_t *oscore_pkt,
                                        bool is_mcast_server,
@@ -106,6 +88,42 @@ oscore_parse_and_process_inner_message(const oc_message_t *message,
   return true;
 }
 
+/* Check that the request is not a replay, the replay window is updated after
+ * the request is verified. Compose AAD using received piv and
+ * context->recvid. */
+static bool
+oscore_check_request_piv(const oc_oscore_context_t *oscore_ctx,
+                         const coap_packet_t *oscore_pkt,
+                         const oc_endpoint_t *endpoint, uint64_t *piv,
+                         uint8_t *AAD, uint8_t *AAD_len)
+{
+  oscore_read_piv(oscore_pkt->piv, oscore_pkt->piv_len, piv);
+  if (oc_oscore_replay_window_check(oscore_ctx, *piv)) {
+    oscore_send_error(oscore_pkt, UNAUTHORIZED_4_01, endpoint);
+    return false;
+  }
+  oc_oscore_compose_AAD(oscore_ctx->recvid, oscore_ctx->recvid_len,
+                        oscore_pkt->piv, oscore_pkt->piv_len, AAD, AAD_len);
+  OC_DBG("---composed AAD using received Partial IV and Recipient ID");
+  OC_LOGbytes(AAD, *AAD_len);
+  return true;
+}
+
+/* A request must contain kid and Partial IV, the Partial IV is checked against
+ * the replay window. An error response is sent if the request is invalid. */
+static bool
+oscore_check_request_ids(const coap_packet_t *oscore_pkt,
+                         const oc_endpoint_t *endpoint)
+{
+  if (oscore_pkt->code > OC_FETCH ||
+      (oscore_pkt->kid_len > 0 && oscore_pkt->piv_len > 0)) {
+    return true;
+  }
+  OC_ERR("***OSCORE protected request lacks kid or Partial IV***");
+  oscore_send_error(oscore_pkt, BAD_OPTION_4_02, endpoint);
+  return false;
+}
+
 static bool
 oscore_parse_message(oc_message_t *message)
 {
@@ -135,6 +153,10 @@ oscore_parse_message(oc_message_t *message)
   oc_oscore_context_t *oscore_ctx = NULL;
   const uint8_t *request_piv = NULL;
   uint8_t request_piv_len = 0;
+  if (!oscore_check_request_ids(&oscore_pkt, &message->endpoint)) {
+    return false;
+  }
+
   /* If OSCORE packet contains kid... */
   if (oscore_pkt.kid_len > 0) {
     /* Search for OSCORE context by kid */
@@ -144,13 +166,6 @@ oscore_parse_message(oc_message_t *message)
     oscore_ctx = oc_oscore_find_context_by_kid(
       oscore_ctx, message->endpoint.device, oscore_pkt.kid, oscore_pkt.kid_len);
   } else {
-    if (oscore_pkt.code <= OC_FETCH) {
-      /* OSCORE message is request and lacks kid, return error */
-      OC_ERR("***OSCORE protected request lacks kid param***");
-      oscore_send_error(&oscore_pkt, BAD_OPTION_4_02, &message->endpoint);
-      return false;
-    }
-
     /* If message is response */
     /* Search for OSCORE context by token */
     OC_DBG("### searching for OSCORE context by token ###");
@@ -180,6 +195,8 @@ oscore_parse_message(oc_message_t *message)
 
   /* Use recipient key for decryption */
   const uint8_t *key = oscore_ctx->recvkey;
+  bool is_request = false;
+  uint64_t request_piv_value = 0;
   uint8_t AAD[OSCORE_AAD_MAX_LEN];
   uint8_t AAD_len = 0;
   uint8_t nonce[OSCORE_AEAD_NONCE_LEN] = { 0 };
@@ -187,19 +204,11 @@ oscore_parse_message(oc_message_t *message)
   if (oscore_pkt.piv_len > 0) {
     /* If message is request */
     if (oscore_pkt.code >= OC_GET && oscore_pkt.code <= OC_FETCH) {
-      /* Check if this is a repeat request and discard */
-      uint64_t piv = 0;
-      oscore_read_piv(oscore_pkt.piv, oscore_pkt.piv_len, &piv);
-      if (check_if_replayed_request(oscore_ctx, piv)) {
-        oscore_send_error(&oscore_pkt, UNAUTHORIZED_4_01, &message->endpoint);
+      is_request = true;
+      if (!oscore_check_request_piv(oscore_ctx, &oscore_pkt, &message->endpoint,
+                                    &request_piv_value, AAD, &AAD_len)) {
         return false;
       }
-
-      /* Compose AAD using received piv and context->recvid */
-      oc_oscore_compose_AAD(oscore_ctx->recvid, oscore_ctx->recvid_len,
-                            oscore_pkt.piv, oscore_pkt.piv_len, AAD, &AAD_len);
-      OC_DBG("---composed AAD using received Partial IV and Recipient ID");
-      OC_LOGbytes(AAD, AAD_len);
     }
 
     /* Copy received piv into oc_message_t->endpoint */
@@ -264,6 +273,9 @@ oscore_parse_message(oc_message_t *message)
   }
 
   OC_DBG("### successfully decrypted OSCORE payload ###");
+  if (is_request) {
+    oc_oscore_replay_window_update(oscore_ctx, request_piv_value);
+  }
 
   /* Adjust payload length to size after decryption (i.e. exclude the tag)
    */

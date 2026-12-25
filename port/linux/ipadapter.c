@@ -863,21 +863,31 @@ static int
 process_socket_read_event(ip_context_t *dev, fd_set *rdfds)
 {
   oc_message_t *message = oc_allocate_message();
+#ifndef OC_TCP
   if (message == NULL) {
     return -1;
   }
-  message->endpoint.device = dev->device;
+#endif /* !OC_TCP */
 
-  adapter_receive_state_t s = oc_udp_receive_message(dev, rdfds, message);
-  if (s == ADAPTER_STATUS_RECEIVE) {
-    goto receive;
-  }
-#ifdef OC_TCP
-  if (s == ADAPTER_STATUS_NONE) {
-    s = tcp_receive_message(dev, rdfds, message);
+  adapter_receive_state_t s = ADAPTER_STATUS_NONE;
+  if (message != NULL) {
+    message->endpoint.device = dev->device;
+    s = oc_udp_receive_message(dev, rdfds, message);
     if (s == ADAPTER_STATUS_RECEIVE) {
       goto receive;
     }
+  }
+#ifdef OC_TCP
+  if (s == ADAPTER_STATUS_NONE) {
+    // a session with a partially received message continues even without
+    // a new buffer
+    s = tcp_receive_message(dev, rdfds, &message);
+    if (s == ADAPTER_STATUS_RECEIVE) {
+      goto receive;
+    }
+  }
+  if (message == NULL) {
+    return s == ADAPTER_STATUS_NONE ? -1 : 1;
   }
 #endif /* OC_TCP */
 
@@ -1071,7 +1081,7 @@ process_events(ip_context_t *dev, fd_set *rdfds, fd_set *wfds, int fd_count,
   }
 }
 
-#ifdef OC_HAS_FEATURE_TCP_ASYNC_CONNECT
+#ifdef OC_TCP
 static struct timeval
 to_timeval(oc_clock_time_t ticks)
 {
@@ -1087,7 +1097,7 @@ to_timeval(oc_clock_time_t ticks)
   };
   return tval;
 }
-#endif /* OC_HAS_FEATURE_TCP_ASYNC_CONNECT */
+#endif /* OC_TCP */
 
 static void
 add_control_flow_rfds(fd_set *output_set, const ip_context_t *dev)
@@ -1118,9 +1128,9 @@ network_event_thread(void *data)
   fd_set last_rdfds;
   FD_ZERO(&last_rdfds);
 
-#ifdef OC_HAS_FEATURE_TCP_ASYNC_CONNECT
+#ifdef OC_TCP
   oc_clock_time_t expires_in = 0;
-#endif /* OC_HAS_FEATURE_TCP_ASYNC_CONNECT */
+#endif /* OC_TCP */
   while (OC_ATOMIC_LOAD8(dev->terminate) != 1) {
     struct timeval *timeout = NULL;
     fd_set rdfds = ip_context_rfds_fd_copy(dev);
@@ -1128,6 +1138,8 @@ network_event_thread(void *data)
 #ifdef OC_HAS_FEATURE_TCP_ASYNC_CONNECT
     fd_set write_fds = tcp_context_cfds_fd_copy(&dev->tcp);
     wfds = &write_fds;
+#endif /* OC_HAS_FEATURE_TCP_ASYNC_CONNECT */
+#ifdef OC_TCP
     struct timeval tv;
     if (expires_in > 0) {
       tv = to_timeval(expires_in);
@@ -1135,7 +1147,7 @@ network_event_thread(void *data)
       OC_DBG("network_event_thread timeout:%us %uusec", (unsigned)tv.tv_sec,
              (unsigned)tv.tv_usec);
     }
-#endif /* OC_HAS_FEATURE_TCP_ASYNC_CONNECT */
+#endif /* OC_TCP */
 
 #ifdef OC_DYNAMIC_ALLOCATION
     if (!fd_sets_are_equal(&rdfds, &last_rdfds)) {
@@ -1162,9 +1174,17 @@ network_event_thread(void *data)
 
     process_events(dev, &rdfds, wfds, n, max_read_fd);
 
+#ifdef OC_TCP
+    oc_clock_time_t now_mt = oc_clock_time_monotonic();
+    expires_in = tcp_check_receive_timeouts(now_mt);
 #ifdef OC_HAS_FEATURE_TCP_ASYNC_CONNECT
-    expires_in = tcp_check_expiring_sessions(oc_clock_time_monotonic());
+    oc_clock_time_t connect_expires_in = tcp_check_expiring_sessions(now_mt);
+    if (connect_expires_in > 0 &&
+        (expires_in == 0 || connect_expires_in < expires_in)) {
+      expires_in = connect_expires_in;
+    }
 #endif /* OC_HAS_FEATURE_TCP_ASYNC_CONNECT */
+#endif /* OC_TCP */
   }
   pthread_exit(NULL);
   return NULL;

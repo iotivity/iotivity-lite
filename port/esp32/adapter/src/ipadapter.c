@@ -812,6 +812,14 @@ process_socket_read_event(ip_context_t *dev, fd_set *rdfds)
 {
   oc_message_t *message = oc_allocate_message();
   if (message == NULL) {
+#ifdef OC_TCP
+    // a session with a partially received message continues even without
+    // a new buffer
+    if (oc_tcp_receive_message(dev, rdfds, &message) ==
+        ADAPTER_STATUS_RECEIVE) {
+      goto receive;
+    }
+#endif /* OC_TCP */
     return -1;
   }
   message->endpoint.device = dev->device;
@@ -821,13 +829,15 @@ process_socket_read_event(ip_context_t *dev, fd_set *rdfds)
     goto receive;
   }
 #ifdef OC_TCP
-  if (oc_tcp_receive_message(dev, rdfds, message) == ADAPTER_STATUS_RECEIVE) {
+  if (oc_tcp_receive_message(dev, rdfds, &message) == ADAPTER_STATUS_RECEIVE) {
     OC_DBG("network_event_thread oc_tcp_receive_message");
     goto receive;
   }
 #endif /* OC_TCP */
 
-  oc_message_unref(message);
+  if (message != NULL) {
+    oc_message_unref(message);
+  }
   return 0;
 
 receive:
@@ -928,10 +938,23 @@ network_event_thread(void *data)
   int max_read_fd = FD_SETSIZE;
   fd_set last_rdfds;
   FD_ZERO(&last_rdfds);
+#ifdef OC_TCP
+  oc_clock_time_t expires_in = 0;
+#endif /* OC_TCP */
 
   while (dev->terminate != 1) {
-    // setfds = dev->rfds;
     fd_set rdfds = dev->rfds;
+    struct timeval *timeout = NULL;
+#ifdef OC_TCP
+    struct timeval tv;
+    if (expires_in > 0) {
+      // wake up to check the receive timeouts of the TCP sessions
+      tv.tv_sec = (time_t)(expires_in / OC_CLOCK_SECOND);
+      tv.tv_usec = (suseconds_t)((expires_in % OC_CLOCK_SECOND) * 1000000 /
+                                 OC_CLOCK_SECOND);
+      timeout = &tv;
+    }
+#endif /* OC_TCP */
 
 #ifdef OC_DYNAMIC_ALLOCATION
     if (!fd_sets_are_equal(&rdfds, &last_rdfds)) {
@@ -951,13 +974,16 @@ network_event_thread(void *data)
     }
 #endif /* OC_DYNAMIC_ALLOCATION */
 
-    int n = select(FD_SETSIZE, &rdfds, NULL, NULL, NULL);
+    int n = select(FD_SETSIZE, &rdfds, NULL, NULL, timeout);
 
     if (dev->terminate) {
       break;
     }
 
     process_events(dev, &rdfds, NULL, n, max_read_fd);
+#ifdef OC_TCP
+    expires_in = oc_tcp_check_receive_timeouts(dev);
+#endif /* OC_TCP */
   }
   return NULL;
 }

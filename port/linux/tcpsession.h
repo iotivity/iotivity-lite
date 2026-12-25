@@ -26,6 +26,7 @@
 
 #include "port/oc_clock.h"
 #include "port/oc_connectivity.h"
+#include "port/oc_tcp_socket_internal.h"
 #include "ipcontext.h"
 #include "oc_endpoint.h"
 #include "tcpcontext.h"
@@ -95,13 +96,15 @@ int oc_tcp_send_buffer2(oc_message_t *message, bool queue);
  * @param dev the device network context (cannot be NULL)
  * @param fds set of file descriptors with available read events (cannot be
  * NULL)
- * @param message message to store the received data
+ * @param[in,out] message buffer for a new message (can point to NULL); on
+ * ADAPTER_STATUS_RECEIVE it is replaced by the received message, which the
+ * caller owns
  * @return adapter_receive_state_t
  *
  * @note thread-safe
  */
 adapter_receive_state_t tcp_receive_message(ip_context_t *dev, fd_set *fds,
-                                            oc_message_t *message);
+                                            oc_message_t **message);
 
 /**
  * @brief Schedule the session associated with the endpoint to be stopped and
@@ -119,6 +122,18 @@ void tcp_session_handle_signal(void);
  * @brief Stop and deallocate all sessions.
  */
 void tcp_session_shutdown(const ip_context_t *dev);
+
+/**
+ * @brief Deallocate sessions that did not finish receiving of a started message
+ * in time. Get the nearest timeout of a session that is receiving a message.
+ *
+ * @param now_mt current monotonic time
+ * @return 0 no session is receiving a message
+ * @return >0 the nearest timeout of a session that is receiving a message
+ *
+ * @note thread-safe
+ */
+oc_clock_time_t tcp_check_receive_timeouts(oc_clock_time_t now_mt);
 
 #ifdef OC_HAS_FEATURE_TCP_ASYNC_CONNECT
 

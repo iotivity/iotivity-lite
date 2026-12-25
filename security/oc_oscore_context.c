@@ -114,6 +114,47 @@ oc_oscore_find_context_by_token_mid(const oc_endpoint_t *endpoint,
   return NULL;
 }
 
+#if OSCORE_REPLAY_WINDOW_SIZE > 32
+#error "OSCORE_REPLAY_WINDOW_SIZE must fit into the bitmap of the replay window"
+#endif
+
+bool
+oc_oscore_replay_window_check(const oc_oscore_context_t *ctx, uint64_t piv)
+{
+  if (!ctx->rwin_valid || piv > ctx->rwin_highest) {
+    return false;
+  }
+  uint64_t diff = ctx->rwin_highest - piv;
+  if (diff >= OSCORE_REPLAY_WINDOW_SIZE) {
+    // older than the replay window
+    return true;
+  }
+  return (ctx->rwin_bitmap & ((uint32_t)1 << diff)) != 0;
+}
+
+void
+oc_oscore_replay_window_update(oc_oscore_context_t *ctx, uint64_t piv)
+{
+  if (!ctx->rwin_valid) {
+    ctx->rwin_highest = piv;
+    ctx->rwin_bitmap = 1;
+    ctx->rwin_valid = true;
+    return;
+  }
+  if (piv > ctx->rwin_highest) {
+    uint64_t shift = piv - ctx->rwin_highest;
+    ctx->rwin_bitmap =
+      shift >= OSCORE_REPLAY_WINDOW_SIZE ? 0 : ctx->rwin_bitmap << shift;
+    ctx->rwin_bitmap |= 1;
+    ctx->rwin_highest = piv;
+    return;
+  }
+  uint64_t diff = ctx->rwin_highest - piv;
+  if (diff < OSCORE_REPLAY_WINDOW_SIZE) {
+    ctx->rwin_bitmap |= (uint32_t)1 << diff;
+  }
+}
+
 oc_oscore_context_t *
 oc_oscore_find_context_by_UUID(size_t device, const oc_uuid_t *uuid)
 {
