@@ -98,12 +98,22 @@ public:
 #endif /* OC_STORAGE */
   }
 
+  static oc_add_new_device_t VODConfig(const char *uri, const char *name)
+  {
+    oc_add_new_device_t cfg{};
+    cfg.uri = uri;
+    cfg.rt = "oic.d.light";
+    cfg.name = name;
+    cfg.spec_version = "ocf.2.2.7";
+    cfg.data_model_version = "ocf.res.1.3.0";
+    return cfg;
+  }
+
   static size_t AddVOD(const VOD &vod)
   {
     return oc_bridge_add_virtual_device(
       reinterpret_cast<const uint8_t *>(vod.id.c_str()), vod.id.length(),
-      vod.econame.c_str(), "/oic/d", "oic.d.light", vod.name.c_str(),
-      "ocf.2.2.7", "ocf.res.1.3.0", nullptr, nullptr);
+      vod.econame.c_str(), VODConfig("/oic/d", vod.name.c_str()));
   }
 
   static size_t GetVODIndex(const VOD &vod)
@@ -172,9 +182,8 @@ TEST_F(TestBridge, AddVirtualDevice_F)
   EXPECT_FALSE(oc_bridge_is_valid_econame(nullptr));
   EXPECT_FALSE(oc_bridge_is_valid_econame("zigbee"));
   // invalid virtual device id
-  EXPECT_EQ(0, oc_bridge_add_virtual_device(nullptr, 0, "BLE", "/oic/d",
-                                            "oic.d.light", "Light", "ocf.2.2.7",
-                                            "ocf.res.1.3.0", nullptr, nullptr));
+  EXPECT_EQ(0, oc_bridge_add_virtual_device(nullptr, 0, "BLE",
+                                            VODConfig("/oic/d", "Light")));
   // not a VOD
   EXPECT_EQ(-1, oc_bridge_add_vod(kBridgeDeviceID));
   EXPECT_EQ(-1, oc_bridge_remove_virtual_device(kBridgeDeviceID));
@@ -211,9 +220,8 @@ TEST_F(TestBridge, AddVirtualDevice_KeepStoredMapping)
   ASSERT_NE(0, index);
   EXPECT_EQ(0, oc_bridge_add_virtual_device(
                  reinterpret_cast<const uint8_t *>(kVOD1.id.c_str()),
-                 kVOD1.id.length(), kVOD1.econame.c_str(), nullptr,
-                 "oic.d.light", kVOD1.name.c_str(), "ocf.2.2.7",
-                 "ocf.res.1.3.0", nullptr, nullptr));
+                 kVOD1.id.length(), kVOD1.econame.c_str(),
+                 VODConfig(nullptr, kVOD1.name.c_str())));
   EXPECT_EQ(index, oc_vod_map_get_vod_index(
                      reinterpret_cast<const uint8_t *>(kVOD1.id.c_str()),
                      kVOD1.id.length(), kVOD1.econame.c_str()));
@@ -222,9 +230,8 @@ TEST_F(TestBridge, AddVirtualDevice_KeepStoredMapping)
   // a new mapping is removed when the device cannot be added
   EXPECT_EQ(0, oc_bridge_add_virtual_device(
                  reinterpret_cast<const uint8_t *>(kVOD2.id.c_str()),
-                 kVOD2.id.length(), kVOD2.econame.c_str(), nullptr,
-                 "oic.d.light", kVOD2.name.c_str(), "ocf.2.2.7",
-                 "ocf.res.1.3.0", nullptr, nullptr));
+                 kVOD2.id.length(), kVOD2.econame.c_str(),
+                 VODConfig(nullptr, kVOD2.name.c_str())));
   EXPECT_EQ(0, oc_vod_map_get_vod_index(
                  reinterpret_cast<const uint8_t *>(kVOD2.id.c_str()),
                  kVOD2.id.length(), kVOD2.econame.c_str()));
@@ -373,7 +380,9 @@ TEST_F(TestBridge, DeleteVirtualDevice)
   EXPECT_EQ(0, CountVods());
 #ifdef OC_STORAGE
   // the stored data of the deleted VOD are removed
-  auto decode = [](const oc_rep_t *, size_t, void *) { return 0; };
+  oc_decode_from_storage_fn_t decode = [](const oc_rep_t *, size_t, auto *) {
+    return 0;
+  };
   EXPECT_GE(0, oc_storage_data_load("doxm", index, decode, nullptr));
   EXPECT_GE(
     0, oc_storage_data_load(OCF_SEC_PSTAT_STORE_NAME, index, decode, nullptr));

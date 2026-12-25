@@ -459,11 +459,16 @@ poll_for_discovered_devices(void)
       // the virtual device exists, bring it online
       online = oc_bridge_add_vod(virtual_device_index) == 0;
     } else {
+      oc_add_new_device_t cfg = {
+        .uri = "/oic/d",
+        .rt = "oic.d.light",
+        .name = virtual_lights[i].device_name,
+        .spec_version = "ocf.2.0.0",
+        .data_model_version = "ocf.res.1.0.0, ocf.sh.1.0.0",
+      };
       virtual_device_index = oc_bridge_add_virtual_device(
         (uint8_t *)virtual_lights[i].uuid, OC_UUID_LEN,
-        virtual_lights[i].eco_system, "/oic/d", "oic.d.light",
-        virtual_lights[i].device_name, "ocf.2.0.0",
-        "ocf.res.1.0.0, ocf.sh.1.0.0", NULL, NULL);
+        virtual_lights[i].eco_system, cfg);
       online = virtual_device_index != 0;
       if (!online) {
         // the device can be created but kept offline, when its connectivity
