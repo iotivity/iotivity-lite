@@ -99,8 +99,10 @@ size_t oc_vod_map_add_mapping_entry(const uint8_t *vod_id, size_t vod_id_size,
  * @brief Remove the VOD mapping entry of the VOD and store the list.
  *
  * @param device_index index of the VOD
+ * @return true the entry is removed (or there is no entry for the index)
+ * @return false the list cannot be stored, the entry is kept
  */
-void oc_vod_map_remove_mapping_entry(size_t device_index);
+bool oc_vod_map_remove_mapping_entry(size_t device_index);
 
 /**
  * @brief Get the VOD mapping entry of the VOD.
