@@ -136,7 +136,8 @@ bool oc_bridge_is_valid_econame(const char *econame);
  *                virtual device (see oc_bridge_is_valid_econame)
  * @param cfg configuration of the virtual device (URI, resource type, name,
  *            spec and data model versions, the add device callback and its
- *            data, ports), the same as for oc_add_device_v1()
+ *            data), the same as for oc_add_device_v1(); `ports` is ignored,
+ *            the virtual device uses ephemeral ports
  *
  * @return
  *   - the logical index of the virtual device on success
