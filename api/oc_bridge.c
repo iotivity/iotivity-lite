@@ -566,10 +566,7 @@ bridge_add_existing_virtual_device(size_t index)
 size_t
 oc_bridge_add_virtual_device(const uint8_t *virtual_device_id,
                              size_t virtual_device_id_size, const char *econame,
-                             const char *uri, const char *rt, const char *name,
-                             const char *spec_version,
-                             const char *data_model_version,
-                             oc_add_device_cb_t add_device_cb, void *data)
+                             oc_add_new_device_t cfg)
 {
   if (!bridge_is_initialized()) {
     OC_ERR("oc_bridge: bridge device not added");
@@ -605,18 +602,9 @@ oc_bridge_add_virtual_device(const uint8_t *virtual_device_id,
     return 0;
   }
 
-  oc_add_new_device_t cfg = {
-    .uri = uri,
-    .rt = rt,
-    .name = name,
-    .spec_version = spec_version,
-    .data_model_version = data_model_version,
-    .add_device_cb = add_device_cb,
-    .add_device_cb_data = data,
-  };
   // the stored data of the VOD are loaded and the ownership callback is
   // invoked for an owned VOD
-  oc_device_info_t *device = oc_core_add_new_device_at_index(cfg, index);
+  const oc_device_info_t *device = oc_core_add_new_device_at_index(cfg, index);
   if (device == NULL) {
     OC_ERR("oc_bridge: cannot add VOD(%zu)", index);
     if (new_mapping) {

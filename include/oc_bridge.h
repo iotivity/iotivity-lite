@@ -134,19 +134,9 @@ bool oc_bridge_is_valid_econame(const char *econame);
  * @param virtual_device_id_size size in bytes of the virtual_device_id param
  * @param econame ecosystem name of the bridged device which is exposed by this
  *                virtual device (see oc_bridge_is_valid_econame)
- * @param uri the The device URI.  The wellknown default URI "/oic/d" is hosted
- *            by every server. Used to device specific information.
- * @param rt the resource type
- * @param name the user readable name of the device
- * @param spec_version The version of the OCF Server.  This is the "icv" device
- *                     property
- * @param data_model_version Spec version of the resource and device
- *                           specifications to which this device data model is
- *                           implemented. This is the "dmv" device property
- * @param add_device_cb callback function invoked during oc_add_device(). The
- *                      purpose is to add additional device properties that are
- *                      not supplied to oc_add_device() function call.
- * @param data context pointer that is passed to the oc_add_device_cb_t
+ * @param cfg configuration of the virtual device (URI, resource type, name,
+ *            spec and data model versions, the add device callback and its
+ *            data, ports), the same as for oc_add_device_v1()
  *
  * @return
  *   - the logical index of the virtual device on success
@@ -166,11 +156,10 @@ bool oc_bridge_is_valid_econame(const char *econame);
  * @see init
  */
 OC_API
-size_t oc_bridge_add_virtual_device(
-  const uint8_t *virtual_device_id, size_t virtual_device_id_size,
-  const char *econame, const char *uri, const char *rt, const char *name,
-  const char *spec_version, const char *data_model_version,
-  oc_add_device_cb_t add_device_cb, void *data);
+size_t oc_bridge_add_virtual_device(const uint8_t *virtual_device_id,
+                                    size_t virtual_device_id_size,
+                                    const char *econame,
+                                    oc_add_new_device_t cfg);
 
 /**
  * @brief Bring an existing virtual device online again, usually after

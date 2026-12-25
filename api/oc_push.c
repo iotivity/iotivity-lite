@@ -767,7 +767,7 @@ static void response_to_push_rsc(oc_client_response_t *data);
 static bool
 push_client_cb_filter_by_ns(const oc_client_cb_t *cb, const void *user_data)
 {
-  return cb->handler.response == response_to_push_rsc &&
+  return cb->handler.response == &response_to_push_rsc &&
          cb->user_data == user_data;
 }
 

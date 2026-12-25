@@ -142,6 +142,27 @@ collection_free(oc_collection_t *collection, bool notify)
   oc_memb_free(&g_collections_s, collection);
 }
 
+static bool
+collection_remove_links_to_resource(oc_collection_t *col,
+                                    const oc_resource_t *target, bool notify,
+                                    bool discoveryBatchDispatch)
+{
+  bool notified = false;
+  oc_link_t *link = (oc_link_t *)oc_list_head(col->links);
+  while (link != NULL) {
+    oc_link_t *next = link->next;
+    if (link->resource == target) {
+      if (oc_collection_remove_link_and_notify(&col->res, link, notify,
+                                               discoveryBatchDispatch)) {
+        notified = true;
+      }
+      oc_delete_link(link);
+    }
+    link = next;
+  }
+  return notified;
+}
+
 bool
 oc_collections_remove_links_to_resource(const oc_resource_t *target,
                                         bool notify_same_device,
@@ -154,17 +175,9 @@ oc_collections_remove_links_to_resource(const oc_resource_t *target,
       continue;
     }
     bool notify = notify_same_device || col->res.device != target->device;
-    oc_link_t *link = (oc_link_t *)oc_list_head(col->links);
-    while (link != NULL) {
-      oc_link_t *next = link->next;
-      if (link->resource == target) {
-        if (oc_collection_remove_link_and_notify(&col->res, link, notify,
-                                                 discoveryBatchDispatch)) {
-          notified = true;
-        }
-        oc_delete_link(link);
-      }
-      link = next;
+    if (collection_remove_links_to_resource(col, target, notify,
+                                            discoveryBatchDispatch)) {
+      notified = true;
     }
   }
   return notified;

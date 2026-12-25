@@ -32,6 +32,7 @@
 
 #include <cstring>
 #include <string>
+#include <vector>
 
 static constexpr size_t kBridgeDeviceID{ 0 };
 
@@ -183,7 +184,7 @@ encodeInvalidEntries(size_t, const void *)
     const char *econame;
     int64_t index;
   };
-  const Entry entries[] = {
+  const std::vector<Entry> entries = {
     { "vod1", "Zigbee", 1 },
     // invalid econame
     { "vod2", "ABC", 2 },

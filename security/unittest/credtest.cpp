@@ -339,13 +339,16 @@ TEST_F(TestCreds, RemoveRoleCertKeepsSharedRoleRegistration)
   ASSERT_LT(
     0, oc::pki::obt::GenerateSelfSignedRootCertificate(kDeviceID, issuer, kp));
 
-  auto add_role_cert = [&](const oc_uuid_t &uuid) {
+  auto generate_role_cert =
+    [&](const oc_uuid_t &uuid) -> std::vector<unsigned char> {
     std::array<char, 50> cn{};
     if (!oc_certs_encode_CN_with_UUID(&uuid, cn.data(), cn.size())) {
-      return -1;
+      return {};
     }
-    auto pem =
-      oc::pki::obt::GenerateRoleCertificate(cn.data(), issuer, kp, roles);
+    return oc::pki::obt::GenerateRoleCertificate(cn.data(), issuer, kp, roles);
+  };
+  auto add_role_cert = [&](const oc_uuid_t &uuid) {
+    auto pem = generate_role_cert(uuid);
     if (pem.empty()) {
       return -1;
     }
