@@ -723,9 +723,13 @@ oc_bridge_delete_virtual_device(size_t device_index)
   if (!bridge_vod_clear_storage(device_index)) {
     return -1;
   }
-
+  // the stored mapping is removed before the device, so a failure keeps the
+  // VOD and the deletion can be retried
+  if (!oc_vod_map_remove_mapping_entry(device_index)) {
+    OC_ERR("oc_bridge: cannot remove the mapping of VOD(%zu)", device_index);
+    return -1;
+  }
   oc_core_remove_device_at_index(device_index);
-  oc_vod_map_remove_mapping_entry(device_index);
   return 0;
 }
 

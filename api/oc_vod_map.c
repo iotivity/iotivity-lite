@@ -279,16 +279,22 @@ oc_vod_map_add_mapping_entry(const uint8_t *vod_id, size_t vod_id_size,
   return vod->index;
 }
 
-void
+bool
 oc_vod_map_remove_mapping_entry(size_t device_index)
 {
   oc_virtual_device_t *v = oc_vod_map_get_mapping_entry(device_index);
   if (v == NULL) {
-    return;
+    return true;
   }
   oc_list_remove(g_vod_mapping_list, v);
+  if (!vod_map_dump()) {
+    // the stored list still contains the entry, keep it so the removal can be
+    // retried
+    vod_map_insert_entry(v);
+    return false;
+  }
   vod_map_free_entry(v);
-  vod_map_dump();
+  return true;
 }
 
 oc_virtual_device_t *
