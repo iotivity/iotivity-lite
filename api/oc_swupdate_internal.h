@@ -96,6 +96,15 @@ void oc_swupdate_create_new_device(size_t device_index);
  * @param device_index index of the device
  */
 void oc_swupdate_deinit_device(size_t device_index);
+
+/**
+ * @brief Check whether an update of the device is in progress (an action is
+ * scheduled or performed by the application, or the state is not idle).
+ *
+ * @param device_index index of the device
+ * @return true an update is in progress
+ */
+bool oc_swupdate_is_in_progress(size_t device_index);
 #endif /* OC_HAS_FEATURE_DEVICE_ADD */
 
 /**

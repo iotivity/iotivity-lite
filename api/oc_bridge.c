@@ -694,6 +694,49 @@ bridge_vod_clear_storage(size_t device_index)
   return ok;
 }
 
+#ifdef OC_SECURITY
+static int
+bridge_decode_doxm_di(const oc_rep_t *rep, size_t device, void *data)
+{
+  (void)device;
+  char *di_str = NULL;
+  size_t di_len = 0;
+  if (!oc_rep_get_string(rep, "deviceuuid", &di_str, &di_len) ||
+      oc_str_to_uuid_v1(di_str, di_len, (oc_uuid_t *)data) < 0) {
+    return -1;
+  }
+  return 0;
+}
+#endif /* OC_SECURITY */
+
+bool
+oc_bridge_release_reserved_index(size_t device_index)
+{
+  if (!bridge_is_initialized() || device_index == g_bridge_device ||
+      oc_vod_map_get_mapping_entry(device_index) == NULL) {
+    return true;
+  }
+  OC_ERR("oc_bridge: index(%zu) of a VOD is assigned to another device, the "
+         "data of the VOD are removed",
+         device_index);
+#ifdef OC_SECURITY
+  oc_uuid_t di;
+  memset(&di, 0, sizeof(di));
+  bool has_di =
+    oc_storage_data_load("doxm", device_index, bridge_decode_doxm_di, &di) > 0;
+#endif /* OC_SECURITY */
+  if (!bridge_vod_clear_storage(device_index) ||
+      !oc_vod_map_remove_mapping_entry(device_index)) {
+    return false;
+  }
+#ifdef OC_SECURITY
+  if (has_di) {
+    vods_remove_vod(&di);
+  }
+#endif /* OC_SECURITY */
+  return true;
+}
+
 int
 oc_bridge_delete_virtual_device(size_t device_index)
 {
@@ -707,6 +750,11 @@ oc_bridge_delete_virtual_device(size_t device_index)
     return -1;
   }
   oc_uuid_t di = *di_ptr;
+#ifdef OC_SOFTWARE_UPDATE
+  // the application can still notify the update of the deleted VOD, the index
+  // must not be assigned to a new VOD that would receive the notifications
+  bool retire_index = oc_swupdate_is_in_progress(device_index);
+#endif /* OC_SOFTWARE_UPDATE */
   oc_virtual_device_t *vod = oc_vod_map_get_mapping_entry(device_index);
   vod->is_vod_online = false;
   bridge_vod_disconnect(vod);
@@ -730,6 +778,12 @@ oc_bridge_delete_virtual_device(size_t device_index)
     return -1;
   }
   oc_core_remove_device_at_index(device_index);
+#ifdef OC_SOFTWARE_UPDATE
+  if (retire_index && !oc_vod_map_retire_index(device_index)) {
+    OC_ERR("oc_bridge: index(%zu) of the deleted VOD can be reused",
+           device_index);
+  }
+#endif /* OC_SOFTWARE_UPDATE */
   return 0;
 }
 

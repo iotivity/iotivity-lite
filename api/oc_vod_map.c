@@ -37,6 +37,54 @@
 OC_LIST(g_vod_mapping_list);
 static size_t g_bridge_device = 0;
 
+/* Indexes that are not assigned to a new VOD until the stack is restarted. */
+typedef struct vod_map_retired_t
+{
+  struct vod_map_retired_t *next;
+  size_t index;
+} vod_map_retired_t;
+
+OC_LIST(g_vod_map_retired);
+
+static bool
+vod_map_index_is_retired(size_t index)
+{
+  for (const vod_map_retired_t *r =
+         (vod_map_retired_t *)oc_list_head(g_vod_map_retired);
+       r != NULL; r = r->next) {
+    if (r->index == index) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool
+oc_vod_map_retire_index(size_t index)
+{
+  if (vod_map_index_is_retired(index)) {
+    return true;
+  }
+  vod_map_retired_t *r = (vod_map_retired_t *)calloc(1, sizeof(*r));
+  if (r == NULL) {
+    OC_ERR("oc_vod_map: cannot allocate retired index");
+    return false;
+  }
+  r->index = index;
+  oc_list_add(g_vod_map_retired, r);
+  return true;
+}
+
+static void
+vod_map_retired_free(void)
+{
+  vod_map_retired_t *r = (vod_map_retired_t *)oc_list_pop(g_vod_map_retired);
+  while (r != NULL) {
+    free(r);
+    r = (vod_map_retired_t *)oc_list_pop(g_vod_map_retired);
+  }
+}
+
 static void
 vod_map_free_entry(oc_virtual_device_t *vod)
 {
@@ -198,6 +246,7 @@ oc_vod_map_init(size_t bridge_device)
 void
 oc_vod_map_free(void)
 {
+  vod_map_retired_free();
   oc_virtual_device_t *v =
     (oc_virtual_device_t *)oc_list_pop(g_vod_mapping_list);
   while (v != NULL) {
@@ -240,7 +289,7 @@ vod_map_find_free_index(void)
   size_t index = 1;
   for (; index < device_count; ++index) {
     if (index != g_bridge_device && oc_core_device_is_removed(index) &&
-        !vod_map_index_is_used(index)) {
+        !vod_map_index_is_used(index) && !vod_map_index_is_retired(index)) {
       return index;
     }
   }

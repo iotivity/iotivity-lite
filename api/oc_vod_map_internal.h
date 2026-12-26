@@ -105,6 +105,17 @@ size_t oc_vod_map_add_mapping_entry(const uint8_t *vod_id, size_t vod_id_size,
 bool oc_vod_map_remove_mapping_entry(size_t device_index);
 
 /**
+ * @brief The index is not assigned to a new VOD until the stack is restarted
+ * (oc_vod_map_free), e.g. because the application can still have work in
+ * progress for the deleted VOD at the index.
+ *
+ * @param index index of a deleted VOD
+ * @return true on success
+ * @return false the index cannot be retired (allocation failure)
+ */
+bool oc_vod_map_retire_index(size_t index);
+
+/**
  * @brief Get the VOD mapping entry of the VOD.
  *
  * @param device_index index of the VOD

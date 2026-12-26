@@ -32,6 +32,11 @@
 #include "tests/gtest/Device.h"
 #include "tests/gtest/Storage.h"
 
+#ifdef OC_SOFTWARE_UPDATE
+#include "api/oc_swupdate_internal.h"
+#include "oc_swupdate.h"
+#endif /* OC_SOFTWARE_UPDATE */
+
 #ifdef OC_SECURITY
 #include "oc_store.h"
 #include "security/oc_doxm_internal.h"
@@ -401,6 +406,62 @@ TEST_F(TestBridge, DeleteVirtualDevice)
   EXPECT_EQ(index, index2);
   EXPECT_FALSE(oc_is_owned_device(index2));
   EXPECT_EQ(0, CountVods());
+}
+
+#ifdef OC_SOFTWARE_UPDATE
+TEST_F(TestBridge, DeleteVirtualDevice_SoftwareUpdateInProgress)
+{
+  size_t index = AddVOD(kVOD1);
+  ASSERT_NE(0, index);
+  // the application performs an update of the VOD
+  oc_swupdate_get(index)->swupdatestate = OC_SWUPDATE_STATE_NSA;
+
+  ASSERT_EQ(0, oc_bridge_delete_virtual_device(index));
+  // a late notification for the deleted VOD is ignored
+  oc_swupdate_notify_done(index, OC_SWUPDATE_RESULT_SUCCESS);
+  EXPECT_TRUE(oc_core_device_is_removed(index));
+
+  // the index is not reused by a new VOD until a restart
+  size_t index2 = AddVOD(kVOD2);
+  ASSERT_NE(0, index2);
+  EXPECT_NE(index, index2);
+  EXPECT_EQ(OC_SWUPDATE_STATE_IDLE, oc_swupdate_get(index2)->swupdatestate);
+}
+#endif /* OC_SOFTWARE_UPDATE */
+
+TEST_F(TestBridge, Restart_DeviceAtIndexOfVOD)
+{
+  size_t index = AddVOD(kVOD1);
+  ASSERT_NE(0, index);
+  SetOwned(index, true);
+  oc_sec_dump_doxm(index);
+  oc_sec_dump_pstat(index);
+  ASSERT_EQ(1, CountVods());
+
+  oc::TestDevice::StopServer();
+  // the application adds a device after the bridge, it gets the index of the
+  // VOD
+  oc::TestDevice::SetAddDevices([] {
+    if (AddBridge() != 0) {
+      return -1;
+    }
+    return oc_add_device("/oic/d", "oic.d.light", "Light", "ocf.2.2.7",
+                         "ocf.res.1.3.0", nullptr, nullptr);
+  });
+  ASSERT_TRUE(oc::TestDevice::StartServer());
+  oc::TestDevice::SetAddDevices(AddBridge);
+
+  // the device does not take over the ownership of the VOD
+  EXPECT_FALSE(oc_is_owned_device(index));
+  EXPECT_EQ(0, CountVods());
+  EXPECT_EQ(nullptr, oc_bridge_get_vod_mapping_info(index));
+  EXPECT_EQ(0, GetVODIndex(kVOD1));
+
+  // the VOD gets a new index and it is a new unowned device
+  size_t index2 = AddVOD(kVOD1);
+  ASSERT_NE(0, index2);
+  EXPECT_NE(index, index2);
+  EXPECT_FALSE(oc_is_owned_device(index2));
 }
 
 TEST_F(TestBridge, Restart)
