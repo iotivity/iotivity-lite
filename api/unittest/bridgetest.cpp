@@ -531,8 +531,8 @@ renameStored(const std::string &from_suffix, const std::string &to_suffix)
                      from_suffix) != 0) {
       continue;
     }
-    std::string to = name.substr(0, name.size() - from_suffix.size()) +
-                     to_suffix;
+    std::string to =
+      name.substr(0, name.size() - from_suffix.size()) + to_suffix;
     std::filesystem::rename(entry.path(), entry.path().parent_path() / to);
   }
 }
@@ -604,8 +604,8 @@ TEST_F(TestBridge, Restart_LegacyStorage)
 
   // the data are moved, the bridge and the VOD keep their ownership
   EXPECT_TRUE(oc_is_owned_device(kBridgeDeviceID));
-  EXPECT_TRUE(oc_uuid_is_equal(bridge_di,
-                               oc_core_get_device_info(kBridgeDeviceID)->di));
+  EXPECT_TRUE(
+    oc_uuid_is_equal(bridge_di, oc_core_get_device_info(kBridgeDeviceID)->di));
   EXPECT_EQ(1, CountVods());
   EXPECT_EQ(index, AddVOD(kVOD1));
   EXPECT_TRUE(oc_is_owned_device(index));
@@ -620,8 +620,8 @@ TEST_F(TestBridge, Restart_LegacyStorage)
   oc::TestDevice::StopServer();
   StartBridge();
   EXPECT_TRUE(oc_is_owned_device(kBridgeDeviceID));
-  EXPECT_TRUE(oc_uuid_is_equal(bridge_di,
-                               oc_core_get_device_info(kBridgeDeviceID)->di));
+  EXPECT_TRUE(
+    oc_uuid_is_equal(bridge_di, oc_core_get_device_info(kBridgeDeviceID)->di));
   EXPECT_EQ(index, AddVOD(kVOD1));
   EXPECT_TRUE(oc_is_owned_device(index));
   EXPECT_TRUE(oc_uuid_is_equal(di, oc_core_get_device_info(index)->di));
@@ -641,10 +641,10 @@ TEST_F(TestBridge, Restart_LegacyStorageInterrupted)
   renameStored("_b", bridge);
   // CBOR encoded empty VOD mapping list: {"vods": []}
   const std::array<uint8_t, 7> map{ 0xa1, 0x64, 'v', 'o', 'd', 's', 0x80 };
-  ASSERT_EQ(static_cast<long>(map.size()),
-            oc_storage_write((std::string(OC_VOD_MAP_STORE_NAME) + bridge)
-                               .c_str(),
-                             map.data(), map.size()));
+  ASSERT_EQ(
+    static_cast<long>(map.size()),
+    oc_storage_write((std::string(OC_VOD_MAP_STORE_NAME) + bridge).c_str(),
+                     map.data(), map.size()));
   const std::array<uint8_t, 3> partial{ 0xbf, 0x01, 0x02 };
   ASSERT_EQ(static_cast<long>(partial.size()),
             oc_storage_write("doxm_b", partial.data(), partial.size()));
@@ -652,8 +652,8 @@ TEST_F(TestBridge, Restart_LegacyStorageInterrupted)
   StartBridge();
 
   EXPECT_TRUE(oc_is_owned_device(kBridgeDeviceID));
-  EXPECT_TRUE(oc_uuid_is_equal(bridge_di,
-                               oc_core_get_device_info(kBridgeDeviceID)->di));
+  EXPECT_TRUE(
+    oc_uuid_is_equal(bridge_di, oc_core_get_device_info(kBridgeDeviceID)->di));
   EXPECT_GE(0, storedSize(std::string(OC_VOD_MAP_STORE_NAME) + bridge));
   EXPECT_GE(0, storedSize("doxm" + bridge));
 }
@@ -668,15 +668,15 @@ TEST_F(TestBridge, Restart_LegacyStorageWithoutVODs)
   oc::TestDevice::StopServer();
   // a bridge without VODs stored by a previous version: no VOD mapping list
   const std::string bridge = "_" + std::to_string(kBridgeDeviceID);
-  std::filesystem::remove(oc::TestStorage.Path() + "/" +
-                          OC_VOD_MAP_STORE_NAME + "_b");
+  std::filesystem::remove(oc::TestStorage.Path() + "/" + OC_VOD_MAP_STORE_NAME +
+                          "_b");
   renameStored("_b", bridge);
 
   StartBridge();
 
   EXPECT_TRUE(oc_is_owned_device(kBridgeDeviceID));
-  EXPECT_TRUE(oc_uuid_is_equal(bridge_di,
-                               oc_core_get_device_info(kBridgeDeviceID)->di));
+  EXPECT_TRUE(
+    oc_uuid_is_equal(bridge_di, oc_core_get_device_info(kBridgeDeviceID)->di));
   EXPECT_GE(0, storedSize("doxm" + bridge));
   EXPECT_GE(0, storedSize(std::string(OCF_SEC_PSTAT_STORE_NAME) + bridge));
 }

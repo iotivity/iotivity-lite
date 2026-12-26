@@ -311,9 +311,8 @@ encodeLegacyEntry(size_t, const void *data)
   oc_rep_start_root_object();
   oc_rep_open_array(root, vods);
   oc_rep_object_array_begin_item(vods);
-  oc_rep_set_byte_string(vods, vod_id,
-                         reinterpret_cast<const uint8_t *>(id->c_str()),
-                         id->length());
+  oc_rep_set_byte_string(
+    vods, vod_id, reinterpret_cast<const uint8_t *>(id->c_str()), id->length());
   oc_rep_set_text_string(vods, econame, "BLE");
   oc_rep_set_int(vods, index, 1);
   oc_rep_object_array_end_item(vods);
@@ -378,9 +377,8 @@ TEST_F(TestVodMap, MigrateLegacyEntries_EraseFailure)
       g_migrate_steps.push_back(step);
       return step != OC_VOD_MAP_MIGRATE_COMMIT;
     }));
-  std::vector<oc_vod_map_migrate_step_t> expected{
-    OC_VOD_MAP_MIGRATE_COPY, OC_VOD_MAP_MIGRATE_COMMIT
-  };
+  std::vector<oc_vod_map_migrate_step_t> expected{ OC_VOD_MAP_MIGRATE_COPY,
+                                                   OC_VOD_MAP_MIGRATE_COMMIT };
   EXPECT_EQ(expected, g_migrate_steps);
   const oc_virtual_device_t *vod = oc_vod_map_get_mapping_entry(1);
   ASSERT_NE(nullptr, vod);

@@ -834,8 +834,7 @@ bridge_storage_copy(const char *from, const char *to, bool clear_target)
     return !clear_target || !bridge_storage_has_data(to) ||
            bridge_storage_erase_tag(to);
   }
-  bool ok =
-    size > 0 && oc_storage_write(to, data, (size_t)size) == size;
+  bool ok = size > 0 && oc_storage_write(to, data, (size_t)size) == size;
   free(data);
   if (!ok) {
     OC_ERR("oc_bridge: cannot copy stored data %s to %s", from, to);
