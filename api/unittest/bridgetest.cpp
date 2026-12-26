@@ -29,6 +29,7 @@
 #include "oc_bridge.h"
 #include "oc_core_res.h"
 #include "port/oc_connectivity.h"
+#include "port/oc_storage.h"
 #include "tests/gtest/Device.h"
 #include "tests/gtest/Storage.h"
 
@@ -45,8 +46,10 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <chrono>
 #include <string>
+#include <vector>
 
 using namespace std::chrono_literals;
 
@@ -380,21 +383,30 @@ TEST_F(TestBridge, DeleteVirtualDevice)
   oc_sec_dump_doxm(index);
   oc_sec_dump_pstat(index);
   ASSERT_EQ(1, CountVods());
+#ifdef OC_STORAGE
+  // the stored data of the VOD are bound to its storage id
+  auto vodTag = [index](const char *name) {
+    std::array<char, OC_STORAGE_SVR_TAG_MAX> tag{};
+    EXPECT_LT(0, oc_storage_gen_svr_tag(name, index, tag.data(), tag.size()));
+    return std::string(tag.data());
+  };
+  std::vector<std::string> tags{ vodTag("doxm"),
+                                 vodTag(OCF_SEC_PSTAT_STORE_NAME) };
+#ifdef OC_PKI
+  tags.push_back(vodTag("keypair"));
+#endif /* OC_PKI */
+  std::array<uint8_t, 1024> buf{};
+  EXPECT_LT(0, oc_storage_read(tags[0].c_str(), buf.data(), buf.size()));
+#endif /* OC_STORAGE */
 
   ASSERT_EQ(0, oc_bridge_delete_virtual_device(index));
   EXPECT_EQ(0, CountVods());
 #ifdef OC_STORAGE
-  // the stored data of the deleted VOD are removed
-  oc_decode_from_storage_fn_t decode = [](const oc_rep_t *, size_t, auto *) {
-    return 0;
-  };
-  EXPECT_GE(0, oc_storage_data_load("doxm", index, decode, nullptr));
-  EXPECT_GE(
-    0, oc_storage_data_load(OCF_SEC_PSTAT_STORE_NAME, index, decode, nullptr));
-#ifdef OC_PKI
-  // the keypair stored by the reset of the VOD is removed
-  EXPECT_GE(0, oc_storage_data_load("keypair", index, decode, nullptr));
-#endif /* OC_PKI */
+  // the stored data of the deleted VOD are removed (the keypair is stored by
+  // the reset of the VOD)
+  for (const auto &tag : tags) {
+    EXPECT_GE(0, oc_storage_read(tag.c_str(), buf.data(), buf.size())) << tag;
+  }
 #endif /* OC_STORAGE */
   EXPECT_FALSE(IsConnected(index));
   EXPECT_TRUE(oc_core_device_is_removed(index));
@@ -438,6 +450,7 @@ TEST_F(TestBridge, Restart_DeviceAtIndexOfVOD)
   SetOwned(index, true);
   oc_sec_dump_doxm(index);
   oc_sec_dump_pstat(index);
+  oc_uuid_t di = oc_sec_get_doxm(index)->deviceuuid;
   ASSERT_EQ(1, CountVods());
 
   oc::TestDevice::StopServer();
@@ -455,15 +468,16 @@ TEST_F(TestBridge, Restart_DeviceAtIndexOfVOD)
 
   // the device does not take over the ownership of the VOD
   EXPECT_FALSE(oc_is_owned_device(index));
-  EXPECT_EQ(0, CountVods());
-  EXPECT_EQ(nullptr, oc_bridge_get_vod_mapping_info(index));
-  EXPECT_EQ(0, GetVODIndex(kVOD1));
+  EXPECT_EQ(1, CountVods());
 
-  // the VOD gets a new index and it is a new unowned device
+  // the VOD gets a new index and keeps its stored data
   size_t index2 = AddVOD(kVOD1);
   ASSERT_NE(0, index2);
   EXPECT_NE(index, index2);
-  EXPECT_FALSE(oc_is_owned_device(index2));
+  EXPECT_TRUE(oc_is_owned_device(index2));
+  EXPECT_TRUE(oc_uuid_is_equal(di, oc_core_get_device_info(index2)->di));
+  EXPECT_FALSE(oc_is_owned_device(index));
+  EXPECT_EQ(1, CountVods());
 }
 
 TEST_F(TestBridge, AddVirtualDevice_StaleDataAtIndex)

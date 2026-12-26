@@ -30,6 +30,7 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -183,18 +184,23 @@ encodeInvalidEntries(size_t, const void *)
     const char *id;
     const char *econame;
     int64_t index;
+    int64_t sid;
   };
   const std::vector<Entry> entries = {
-    { "vod1", "Zigbee", 1 },
+    { "vod1", "Zigbee", 1, 1 },
     // invalid econame
-    { "vod2", "ABC", 2 },
+    { "vod2", "ABC", 2, 2 },
     // the same VOD with another index
-    { "vod1", "Zigbee", 3 },
+    { "vod1", "Zigbee", 3, 3 },
     // the index of another VOD
-    { "vod4", "BLE", 1 },
+    { "vod4", "BLE", 1, 4 },
     // the index of the bridge
-    { "vod5", "BLE", static_cast<int64_t>(kBridgeDeviceID) },
-    { "vod6", "BLE", 4 },
+    { "vod5", "BLE", static_cast<int64_t>(kBridgeDeviceID), 5 },
+    { "vod6", "BLE", 4, 7 },
+    // the storage id of another VOD
+    { "vod8", "BLE", 6, 1 },
+    // invalid storage id
+    { "vod9", "BLE", 7, 0 },
   };
   oc_rep_start_root_object();
   oc_rep_open_array(root, vods);
@@ -205,6 +211,7 @@ encodeInvalidEntries(size_t, const void *)
                            strlen(entry.id));
     oc_rep_set_text_string(vods, econame, entry.econame);
     oc_rep_set_int(vods, index, entry.index);
+    oc_rep_set_int(vods, sid, entry.sid);
     oc_rep_object_array_end_item(vods);
   }
   // econame with an embedded NUL byte
@@ -213,6 +220,14 @@ encodeInvalidEntries(size_t, const void *)
                          reinterpret_cast<const uint8_t *>("vod7"), 4);
   oc_rep_set_text_string_v1(vods, econame, "BLE\0X", 5);
   oc_rep_set_int(vods, index, 5);
+  oc_rep_set_int(vods, sid, 8);
+  oc_rep_object_array_end_item(vods);
+  // missing storage id
+  oc_rep_object_array_begin_item(vods);
+  oc_rep_set_byte_string(vods, vod_id,
+                         reinterpret_cast<const uint8_t *>("vod10"), 5);
+  oc_rep_set_text_string(vods, econame, "BLE");
+  oc_rep_set_int(vods, index, 8);
   oc_rep_object_array_end_item(vods);
   oc_rep_close_array(root, vods);
   oc_rep_end_root_object();
@@ -248,12 +263,54 @@ TEST_F(TestVodMap, LoadInvalidEntries)
   EXPECT_EQ(0, Get("vod5", "BLE"));
   EXPECT_EQ(4, Get("vod6", "BLE"));
   EXPECT_EQ(0, Get("vod7", "BLE"));
+  EXPECT_EQ(0, Get("vod8", "BLE"));
+  EXPECT_EQ(0, Get("vod9", "BLE"));
+  EXPECT_EQ(0, Get("vod10", "BLE"));
+  // the storage ids are not reused: the next one follows the highest loaded
+  size_t index = Add("vod11", "BLE");
+  ASSERT_NE(0, index);
+  const oc_virtual_device_t *vod = oc_vod_map_get_mapping_entry(index);
+  ASSERT_NE(nullptr, vod);
+  EXPECT_EQ(8, vod->sid);
   size_t count = 0;
   for (const oc_virtual_device_t *v = oc_vod_map_get_mapping_list();
        v != nullptr; v = v->next) {
     ++count;
   }
-  EXPECT_EQ(2, count);
+  EXPECT_EQ(3, count);
+}
+
+TEST_F(TestVodMap, StorageIdsAreNotReused)
+{
+  size_t index1 = Add("vod1", "BLE");
+  ASSERT_NE(0, index1);
+  uint32_t sid1 = oc_vod_map_get_mapping_entry(index1)->sid;
+  ASSERT_TRUE(oc_vod_map_remove_mapping_entry(index1));
+  // the index is reused, the storage id is not, also after a restart
+  oc_vod_map_free();
+  oc_vod_map_init(kBridgeDeviceID);
+  size_t index2 = Add("vod2", "BLE");
+  EXPECT_EQ(index1, index2);
+  EXPECT_LT(sid1, oc_vod_map_get_mapping_entry(index2)->sid);
+}
+
+TEST_F(TestVodMap, StorageSuffix)
+{
+  std::array<char, OC_STORAGE_SVR_TAG_MAX> tag{};
+  ASSERT_LT(
+    0, oc_storage_gen_svr_tag("doxm", kBridgeDeviceID, tag.data(), tag.size()));
+  EXPECT_STREQ("doxm_b", tag.data());
+
+  size_t index = Add("vod1", "BLE");
+  ASSERT_NE(0, index);
+  oc_virtual_device_t *vod = oc_vod_map_get_mapping_entry(index);
+  // the index is used until the VOD is added
+  ASSERT_LT(0, oc_storage_gen_svr_tag("doxm", index, tag.data(), tag.size()));
+  EXPECT_EQ("doxm_" + std::to_string(index), std::string(tag.data()));
+  vod->is_vod_added = true;
+  ASSERT_LT(0, oc_storage_gen_svr_tag("doxm", index, tag.data(), tag.size()));
+  EXPECT_EQ("doxm_v" + std::to_string(vod->sid), std::string(tag.data()));
+  vod->is_vod_added = false;
 }
 
 #endif /* OC_STORAGE */

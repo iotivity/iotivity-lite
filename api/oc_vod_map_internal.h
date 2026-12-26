@@ -116,6 +116,37 @@ bool oc_vod_map_remove_mapping_entry(size_t device_index);
 bool oc_vod_map_retire_index(size_t index);
 
 /**
+ * @brief Assign a new free index to the VOD at the index (e.g. when the index
+ * is used by another device), the VOD keeps its storage id and so its stored
+ * data.
+ *
+ * @param device_index current index of the VOD
+ * @return the new index of the VOD
+ * @return 0 on failure (no entry for the index or the list cannot be stored)
+ */
+size_t oc_vod_map_reassign_index(size_t device_index);
+
+/**
+ * @brief Free the mapping list and forget the bridge device.
+ */
+void oc_vod_map_shutdown(void);
+
+/**
+ * @brief Write the suffix of the storage tags of the device, if the device is
+ * the bridge device ("_b") or an added VOD ("_v<storage id>"), so their stored
+ * data are not bound to their indexes and are not mixed with the stored data of
+ * other devices.
+ *
+ * @param device index of the device
+ * @param buffer output buffer
+ * @param buffer_size size of the buffer
+ * @return > 0 length of the suffix
+ * @return 0 the device is not the bridge device or a VOD (the index is used)
+ * @return < 0 on error
+ */
+int oc_vod_map_storage_suffix(size_t device, char *buffer, size_t buffer_size);
+
+/**
  * @brief Get the VOD mapping entry of the VOD.
  *
  * @param device_index index of the VOD

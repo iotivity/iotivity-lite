@@ -61,13 +61,15 @@ typedef struct oc_vods_s
 typedef struct oc_virtual_device_s
 {
   struct oc_virtual_device_s *next;
-  uint8_t *v_id;         ///< identifier of the bridged (non-OCF) device
-  size_t v_id_size;      ///< size of v_id
-  oc_string_t econame;   ///< ecosystem name of the bridged device
-  size_t index;          ///< index of the VOD (device index)
-  bool is_vod_added;     ///< the VOD was added by oc_bridge_add_virtual_device
-  bool is_vod_online;    ///< the bridged device is online (the VOD was not
-                         ///< removed by oc_bridge_remove_virtual_device)
+  uint8_t *v_id;       ///< identifier of the bridged (non-OCF) device
+  size_t v_id_size;    ///< size of v_id
+  oc_string_t econame; ///< ecosystem name of the bridged device
+  size_t index;        ///< index of the VOD (device index)
+  uint32_t sid;       ///< storage id of the VOD: the stored data of the VOD are
+                      ///< bound to it (not to the index) and it is never reused
+  bool is_vod_added;  ///< the VOD was added by oc_bridge_add_virtual_device
+  bool is_vod_online; ///< the bridged device is online (the VOD was not
+                      ///< removed by oc_bridge_remove_virtual_device)
   bool is_vod_connected; ///< the connectivity of the VOD is initialized
 } oc_virtual_device_t;
 
@@ -93,12 +95,10 @@ typedef struct oc_virtual_device_s
  *   `0` on success
  *   `-1` on failure
  *
- * @note The stored data of the devices (including the virtual devices) are
- *       bound to their indexes. The devices added before the bridge device
- *       must stay the same between restarts, so the bridge device keeps its
- *       index. A device added after the bridge device at the index of a
- *       virtual device does not take over the stored data of the virtual
- *       device: they are removed and the virtual device gets a new index.
+ * @note The stored data of the bridge device and of the virtual devices are
+ *       not bound to their device indexes (the virtual devices use a storage
+ *       id from the VOD mapping list), so they are not mixed with the stored
+ *       data of other devices when the indexes change between restarts.
  */
 OC_API
 int oc_bridge_add_bridge_device(const char *name, const char *spec_version,
