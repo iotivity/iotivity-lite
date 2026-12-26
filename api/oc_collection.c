@@ -152,8 +152,10 @@ collection_remove_links_to_resource(oc_collection_t *col,
   while (link != NULL) {
     oc_link_t *next = link->next;
     if (link->resource == target) {
+      // the link is removed even if the collection is not notified
       if (oc_collection_remove_link_and_notify(&col->res, link, notify,
-                                               discoveryBatchDispatch)) {
+                                               discoveryBatchDispatch) &&
+          notify) {
         notified = true;
       }
       oc_delete_link(link);

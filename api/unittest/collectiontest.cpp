@@ -802,6 +802,26 @@ TEST_F(TestCollectionsWithServer, DeleteResourceRemovesLinksOfAllDevices)
   EXPECT_EQ(0, CountLinksInCollection(col1.get()));
 }
 
+TEST_F(TestCollectionsWithServer, RemoveLinksToResource_NotifiedOnlyIfRequested)
+{
+  auto col1 = oc::NewCollection("col1", "/col1", kDeviceID);
+  ASSERT_NE(nullptr, col1);
+  ASSERT_TRUE(oc_collection_add(col1.get()));
+  oc_resource_t *res = oc_new_resource("light", "/light", 1, kDeviceID);
+  ASSERT_NE(nullptr, res);
+  oc_resource_bind_resource_type(res, "oic.r.light");
+  oc_link_t *link = oc_new_link(res);
+  ASSERT_NE(nullptr, link);
+  oc_collection_add_link(&col1->res, link);
+  ASSERT_EQ(1, CountLinksInCollection(col1.get()));
+
+  // the collection of the same device is not notified, but the link is removed
+  EXPECT_FALSE(oc_collections_remove_links_to_resource(
+    res, /*notify_same_device*/ false, /*discoveryBatchDispatch*/ false));
+  EXPECT_EQ(0, CountLinksInCollection(col1.get()));
+  oc_delete_resource(res);
+}
+
 #ifdef OC_HAS_FEATURE_DEVICE_ADD
 
 TEST_F(TestCollectionsWithServer, FreePerDeviceRemovesLinksFromOtherDevices)
