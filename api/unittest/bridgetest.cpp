@@ -30,6 +30,7 @@
 #include "oc_core_res.h"
 #include "port/oc_connectivity.h"
 #include "port/oc_storage.h"
+#include "port/oc_storage_internal.h"
 #include "tests/gtest/Device.h"
 #include "tests/gtest/Storage.h"
 
@@ -67,6 +68,15 @@ struct VOD
 
 static const VOD kVOD1{ "vod1", "Zigbee", "Light 1" };
 static const VOD kVOD2{ "vod2", "BLE", "Light 2" };
+
+#if defined(OC_STORAGE) && defined(OC_SECURITY)
+// the size of the stored data, <= 0 if there are no data
+static long
+storedSize(const std::string &tag)
+{
+  return oc_storage_size(tag.c_str());
+}
+#endif /* OC_STORAGE && OC_SECURITY */
 
 class TestBridge : public testing::Test {
 public:
@@ -396,8 +406,7 @@ TEST_F(TestBridge, DeleteVirtualDevice)
 #ifdef OC_PKI
   tags.push_back(vodTag("keypair"));
 #endif /* OC_PKI */
-  std::array<uint8_t, 1024> buf{};
-  EXPECT_LT(0, oc_storage_read(tags[0].c_str(), buf.data(), buf.size()));
+  EXPECT_LT(0, storedSize(tags[0]));
 #endif /* OC_STORAGE */
 
   ASSERT_EQ(0, oc_bridge_delete_virtual_device(index));
@@ -406,7 +415,7 @@ TEST_F(TestBridge, DeleteVirtualDevice)
   // the stored data of the deleted VOD are removed (the keypair is stored by
   // the reset of the VOD)
   for (const auto &tag : tags) {
-    EXPECT_GE(0, oc_storage_read(tag.c_str(), buf.data(), buf.size())) << tag;
+    EXPECT_GE(0, storedSize(tag)) << tag;
   }
 #endif /* OC_STORAGE */
   EXPECT_FALSE(IsConnected(index));
@@ -556,16 +565,14 @@ TEST_F(TestBridge, Shutdown_ResetInRFOTMUsesOwnStorage)
 
   // the devices in RFOTM are reset at shutdown, the data are written to the
   // tags of the bridge and the VOD
+  const std::string vod_doxm = "doxm_v" + std::to_string(sid);
+  ASSERT_EQ(0, oc_storage_write("doxm_b", (const uint8_t *)"", 0));
+  ASSERT_EQ(0, oc_storage_write(vod_doxm.c_str(), (const uint8_t *)"", 0));
   oc::TestDevice::StopServer();
-  std::vector<uint8_t> buf(4096);
-  EXPECT_LT(0, oc_storage_read("doxm_b", buf.data(), buf.size()));
-  EXPECT_LT(0, oc_storage_read(("doxm_v" + std::to_string(sid)).c_str(),
-                               buf.data(), buf.size()));
-  EXPECT_GE(0,
-            oc_storage_read(("doxm_" + std::to_string(kBridgeDeviceID)).c_str(),
-                            buf.data(), buf.size()));
-  EXPECT_GE(0, oc_storage_read(("doxm_" + std::to_string(index)).c_str(),
-                               buf.data(), buf.size()));
+  EXPECT_LT(0, storedSize("doxm_b"));
+  EXPECT_LT(0, storedSize(vod_doxm));
+  EXPECT_GE(0, storedSize("doxm_" + std::to_string(kBridgeDeviceID)));
+  EXPECT_GE(0, storedSize("doxm_" + std::to_string(index)));
   StartBridge();
 }
 
@@ -604,13 +611,20 @@ TEST_F(TestBridge, Restart_LegacyStorage)
   EXPECT_TRUE(oc_is_owned_device(index));
   EXPECT_TRUE(oc_uuid_is_equal(di, oc_core_get_device_info(index)->di));
   EXPECT_NE(0, oc_bridge_get_vod_mapping_info(index)->sid);
-  std::array<uint8_t, 16> buf{};
-  EXPECT_GE(0, oc_storage_read("doxm_1", buf.data(), buf.size()));
-  EXPECT_GE(0, oc_storage_read(("doxm" + bridge).c_str(), buf.data(),
-                               buf.size()));
-  EXPECT_GE(0, oc_storage_read((std::string(OC_VOD_MAP_STORE_NAME) + bridge)
-                                 .c_str(),
-                               buf.data(), buf.size()));
+  EXPECT_GE(0, storedSize("doxm_1"));
+  EXPECT_GE(0, storedSize(std::string(OCF_SEC_PSTAT_STORE_NAME) + "_1"));
+  EXPECT_GE(0, storedSize("doxm" + bridge));
+  EXPECT_GE(0, storedSize(std::string(OC_VOD_MAP_STORE_NAME) + bridge));
+
+  // the migration is not repeated, the data are kept
+  oc::TestDevice::StopServer();
+  StartBridge();
+  EXPECT_TRUE(oc_is_owned_device(kBridgeDeviceID));
+  EXPECT_TRUE(oc_uuid_is_equal(bridge_di,
+                               oc_core_get_device_info(kBridgeDeviceID)->di));
+  EXPECT_EQ(index, AddVOD(kVOD1));
+  EXPECT_TRUE(oc_is_owned_device(index));
+  EXPECT_TRUE(oc_uuid_is_equal(di, oc_core_get_device_info(index)->di));
 }
 
 TEST_F(TestBridge, Restart_LegacyStorageInterrupted)
@@ -640,10 +654,8 @@ TEST_F(TestBridge, Restart_LegacyStorageInterrupted)
   EXPECT_TRUE(oc_is_owned_device(kBridgeDeviceID));
   EXPECT_TRUE(oc_uuid_is_equal(bridge_di,
                                oc_core_get_device_info(kBridgeDeviceID)->di));
-  std::array<uint8_t, 16> buf{};
-  EXPECT_GE(0, oc_storage_read((std::string(OC_VOD_MAP_STORE_NAME) + bridge)
-                                 .c_str(),
-                               buf.data(), buf.size()));
+  EXPECT_GE(0, storedSize(std::string(OC_VOD_MAP_STORE_NAME) + bridge));
+  EXPECT_GE(0, storedSize("doxm" + bridge));
 }
 
 TEST_F(TestBridge, Restart_LegacyStorageWithoutVODs)
@@ -665,9 +677,8 @@ TEST_F(TestBridge, Restart_LegacyStorageWithoutVODs)
   EXPECT_TRUE(oc_is_owned_device(kBridgeDeviceID));
   EXPECT_TRUE(oc_uuid_is_equal(bridge_di,
                                oc_core_get_device_info(kBridgeDeviceID)->di));
-  std::array<uint8_t, 16> buf{};
-  EXPECT_GE(0, oc_storage_read(("doxm" + bridge).c_str(), buf.data(),
-                               buf.size()));
+  EXPECT_GE(0, storedSize("doxm" + bridge));
+  EXPECT_GE(0, storedSize(std::string(OCF_SEC_PSTAT_STORE_NAME) + bridge));
 }
 #endif /* OC_STORAGE */
 

@@ -163,8 +163,9 @@ typedef bool (*oc_vod_map_migrate_fn_t)(const oc_virtual_device_t *vod,
  * (OC_VOD_MAP_MIGRATE_COPY). An entry whose data cannot be copied keeps no
  * storage id (its data stay at its index) and it is migrated at the next
  * start. Then the list is stored: on success the data at the indexes are
- * erased (OC_VOD_MAP_MIGRATE_COMMIT), otherwise the copies are erased
- * (OC_VOD_MAP_MIGRATE_ROLLBACK) and the entries keep no storage id.
+ * erased (OC_VOD_MAP_MIGRATE_COMMIT, repeated at the next start until it
+ * succeeds), otherwise the copies are erased (OC_VOD_MAP_MIGRATE_ROLLBACK) and
+ * the entries keep no storage id.
  *
  * @param migrate moves the stored data of a VOD (can be NULL)
  * @return true on success
