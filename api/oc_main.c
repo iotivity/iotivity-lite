@@ -292,6 +292,7 @@ err:
 #endif /* OC_HAS_FEATURE_PUSH */
 #ifdef OC_HAS_FEATURE_BRIDGE
   oc_bridge_shutdown();
+  oc_bridge_free_storage_map();
 #endif /* OC_HAS_FEATURE_BRIDGE */
   oc_ri_shutdown();
   oc_shutdown_all_devices();
@@ -366,6 +367,9 @@ oc_main_shutdown(void)
   // reset to allow re-onboarding.
   oc_reset_devices_in_RFOTM();
 #endif /* OC_SECURITY */
+#ifdef OC_HAS_FEATURE_BRIDGE
+  oc_bridge_free_storage_map();
+#endif /* OC_HAS_FEATURE_BRIDGE */
 
   main_free_resources();
   oc_shutdown_all_devices();

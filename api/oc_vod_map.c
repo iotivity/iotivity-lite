@@ -228,9 +228,12 @@ vod_map_decode_entry(const oc_rep_t *rep)
     OC_ERR("oc_vod_map: decode 'index' failed");
     return false;
   }
+  // an entry stored by a previous version has no storage id, it gets one by
+  // oc_vod_map_migrate_legacy_entries
   int64_t sid = 0;
-  if (!oc_rep_get_int(rep, "sid", &sid) || sid <= 0 ||
-      sid >= (int64_t)UINT32_MAX || vod_map_sid_is_used((uint32_t)sid)) {
+  if (oc_rep_get_int(rep, "sid", &sid) &&
+      (sid <= 0 || sid >= (int64_t)UINT32_MAX ||
+       vod_map_sid_is_used((uint32_t)sid))) {
     OC_ERR("oc_vod_map: decode 'sid' failed");
     return false;
   }
@@ -449,10 +452,35 @@ oc_vod_map_storage_suffix(size_t device, char *buffer, size_t buffer_size)
     return snprintf(buffer, buffer_size, "_b");
   }
   const oc_virtual_device_t *v = oc_vod_map_get_mapping_entry(device);
-  if (v == NULL || !v->is_vod_added) {
+  if (v == NULL || !v->is_vod_added || v->sid == 0) {
     return 0;
   }
   return snprintf(buffer, buffer_size, "_v%u", (unsigned)v->sid);
+}
+
+bool
+oc_vod_map_migrate_legacy_entries(oc_vod_map_migrate_fn_t migrate)
+{
+  bool changed = false;
+  for (oc_virtual_device_t *v =
+         (oc_virtual_device_t *)oc_list_head(g_vod_mapping_list);
+       v != NULL; v = v->next) {
+    if (v->sid != 0) {
+      continue;
+    }
+    if (g_next_sid == UINT32_MAX) {
+      OC_ERR("oc_vod_map: no free storage id");
+      return false;
+    }
+    // the entries are sorted by the index, so the storage ids are assigned in
+    // the same way when the migration is repeated after a failure
+    v->sid = g_next_sid++;
+    if (migrate != NULL) {
+      migrate(v);
+    }
+    changed = true;
+  }
+  return !changed || vod_map_dump();
 }
 
 #endif /* OC_HAS_FEATURE_BRIDGE */

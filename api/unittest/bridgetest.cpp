@@ -507,6 +507,99 @@ TEST_F(TestBridge, AddVirtualDevice_StaleDataAtIndex)
   EXPECT_FALSE(oc_is_owned_device(index));
 }
 
+#ifdef OC_STORAGE
+static bool
+moveStored(const std::string &from, const std::string &to)
+{
+  std::vector<uint8_t> buf(OC_MAX_APP_DATA_SIZE);
+  long size = oc_storage_read(from.c_str(), buf.data(), buf.size());
+  if (size <= 0) {
+    return false;
+  }
+  return oc_storage_write(to.c_str(), buf.data(), (size_t)size) == size &&
+         oc_storage_write(from.c_str(), (const uint8_t *)"", 0) == 0;
+}
+
+static int
+encodeLegacyVODMap(size_t, const void *)
+{
+  // the format of a previous version: no storage ids
+  oc_rep_start_root_object();
+  oc_rep_open_array(root, vods);
+  oc_rep_object_array_begin_item(vods);
+  oc_rep_set_byte_string(vods, vod_id,
+                         reinterpret_cast<const uint8_t *>(kVOD1.id.c_str()),
+                         kVOD1.id.length());
+  oc_rep_set_text_string(vods, econame, kVOD1.econame.c_str());
+  oc_rep_set_int(vods, index, 1);
+  oc_rep_object_array_end_item(vods);
+  oc_rep_close_array(root, vods);
+  oc_rep_end_root_object();
+  return oc_rep_get_cbor_errno();
+}
+
+TEST_F(TestBridge, Shutdown_ResetInRFOTMUsesOwnStorage)
+{
+  size_t index = AddVOD(kVOD1);
+  ASSERT_NE(0, index);
+  ASSERT_FALSE(oc_is_owned_device(kBridgeDeviceID));
+  ASSERT_FALSE(oc_is_owned_device(index));
+  uint32_t sid = oc_bridge_get_vod_mapping_info(index)->sid;
+
+  // the devices in RFOTM are reset at shutdown, the data are written to the
+  // tags of the bridge and the VOD
+  oc::TestDevice::StopServer();
+  std::vector<uint8_t> buf(4096);
+  EXPECT_LT(0, oc_storage_read("doxm_b", buf.data(), buf.size()));
+  EXPECT_LT(0, oc_storage_read(("doxm_v" + std::to_string(sid)).c_str(),
+                               buf.data(), buf.size()));
+  EXPECT_GE(0,
+            oc_storage_read(("doxm_" + std::to_string(kBridgeDeviceID)).c_str(),
+                            buf.data(), buf.size()));
+  EXPECT_GE(0, oc_storage_read(("doxm_" + std::to_string(index)).c_str(),
+                               buf.data(), buf.size()));
+  StartBridge();
+}
+
+TEST_F(TestBridge, Restart_LegacyStorage)
+{
+  size_t index = AddVOD(kVOD1);
+  ASSERT_EQ(1, index);
+  SetOwned(index, true);
+  oc_sec_dump_doxm(index);
+  oc_sec_dump_pstat(index);
+  oc_uuid_t di = oc_sec_get_doxm(index)->deviceuuid;
+  uint32_t sid = oc_bridge_get_vod_mapping_info(index)->sid;
+  ASSERT_EQ(1, CountVods());
+
+  oc::TestDevice::StopServer();
+  // the data stored by a previous version are bound to the indexes
+  const std::string vod = "_v" + std::to_string(sid);
+  const std::string bridge = "_" + std::to_string(kBridgeDeviceID);
+  ASSERT_TRUE(moveStored("doxm" + vod, "doxm_1"));
+  ASSERT_TRUE(moveStored(std::string(OCF_SEC_PSTAT_STORE_NAME) + vod,
+                         std::string(OCF_SEC_PSTAT_STORE_NAME) + "_1"));
+  ASSERT_TRUE(moveStored(std::string(OC_BRIDGE_VODLIST_STORE_NAME) + "_b",
+                         std::string(OC_BRIDGE_VODLIST_STORE_NAME) + bridge));
+  ASSERT_EQ(
+    0, oc_storage_write((std::string(OC_VOD_MAP_STORE_NAME) + "_b").c_str(),
+                        (const uint8_t *)"", 0));
+  ASSERT_LT(0, oc_storage_data_save(OC_VOD_MAP_STORE_NAME, kBridgeDeviceID,
+                                    encodeLegacyVODMap, nullptr));
+
+  StartBridge();
+
+  // the data are moved and the VOD keeps its ownership
+  EXPECT_EQ(1, CountVods());
+  EXPECT_EQ(index, AddVOD(kVOD1));
+  EXPECT_TRUE(oc_is_owned_device(index));
+  EXPECT_TRUE(oc_uuid_is_equal(di, oc_core_get_device_info(index)->di));
+  std::array<uint8_t, 16> buf{};
+  EXPECT_GE(0, oc_storage_read("doxm_1", buf.data(), buf.size()));
+  EXPECT_NE(0, oc_bridge_get_vod_mapping_info(index)->sid);
+}
+#endif /* OC_STORAGE */
+
 TEST_F(TestBridge, Restart)
 {
   size_t index1 = AddVOD(kVOD1);

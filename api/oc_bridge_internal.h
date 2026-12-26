@@ -36,12 +36,24 @@ extern "C" {
 #define OC_BRIDGE_VODLIST_STORE_NAME "vodlist"
 
 /**
- * @brief Free the runtime data of the bridge (the vods list and the VOD
- * mapping list). The stored data are not changed.
+ * @brief Free the runtime data of the bridge (the vods list). The stored data
+ * are not changed.
+ *
+ * The VOD mapping list is kept, the storage tags of the bridge and the VODs
+ * depend on it until oc_bridge_free_storage_map is invoked.
  *
  * Invoked by oc_main_shutdown.
  */
 void oc_bridge_shutdown(void);
+
+/**
+ * @brief Free the VOD mapping list. Afterwards the data of all devices are
+ * stored with the index-based tags.
+ *
+ * Invoked by oc_main_shutdown after the devices in RFOTM are reset, so the
+ * reset data of the bridge and the VODs are written to their own tags.
+ */
+void oc_bridge_free_storage_map(void);
 
 #ifdef OC_TEST
 /**

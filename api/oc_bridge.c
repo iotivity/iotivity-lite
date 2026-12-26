@@ -32,6 +32,7 @@
 #include "oc_bridge.h"
 #include "oc_core_res.h"
 #include "port/oc_connectivity.h"
+#include "port/oc_storage.h"
 #include "port/oc_log_internal.h"
 #include "util/oc_list.h"
 #include "util/oc_macros_internal.h"
@@ -59,8 +60,12 @@
 #include "security/oc_u_ids_internal.h"
 #endif /* OC_SECURITY */
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+static void bridge_storage_migrate_bridge_device(size_t bridge_device);
+static void bridge_storage_migrate_vod(oc_virtual_device_t *vod);
 
 #define OC_BRIDGE_VODLIST_URI "/bridge/vodlist"
 #define OC_BRIDGE_VODLIST_RT "oic.r.vodlist"
@@ -523,8 +528,12 @@ oc_bridge_add_bridge_device(const char *name, const char *spec_version,
   g_bridge_device = bridge_device;
 
   // the VOD map identifies the bridge device for the storage tags, so it is
-  // loaded first
+  // loaded first; data stored by a previous version with the indexes are moved
+  bridge_storage_migrate_bridge_device(bridge_device);
   oc_vod_map_init(bridge_device);
+  if (!oc_vod_map_migrate_legacy_entries(bridge_storage_migrate_vod)) {
+    OC_ERR("oc_bridge: cannot store the migrated VOD mapping list");
+  }
   vods_free();
   if (oc_storage_data_load(OC_BRIDGE_VODLIST_STORE_NAME, bridge_device,
                            vods_decode, NULL) <= 0) {
@@ -553,10 +562,17 @@ oc_bridge_shutdown(void)
   g_reset_unowned_vods = false;
 #endif /* OC_SECURITY */
   vods_free();
-  oc_vod_map_shutdown();
+  // the VOD mapping list is kept until oc_bridge_free_storage_map, the storage
+  // tags of the bridge and the VODs depend on it
   // the resource is deleted with the other application resources
   g_vodlist_res = NULL;
   g_bridge_device = 0;
+}
+
+void
+oc_bridge_free_storage_map(void)
+{
+  oc_vod_map_shutdown();
 }
 
 static bool bridge_vod_clear_storage(size_t device_index);
@@ -677,42 +693,149 @@ oc_bridge_remove_virtual_device(size_t device_index)
   return 0;
 }
 
-static bool
-bridge_vod_clear_storage(size_t device_index)
-{
-  static const char *const stores[] = {
+/* Stores with the data of a device (the bridge device or a VOD). */
+static const char *const g_bridge_device_stores[] = {
 #ifdef OC_SECURITY
-    "doxm",
-    OCF_SEC_U_IDS_STORE_NAME,
-    OCF_SEC_PSTAT_STORE_NAME,
-    OCF_SEC_CRED_STORE_NAME,
-    OCF_SEC_ACL_STORE_NAME,
-    OCF_SEC_SP_STORE_NAME,
-    OCF_SEC_AEL_STORE_NAME,
-    OCF_SEC_SDI_STORE_NAME,
+  "doxm",
+  OCF_SEC_U_IDS_STORE_NAME,
+  OCF_SEC_PSTAT_STORE_NAME,
+  OCF_SEC_CRED_STORE_NAME,
+  OCF_SEC_ACL_STORE_NAME,
+  OCF_SEC_SP_STORE_NAME,
+  OCF_SEC_AEL_STORE_NAME,
+  OCF_SEC_SDI_STORE_NAME,
 #ifdef OC_PKI
-    "keypair",
+  "keypair",
 #endif /* OC_PKI */
 #endif /* OC_SECURITY */
 #ifdef OC_SOFTWARE_UPDATE
-    OCF_SW_UPDATE_STORE_NAME,
+  OCF_SW_UPDATE_STORE_NAME,
 #endif /* OC_SOFTWARE_UPDATE */
 #ifdef OC_HAS_FEATURE_ETAG
-    OC_ETAG_STORE_NAME,
+  OC_ETAG_STORE_NAME,
 #endif /* OC_HAS_FEATURE_ETAG */
 #ifdef OC_CLOUD
-    OC_CLOUD_STORE_NAME,
+  OC_CLOUD_STORE_NAME,
 #endif /* OC_CLOUD */
-    OC_INTROSPECTION_WK_STORE_NAME,
-  };
+  OC_INTROSPECTION_WK_STORE_NAME,
+};
+
+static bool
+bridge_vod_clear_storage(size_t device_index)
+{
   bool ok = true;
-  for (size_t i = 0; i < OC_ARRAY_SIZE(stores); ++i) {
-    if (!oc_storage_data_clear(stores[i], device_index)) {
-      OC_ERR("oc_bridge: cannot clear %s of VOD(%zu)", stores[i], device_index);
+  for (size_t i = 0; i < OC_ARRAY_SIZE(g_bridge_device_stores); ++i) {
+    if (!oc_storage_data_clear(g_bridge_device_stores[i], device_index)) {
+      OC_ERR("oc_bridge: cannot clear %s of VOD(%zu)",
+             g_bridge_device_stores[i], device_index);
       ok = false;
     }
   }
   return ok;
+}
+
+/* Storage tag with the given suffix, the name is truncated in the same way as
+ * by oc_storage_gen_svr_tag. */
+static bool
+bridge_storage_tag(const char *name, const char *suffix, char *tag,
+                   size_t tag_size)
+{
+  size_t suffix_len = strlen(suffix);
+  if (tag_size > OC_STORAGE_SVR_TAG_MAX) {
+    tag_size = OC_STORAGE_SVR_TAG_MAX;
+  }
+  if (tag_size < suffix_len + 2) {
+    return false;
+  }
+  int ret = snprintf(tag, tag_size, "%.*s%s", (int)(tag_size - suffix_len - 1),
+                     name, suffix);
+  return ret > 0 && (size_t)ret < tag_size;
+}
+
+static bool
+bridge_storage_has_data(const char *tag, uint8_t *buf, size_t buf_size)
+{
+  return oc_storage_read(tag, buf, buf_size) > 0;
+}
+
+/* Move the stored data from the index-based tags of a device stored by a
+ * previous version to the given suffix. Data already stored with the suffix are
+ * kept. */
+static void
+bridge_storage_move(size_t device, const char *suffix, const char *const *names,
+                    size_t names_count)
+{
+  uint8_t *buf = (uint8_t *)malloc(OC_MAX_APP_DATA_SIZE);
+  if (buf == NULL) {
+    OC_ERR("oc_bridge: cannot allocate buffer to move stored data");
+    return;
+  }
+  char index_suffix[32];
+  snprintf(index_suffix, sizeof(index_suffix), "_%zu", device);
+  for (size_t i = 0; i < names_count; ++i) {
+    char from[OC_STORAGE_SVR_TAG_MAX];
+    char to[OC_STORAGE_SVR_TAG_MAX];
+    if (!bridge_storage_tag(names[i], index_suffix, from, sizeof(from)) ||
+        !bridge_storage_tag(names[i], suffix, to, sizeof(to)) ||
+        bridge_storage_has_data(to, buf, OC_MAX_APP_DATA_SIZE)) {
+      continue;
+    }
+    long size = oc_storage_read(from, buf, OC_MAX_APP_DATA_SIZE);
+    if (size <= 0) {
+      continue;
+    }
+    if (oc_storage_write(to, buf, (size_t)size) != size) {
+      OC_ERR("oc_bridge: cannot move stored data %s to %s", from, to);
+      continue;
+    }
+    oc_storage_write(from, (const uint8_t *)"", 0);
+  }
+  free(buf);
+}
+
+/* The bridge device stored its data with its index in a previous version, they
+ * are moved if the VOD mapping list was stored at the index. */
+static void
+bridge_storage_migrate_bridge_device(size_t bridge_device)
+{
+  uint8_t *buf = (uint8_t *)malloc(OC_MAX_APP_DATA_SIZE);
+  if (buf == NULL) {
+    return;
+  }
+  char index_suffix[32];
+  snprintf(index_suffix, sizeof(index_suffix), "_%zu", bridge_device);
+  char old_map[OC_STORAGE_SVR_TAG_MAX];
+  char new_map[OC_STORAGE_SVR_TAG_MAX];
+  bool migrate =
+    bridge_storage_tag(OC_VOD_MAP_STORE_NAME, index_suffix, old_map,
+                       sizeof(old_map)) &&
+    bridge_storage_tag(OC_VOD_MAP_STORE_NAME, "_b", new_map, sizeof(new_map)) &&
+    !bridge_storage_has_data(new_map, buf, OC_MAX_APP_DATA_SIZE) &&
+    bridge_storage_has_data(old_map, buf, OC_MAX_APP_DATA_SIZE);
+  free(buf);
+  if (!migrate) {
+    return;
+  }
+  OC_DBG("oc_bridge: moving stored data of the bridge device(%zu)",
+         bridge_device);
+  static const char *const bridge_stores[] = {
+    OC_BRIDGE_VODLIST_STORE_NAME,
+    OC_VOD_MAP_STORE_NAME,
+  };
+  bridge_storage_move(bridge_device, "_b", g_bridge_device_stores,
+                      OC_ARRAY_SIZE(g_bridge_device_stores));
+  bridge_storage_move(bridge_device, "_b", bridge_stores,
+                      OC_ARRAY_SIZE(bridge_stores));
+}
+
+static void
+bridge_storage_migrate_vod(oc_virtual_device_t *vod)
+{
+  OC_DBG("oc_bridge: moving stored data of VOD(%zu)", vod->index);
+  char suffix[32];
+  snprintf(suffix, sizeof(suffix), "_v%u", (unsigned)vod->sid);
+  bridge_storage_move(vod->index, suffix, g_bridge_device_stores,
+                      OC_ARRAY_SIZE(g_bridge_device_stores));
 }
 
 int
