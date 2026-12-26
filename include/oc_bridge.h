@@ -105,7 +105,8 @@ typedef struct oc_virtual_device_s
  *       The data of the stack stored by a previous version with the device
  *       indexes are moved when the bridge device is added (the data stored by
  *       the application with oc_storage_data_save are not moved). The bridge
- *       device is not added if its data cannot be moved.
+ *       device is not added if its data cannot be moved: the application
+ *       should not continue (the migration is repeated at the next start).
  */
 OC_API
 int oc_bridge_add_bridge_device(const char *name, const char *spec_version,
