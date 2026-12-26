@@ -554,6 +554,8 @@ oc_bridge_shutdown(void)
   g_bridge_device = 0;
 }
 
+static bool bridge_vod_clear_storage(size_t device_index);
+
 static size_t
 bridge_add_existing_virtual_device(size_t index)
 {
@@ -599,6 +601,14 @@ oc_bridge_add_virtual_device(const uint8_t *virtual_device_id,
   index = oc_vod_map_add_mapping_entry(virtual_device_id,
                                        virtual_device_id_size, econame);
   if (index == 0) {
+    return 0;
+  }
+  // a new VOD must not take over the stored data of another device that used
+  // the index before (e.g. a device removed from the configuration of the
+  // application)
+  if (new_mapping && !bridge_vod_clear_storage(index)) {
+    OC_ERR("oc_bridge: cannot clear the stored data at index(%zu)", index);
+    oc_vod_map_remove_mapping_entry(index);
     return 0;
   }
 
