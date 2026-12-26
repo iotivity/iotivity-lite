@@ -17,6 +17,7 @@
  ****************************************************************************/
 
 #include "oc_config.h"
+#include "util/oc_features.h"
 
 #ifdef OC_STORAGE
 
@@ -27,6 +28,10 @@
 #include "port/oc_log_internal.h"
 #include "port/oc_storage.h"
 #include "util/oc_macros_internal.h"
+
+#ifdef OC_HAS_FEATURE_BRIDGE
+#include "api/oc_vod_map_internal.h"
+#endif /* OC_HAS_FEATURE_BRIDGE */
 
 #include <stdio.h>
 
@@ -48,7 +53,15 @@ oc_storage_gen_svr_tag(const char *name, size_t device_index, char *svr_tag,
                              : svr_tag_size;
 
   char subscript[32] = { '\0' };
-  int ret = snprintf(subscript, sizeof(subscript), "_%zu", device_index);
+  int ret = 0;
+#ifdef OC_HAS_FEATURE_BRIDGE
+  // the stored data of the bridge device and the VODs are not bound to their
+  // indexes
+  ret = oc_vod_map_storage_suffix(device_index, subscript, sizeof(subscript));
+#endif /* OC_HAS_FEATURE_BRIDGE */
+  if (ret == 0) {
+    ret = snprintf(subscript, sizeof(subscript), "_%zu", device_index);
+  }
   if (ret < 0 || (size_t)ret >= sizeof(subscript)) {
     return -1;
   }

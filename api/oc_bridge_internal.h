@@ -43,22 +43,6 @@ extern "C" {
  */
 void oc_bridge_shutdown(void);
 
-/**
- * @brief Release the index reserved for a VOD before another device is added
- * at the index.
- *
- * A device that is not a VOD (e.g. after the configuration of the application
- * changed) must not take over the stored data (ownership, credentials, ACLs)
- * of the VOD. The stored data of the VOD at the index are cleared, the VOD is
- * removed from the list of VODs and its mapping is removed, the VOD gets a new
- * index when it is added again.
- *
- * @param device_index index of the device to be added
- * @return true the index can be used
- * @return false the stored data of the VOD cannot be cleared
- */
-bool oc_bridge_release_reserved_index(size_t device_index);
-
 #ifdef OC_TEST
 /**
  * @brief Invoke the handler of the ownership changes of the bridge.

@@ -16,7 +16,6 @@
  *
  ****************************************************************************/
 
-#include "api/oc_bridge_internal.h"
 #include "api/oc_core_res_internal.h"
 #include "api/oc_main_internal.h"
 #include "api/oc_message_internal.h"
@@ -80,12 +79,6 @@ oc_add_device(const char *uri, const char *rt, const char *name,
 int
 oc_add_device_v1(oc_add_new_device_t cfg)
 {
-#ifdef OC_HAS_FEATURE_BRIDGE
-  // the device must not take over the stored data of a VOD
-  if (!oc_bridge_release_reserved_index(oc_core_get_num_devices())) {
-    return -1;
-  }
-#endif /* OC_HAS_FEATURE_BRIDGE */
   return oc_core_add_new_device(cfg) == NULL ? -1 : 0;
 }
 

@@ -438,7 +438,10 @@ bridge_owned_changed(const oc_uuid_t *device_uuid, size_t device_index,
     bridge_schedule_update_connectivity();
     return;
   }
-  if (oc_vod_map_get_mapping_entry(device_index) == NULL) {
+  const oc_virtual_device_t *vod_map =
+    oc_vod_map_get_mapping_entry(device_index);
+  if (vod_map == NULL || !vod_map->is_vod_added) {
+    // not a VOD (e.g. another device at the index of a VOD that is not added)
     return;
   }
   OC_DBG("oc_bridge: VOD(%zu) %s", device_index, owned ? "owned" : "unowned");
@@ -519,12 +522,14 @@ oc_bridge_add_bridge_device(const char *name, const char *spec_version,
   g_vodlist_res = res;
   g_bridge_device = bridge_device;
 
+  // the VOD map identifies the bridge device for the storage tags, so it is
+  // loaded first
+  oc_vod_map_init(bridge_device);
   vods_free();
   if (oc_storage_data_load(OC_BRIDGE_VODLIST_STORE_NAME, bridge_device,
                            vods_decode, NULL) <= 0) {
     OC_DBG("oc_bridge: no stored list of VODs");
   }
-  oc_vod_map_init(bridge_device);
   return 0;
 
 error:
@@ -548,7 +553,7 @@ oc_bridge_shutdown(void)
   g_reset_unowned_vods = false;
 #endif /* OC_SECURITY */
   vods_free();
-  oc_vod_map_free();
+  oc_vod_map_shutdown();
   // the resource is deleted with the other application resources
   g_vodlist_res = NULL;
   g_bridge_device = 0;
@@ -589,9 +594,12 @@ oc_bridge_add_virtual_device(const uint8_t *virtual_device_id,
       return bridge_add_existing_virtual_device(index);
     }
     // the stored index is used by another device (e.g. the configuration of
-    // the application changed), assign a new index
+    // the application changed), assign a new index; the stored data of the VOD
+    // are bound to its storage id, so the VOD keeps them
     OC_ERR("oc_bridge: index(%zu) of the VOD is used by another device", index);
-    oc_vod_map_remove_mapping_entry(index);
+    if (oc_vod_map_reassign_index(index) == 0) {
+      return 0;
+    }
   }
 
   // a stored mapping (e.g. after a restart) is kept if the device cannot be
@@ -603,11 +611,15 @@ oc_bridge_add_virtual_device(const uint8_t *virtual_device_id,
   if (index == 0) {
     return 0;
   }
-  // a new VOD must not take over the stored data of another device that used
-  // the index before (e.g. a device removed from the configuration of the
-  // application)
+  oc_virtual_device_t *vod = oc_vod_map_get_mapping_entry(index);
+  // from now on the stored data of the device are the stored data of the VOD
+  // (bound to its storage id)
+  vod->is_vod_added = true;
+  // storage ids are not reused, but the stored data of a new VOD are cleared in
+  // case the storage of the mapping list was lost
   if (new_mapping && !bridge_vod_clear_storage(index)) {
-    OC_ERR("oc_bridge: cannot clear the stored data at index(%zu)", index);
+    OC_ERR("oc_bridge: cannot clear the stored data of VOD(%zu)", index);
+    vod->is_vod_added = false;
     oc_vod_map_remove_mapping_entry(index);
     return 0;
   }
@@ -617,6 +629,7 @@ oc_bridge_add_virtual_device(const uint8_t *virtual_device_id,
   const oc_device_info_t *device = oc_core_add_new_device_at_index(cfg, index);
   if (device == NULL) {
     OC_ERR("oc_bridge: cannot add VOD(%zu)", index);
+    vod->is_vod_added = false;
     if (new_mapping) {
       oc_vod_map_remove_mapping_entry(index);
     }
@@ -624,8 +637,6 @@ oc_bridge_add_virtual_device(const uint8_t *virtual_device_id,
   }
   oc_device_bind_resource_type(index, OC_BRIDGE_VIRTUAL_DEVICE_RT);
 
-  oc_virtual_device_t *vod = oc_vod_map_get_mapping_entry(index);
-  vod->is_vod_added = true;
   vod->is_vod_online = true;
   vod->is_vod_connected = false;
 #ifndef OC_SECURITY
@@ -702,49 +713,6 @@ bridge_vod_clear_storage(size_t device_index)
     }
   }
   return ok;
-}
-
-#ifdef OC_SECURITY
-static int
-bridge_decode_doxm_di(const oc_rep_t *rep, size_t device, void *data)
-{
-  (void)device;
-  char *di_str = NULL;
-  size_t di_len = 0;
-  if (!oc_rep_get_string(rep, "deviceuuid", &di_str, &di_len) ||
-      oc_str_to_uuid_v1(di_str, di_len, (oc_uuid_t *)data) < 0) {
-    return -1;
-  }
-  return 0;
-}
-#endif /* OC_SECURITY */
-
-bool
-oc_bridge_release_reserved_index(size_t device_index)
-{
-  if (!bridge_is_initialized() || device_index == g_bridge_device ||
-      oc_vod_map_get_mapping_entry(device_index) == NULL) {
-    return true;
-  }
-  OC_ERR("oc_bridge: index(%zu) of a VOD is assigned to another device, the "
-         "data of the VOD are removed",
-         device_index);
-#ifdef OC_SECURITY
-  oc_uuid_t di;
-  memset(&di, 0, sizeof(di));
-  bool has_di =
-    oc_storage_data_load("doxm", device_index, bridge_decode_doxm_di, &di) > 0;
-#endif /* OC_SECURITY */
-  if (!bridge_vod_clear_storage(device_index) ||
-      !oc_vod_map_remove_mapping_entry(device_index)) {
-    return false;
-  }
-#ifdef OC_SECURITY
-  if (has_di) {
-    vods_remove_vod(&di);
-  }
-#endif /* OC_SECURITY */
-  return true;
 }
 
 int
