@@ -229,7 +229,6 @@ vod_map_decode_entry(const oc_rep_t *rep)
   int64_t index = 0;
   if (!oc_rep_get_int(rep, "index", &index) || index <= 0 ||
       (uint64_t)index >= (uint64_t)UINT32_MAX ||
-      (size_t)index == g_bridge_device ||
       vod_map_index_is_used((size_t)index)) {
     OC_ERR("oc_vod_map: decode 'index' failed");
     return false;
@@ -242,6 +241,17 @@ vod_map_decode_entry(const oc_rep_t *rep)
        vod_map_sid_is_used((uint32_t)sid))) {
     OC_ERR("oc_vod_map: decode 'sid' failed");
     return false;
+  }
+  if ((size_t)index == g_bridge_device) {
+    if (sid == 0) {
+      // the data at the index are the data of the bridge device now
+      OC_ERR("oc_vod_map: decode 'index' failed");
+      return false;
+    }
+    // the bridge device moved to the index of the VOD, the VOD keeps its
+    // stored data (bound to the storage id) and gets a new index after the
+    // list is loaded
+    index = 0;
   }
   oc_virtual_device_t *vod =
     vod_map_new_entry((const uint8_t *)vod_id, vod_id_size, econame,
@@ -283,6 +293,31 @@ vod_map_decode(const oc_rep_t *rep, size_t device, void *data)
   return 0;
 }
 
+static size_t vod_map_find_free_index(void);
+
+/* Assign new indexes to the entries without an index (stored with the index
+ * of the bridge device). */
+static void
+vod_map_assign_missing_indexes(void)
+{
+  bool changed = false;
+  oc_virtual_device_t *v;
+  while ((v = oc_vod_map_get_mapping_entry(0)) != NULL) {
+    oc_list_remove(g_vod_mapping_list, v);
+    v->index = vod_map_find_free_index();
+    vod_map_insert_entry(v);
+    OC_DBG("oc_vod_map: VOD at the index of the bridge device moved to "
+           "index(%zu)",
+           v->index);
+    changed = true;
+  }
+  // if the list is not stored, the indexes are assigned again at the next
+  // start, the VODs keep their storage ids
+  if (changed) {
+    vod_map_dump();
+  }
+}
+
 void
 oc_vod_map_init(size_t bridge_device)
 {
@@ -294,6 +329,7 @@ oc_vod_map_init(size_t bridge_device)
                            NULL) <= 0) {
     OC_DBG("oc_vod_map: no stored VOD mapping list");
   }
+  vod_map_assign_missing_indexes();
 }
 
 void
@@ -346,10 +382,16 @@ vod_map_find_free_index(void)
       return index;
     }
   }
-  while (vod_map_index_is_used(index)) {
+  while (vod_map_index_is_used(index) || vod_map_index_is_retired(index)) {
     ++index;
   }
   return index;
+}
+
+uint32_t
+oc_vod_map_next_storage_id(void)
+{
+  return g_next_sid != UINT32_MAX ? g_next_sid : 0;
 }
 
 size_t
@@ -431,6 +473,12 @@ oc_vod_map_reassign_index(size_t device_index)
   if (v == NULL) {
     return 0;
   }
+  if (v->sid == 0 || v->erase_index_data) {
+    // the stored data of the VOD are still bound to the index
+    OC_ERR("oc_vod_map: stored data of VOD(%zu) are not migrated",
+           device_index);
+    return 0;
+  }
   oc_list_remove(g_vod_mapping_list, v);
   size_t new_index = vod_map_find_free_index();
   v->index = new_index;
@@ -489,10 +537,11 @@ vod_map_migrate_rollback(oc_vod_map_migrate_fn_t migrate, uint32_t first_sid)
 
 /* Erase the data at the indexes of the migrated entries (also of the entries
  * migrated by an interrupted start). */
-static void
+static bool
 vod_map_migrate_commit(oc_vod_map_migrate_fn_t migrate)
 {
   bool changed = false;
+  bool ok = true;
   for (oc_virtual_device_t *v =
          (oc_virtual_device_t *)oc_list_head(g_vod_mapping_list);
        v != NULL; v = v->next) {
@@ -501,15 +550,17 @@ vod_map_migrate_commit(oc_vod_map_migrate_fn_t migrate)
     }
     if (migrate != NULL && !migrate(v, OC_VOD_MAP_MIGRATE_COMMIT)) {
       OC_ERR("oc_vod_map: cannot erase the stored data of VOD(%zu)", v->index);
+      ok = false;
       continue;
     }
     v->erase_index_data = false;
     changed = true;
   }
   // the data are erased again at the next start if the list is not stored
-  if (changed) {
-    vod_map_dump();
+  if (changed && !vod_map_dump()) {
+    ok = false;
   }
+  return ok;
 }
 
 bool
@@ -549,8 +600,7 @@ oc_vod_map_migrate_legacy_entries(oc_vod_map_migrate_fn_t migrate)
     g_next_sid = first_sid;
     return false;
   }
-  vod_map_migrate_commit(migrate);
-  return ok;
+  return vod_map_migrate_commit(migrate) && ok;
 }
 
 #endif /* OC_HAS_FEATURE_BRIDGE */

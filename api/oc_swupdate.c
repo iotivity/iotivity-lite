@@ -441,15 +441,6 @@ oc_swupdate_deinit_device(size_t device_index)
   memset(&g_sw[device_index], 0, sizeof(oc_swupdate_t));
 }
 
-bool
-oc_swupdate_is_in_progress(size_t device_index)
-{
-  assert(device_index < oc_core_get_num_devices());
-  const oc_swupdate_t *s = &g_sw[device_index];
-  return s->swupdateaction != OC_SWUPDATE_IDLE ||
-         s->swupdatestate != OC_SWUPDATE_STATE_IDLE;
-}
-
 #endif /* OC_HAS_FEATURE_DEVICE_ADD */
 
 const char *

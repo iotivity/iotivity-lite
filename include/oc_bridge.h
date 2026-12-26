@@ -104,9 +104,12 @@ typedef struct oc_virtual_device_s
  *       data of other devices when the indexes change between restarts.
  *       The data of the stack stored by a previous version with the device
  *       indexes are moved when the bridge device is added (the data stored by
- *       the application with oc_storage_data_save are not moved). The bridge
- *       device is not added if its data cannot be moved: the application
- *       should not continue (the migration is repeated at the next start).
+ *       the application with oc_storage_data_save are not moved). The data at
+ *       the index of the bridge device are moved only if the VOD mapping list
+ *       of a previous version is stored there (otherwise they can belong to
+ *       another device). The function fails if the data of the bridge device
+ *       or of the VODs cannot be moved: the application should not continue
+ *       (the migration is repeated at the next start).
  */
 OC_API
 int oc_bridge_add_bridge_device(const char *name, const char *spec_version,
@@ -223,6 +226,12 @@ int oc_bridge_remove_virtual_device(size_t device_index);
  * its VOD mapping entry. If the virtual device is added again the onboarding
  * and device permissions will need to be setup as if the device were a new
  * device.
+ *
+ * The index of the deleted virtual device is not assigned to a new virtual
+ * device until the stack is restarted, so work of the application for the
+ * deleted device (e.g. a software update notification) cannot reach another
+ * device. Work held outside of the process must be finished or cancelled
+ * before a restart.
  *
  * @param device_index index of the virtual device
  *

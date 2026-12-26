@@ -423,9 +423,10 @@ TEST_F(TestBridge, DeleteVirtualDevice)
   EXPECT_EQ(nullptr, oc_bridge_get_vod_mapping_info(index));
   EXPECT_EQ(0, GetVODIndex(kVOD1));
 
-  // the index is reused by a new VOD, which is a new unowned device
+  // the index is not assigned to a new VOD until a restart
   size_t index2 = AddVOD(kVOD2);
-  EXPECT_EQ(index, index2);
+  EXPECT_NE(0, index2);
+  EXPECT_NE(index, index2);
   EXPECT_FALSE(oc_is_owned_device(index2));
   EXPECT_EQ(0, CountVods());
 }
@@ -658,7 +659,7 @@ TEST_F(TestBridge, Restart_LegacyStorageInterrupted)
   EXPECT_GE(0, storedSize("doxm" + bridge));
 }
 
-TEST_F(TestBridge, Restart_LegacyStorageWithoutVODs)
+TEST_F(TestBridge, Restart_IndexDataWithoutVODMap)
 {
   SetOwned(kBridgeDeviceID, true);
   oc_sec_dump_doxm(kBridgeDeviceID);
@@ -666,7 +667,9 @@ TEST_F(TestBridge, Restart_LegacyStorageWithoutVODs)
   oc_uuid_t bridge_di = oc_sec_get_doxm(kBridgeDeviceID)->deviceuuid;
 
   oc::TestDevice::StopServer();
-  // a bridge without VODs stored by a previous version: no VOD mapping list
+  // data at the index of the bridge device without a VOD mapping list (e.g. of
+  // a device stored before the bridging was enabled) are not taken by the
+  // bridge device
   const std::string bridge = "_" + std::to_string(kBridgeDeviceID);
   std::filesystem::remove(oc::TestStorage.Path() + "/" + OC_VOD_MAP_STORE_NAME +
                           "_b");
@@ -674,11 +677,37 @@ TEST_F(TestBridge, Restart_LegacyStorageWithoutVODs)
 
   StartBridge();
 
-  EXPECT_TRUE(oc_is_owned_device(kBridgeDeviceID));
-  EXPECT_TRUE(
+  EXPECT_FALSE(oc_is_owned_device(kBridgeDeviceID));
+  EXPECT_FALSE(
     oc_uuid_is_equal(bridge_di, oc_core_get_device_info(kBridgeDeviceID)->di));
-  EXPECT_GE(0, storedSize("doxm" + bridge));
-  EXPECT_GE(0, storedSize(std::string(OCF_SEC_PSTAT_STORE_NAME) + bridge));
+  EXPECT_LT(0, storedSize("doxm" + bridge));
+  EXPECT_LT(0, storedSize(std::string(OCF_SEC_PSTAT_STORE_NAME) + bridge));
+}
+
+TEST_F(TestBridge, AddVirtualDevice_LostVODMap)
+{
+  size_t index = AddVOD(kVOD1);
+  ASSERT_NE(0, index);
+  SetOwned(index, true);
+  oc_sec_dump_doxm(index);
+
+  // the stored VOD mapping list is lost, the storage ids start again
+  oc::TestDevice::StopServer();
+  std::filesystem::remove(oc::TestStorage.Path() + "/" + OC_VOD_MAP_STORE_NAME +
+                          "_b");
+  StartBridge();
+
+  // a new VOD does not take over the stored data of the storage id
+  size_t index2 = AddVOD(kVOD2);
+  ASSERT_NE(0, index2);
+  EXPECT_FALSE(oc_is_owned_device(index2));
+
+  // and the cleared data are not loaded after a restart
+  oc::TestDevice::StopServer();
+  StartBridge();
+  index2 = AddVOD(kVOD2);
+  ASSERT_NE(0, index2);
+  EXPECT_FALSE(oc_is_owned_device(index2));
 }
 #endif /* OC_STORAGE */
 
