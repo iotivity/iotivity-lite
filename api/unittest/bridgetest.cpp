@@ -418,7 +418,9 @@ TEST_F(TestBridge, DeleteVirtualDevice_SoftwareUpdateInProgress)
 
   ASSERT_EQ(0, oc_bridge_delete_virtual_device(index));
   // a late notification for the deleted VOD is ignored
-  oc_swupdate_notify_done(index, OC_SWUPDATE_RESULT_SUCCESS);
+  oc_swupdate_notify_new_version_available(index, "2.0",
+                                           OC_SWUPDATE_RESULT_CONN_FAIL);
+  EXPECT_EQ(OC_SWUPDATE_STATE_IDLE, oc_swupdate_get(index)->swupdatestate);
   EXPECT_TRUE(oc_core_device_is_removed(index));
 
   // the index is not reused by a new VOD until a restart
@@ -462,6 +464,33 @@ TEST_F(TestBridge, Restart_DeviceAtIndexOfVOD)
   ASSERT_NE(0, index2);
   EXPECT_NE(index, index2);
   EXPECT_FALSE(oc_is_owned_device(index2));
+}
+
+TEST_F(TestBridge, AddVirtualDevice_StaleDataAtIndex)
+{
+  oc::TestDevice::StopServer();
+  // an owned device follows the bridge
+  oc::TestDevice::SetAddDevices([] {
+    if (AddBridge() != 0) {
+      return -1;
+    }
+    return oc_add_device("/oic/d", "oic.d.light", "Light", "ocf.2.2.7",
+                         "ocf.res.1.3.0", nullptr, nullptr);
+  });
+  ASSERT_TRUE(oc::TestDevice::StartServer());
+  oc::TestDevice::SetAddDevices(AddBridge);
+  size_t light = kBridgeDeviceID + 1;
+  oc_sec_get_doxm(light)->owned = true;
+  oc_sec_dump_doxm(light);
+
+  // the device is removed from the configuration
+  oc::TestDevice::StopServer();
+  StartBridge();
+
+  // a new VOD at the index of the device does not take over its data
+  size_t index = AddVOD(kVOD1);
+  ASSERT_EQ(light, index);
+  EXPECT_FALSE(oc_is_owned_device(index));
 }
 
 TEST_F(TestBridge, Restart)

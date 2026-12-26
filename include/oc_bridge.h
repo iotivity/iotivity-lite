@@ -92,6 +92,13 @@ typedef struct oc_virtual_device_s
  * @return
  *   `0` on success
  *   `-1` on failure
+ *
+ * @note The stored data of the devices (including the virtual devices) are
+ *       bound to their indexes. The devices added before the bridge device
+ *       must stay the same between restarts, so the bridge device keeps its
+ *       index. A device added after the bridge device at the index of a
+ *       virtual device does not take over the stored data of the virtual
+ *       device: they are removed and the virtual device gets a new index.
  */
 OC_API
 int oc_bridge_add_bridge_device(const char *name, const char *spec_version,
