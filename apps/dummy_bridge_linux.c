@@ -23,15 +23,18 @@
 #if defined(_WIN32)
 #include <windows.h>
 #elif defined(__linux__)
-#include <errno.h>
 #include <pthread.h>
 #include <sys/select.h>
 #include <unistd.h>
 #else
 #error "Unsupported OS"
 #endif
+#include <ctype.h>
+#include <errno.h>
+#include <limits.h>
 #include <signal.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <sys/types.h>
 #include <sys/stat.h>
 
@@ -61,6 +64,11 @@ static pthread_cond_t cv;
 #endif
 
 static OC_ATOMIC_INT8_T quit = 0;
+#if defined(__linux__)
+/* Set (under mutex) when the event loop is signaled, so a signal that comes
+ * before the event loop waits is not lost. */
+static bool g_wake_pending = false;
+#endif /* __linux__ */
 
 /*
  * There are two ways that GET/POST/PUT calls can get the information about a
@@ -244,6 +252,7 @@ signal_event_loop(void)
   WakeConditionVariable(&cv);
 #elif defined(__linux__)
   app_mutex_lock(mutex);
+  g_wake_pending = true;
   pthread_cond_signal(&cv);
   app_mutex_unlock(mutex);
 #endif
@@ -530,13 +539,18 @@ ocf_event_thread(void *data)
   (void)data;
   oc_clock_time_t next_event_mt;
   while (OC_ATOMIC_LOAD8(quit) != 1) {
+    // a signal from now on is processed by the next poll
+    app_mutex_lock(mutex);
+    g_wake_pending = false;
+    app_mutex_unlock(mutex);
+
     app_mutex_lock(app_sync_lock);
     next_event_mt = oc_main_poll_v1();
     app_mutex_unlock(app_sync_lock);
 
     app_mutex_lock(mutex);
-    if (OC_ATOMIC_LOAD8(quit) == 1) {
-      // quit was requested before the lock was acquired, don't wait
+    if (OC_ATOMIC_LOAD8(quit) == 1 || g_wake_pending) {
+      // signaled before the lock was acquired, don't wait
     } else if (next_event_mt == 0) {
       pthread_cond_wait(&cv, &mutex);
     } else {
@@ -665,35 +679,71 @@ display_summary(void)
 }
 
 /*
+ * Read a line from stdin. Returns false on EOF, on error or when SIGINT was
+ * received. On Linux a byte is read only when stdin is readable, so the read
+ * does not block with SIGINT blocked.
+ */
+static bool
+read_line(char *buf, size_t size)
+{
+  size_t len = 0;
+  for (;;) {
+    char ch;
+#if defined(__linux__)
+    if (!wait_for_input()) {
+      return false;
+    }
+    ssize_t ret = read(STDIN_FILENO, &ch, 1);
+    if (ret < 0 && errno == EINTR) {
+      continue;
+    }
+    if (ret <= 0) {
+      return false;
+    }
+#else  /* !__linux__ */
+    int c = getchar();
+    if (c == EOF) {
+      return false;
+    }
+    ch = (char)c;
+#endif /* __linux__ */
+    if (ch == '\n') {
+      buf[len] = '\0';
+      return true;
+    }
+    if (len + 1 < size) {
+      buf[len++] = ch;
+    }
+  }
+}
+
+/*
  * Read a menu option from stdin. Returns false if no valid option was read. On
  * EOF the application shutdown is requested.
  */
 static bool
 read_option(int *option)
 {
-#if defined(__linux__)
-  if (!wait_for_input()) {
+  char line[32];
+  if (!read_line(line, sizeof(line))) {
     request_quit();
     return false;
   }
-#endif /* __linux__ */
-  int ret = scanf("%d", option);
-  if (ret == 1) {
-    return true;
+  char *end = NULL;
+  errno = 0;
+  long value = strtol(line, &end, 10);
+  // no digits
+  bool valid =
+    end != line && errno == 0 && value >= INT_MIN && value <= INT_MAX;
+  while (isspace((unsigned char)*end)) {
+    ++end;
   }
-  if (ret == EOF) {
-    request_quit();
+  if (!valid || *end != '\0') {
+    OC_PRINTF("ERROR Invalid input\n");
     return false;
   }
-  OC_PRINTF("ERROR Invalid input\n");
-  int ch;
-  while ((ch = getchar()) != EOF && ch != '\n') {
-    // drain the rest of the line
-  }
-  if (ch == EOF) {
-    request_quit();
-  }
-  return false;
+  *option = (int)value;
+  return true;
 }
 
 #ifdef OC_SECURITY
