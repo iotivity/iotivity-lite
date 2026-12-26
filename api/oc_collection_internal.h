@@ -79,6 +79,26 @@ oc_collection_t *oc_collection_get_all(void);
 /** @brief Free all collections from the global list */
 void oc_collections_free_all(void);
 
+#ifdef OC_HAS_FEATURE_DEVICE_ADD
+/** @brief Free the collections of the device, without notifications */
+void oc_collections_free_per_device(size_t device);
+#endif /* OC_HAS_FEATURE_DEVICE_ADD */
+
+/**
+ * @brief Remove the links to the target resource from all collections of all
+ * devices. Links are matched by the resource pointer.
+ *
+ * @param target the resource that is going to be freed
+ * @param notify_same_device notify the collections of the target's device;
+ * collections of other devices are always notified
+ * @param discoveryBatchDispatch dispatch the discovery batch notifications
+ * @return true if a notification about a removed link was scheduled
+ */
+bool oc_collections_remove_links_to_resource(const oc_resource_t *target,
+                                             bool notify_same_device,
+                                             bool discoveryBatchDispatch)
+  OC_NONNULL();
+
 /** @brief Iterate the global list of colletions and return the next collection
  * linked with the given resource */
 oc_collection_t *oc_get_next_collection_with_link(const oc_resource_t *resource,

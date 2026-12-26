@@ -744,6 +744,91 @@ TEST_F(TestCollectionsWithServer, CheckIfCollection)
   EXPECT_EQ(num_collections, CountCollections());
 }
 
+TEST_F(TestCollectionsWithServer, DeleteRemovesIncomingLinks)
+{
+  auto col1 = oc::NewCollection("col1", "/col1", kDeviceID);
+  ASSERT_NE(nullptr, col1);
+  ASSERT_TRUE(oc_collection_add(col1.get()));
+  oc_resource_t *col2 = oc_new_collection("col2", "/col2", 0, kDeviceID);
+  ASSERT_NE(nullptr, col2);
+  ASSERT_TRUE(oc_collection_add(reinterpret_cast<oc_collection_t *>(col2)));
+  oc_resource_set_periodic_observable(col2, 1);
+
+  oc_link_t *link = oc_new_link(col2);
+  ASSERT_NE(nullptr, link);
+  oc_collection_add_link(&col1->res, link);
+  ASSERT_EQ(1, CountLinksInCollection(col1.get()));
+  size_t count = oc_periodic_observe_callback_count();
+  ASSERT_TRUE(oc_periodic_observe_callback_add(col2));
+
+  // no link or periodic callback can keep a pointer to the deleted collection
+  oc_delete_collection(col2);
+  EXPECT_EQ(0, CountLinksInCollection(col1.get()));
+  EXPECT_EQ(count, oc_periodic_observe_callback_count());
+}
+
+TEST_F(TestCollectionsWithServer, DeleteResourceRemovesLinksOfAllDevices)
+{
+  constexpr size_t kOtherDeviceID = kDeviceID + 1;
+  auto col1 = oc::NewCollection("col1", "/col1", kDeviceID);
+  ASSERT_NE(nullptr, col1);
+  ASSERT_TRUE(oc_collection_add(col1.get()));
+
+  // two resources with the same URI on different devices
+  oc_resource_t *res1 = oc_new_resource("light", "/light", 1, kDeviceID);
+  ASSERT_NE(nullptr, res1);
+  oc_resource_bind_resource_type(res1, "oic.r.light");
+  oc_resource_t *res2 = oc_new_resource("light", "/light", 1, kDeviceID);
+  ASSERT_NE(nullptr, res2);
+  oc_resource_bind_resource_type(res2, "oic.r.light");
+  // only the device index is checked, no such device is needed
+  res2->device = kOtherDeviceID;
+
+  oc_link_t *link1 = oc_new_link(res1);
+  ASSERT_NE(nullptr, link1);
+  oc_collection_add_link(&col1->res, link1);
+  oc_link_t *link2 = oc_new_link(res2);
+  ASSERT_NE(nullptr, link2);
+  oc_collection_add_link(&col1->res, link2);
+  ASSERT_EQ(2, CountLinksInCollection(col1.get()));
+
+  // only the link to the deleted resource is removed
+  ASSERT_TRUE(oc_delete_resource(res2));
+  ASSERT_EQ(1, CountLinksInCollection(col1.get()));
+  EXPECT_EQ(res1,
+            static_cast<oc_link_t *>(oc_list_head(col1->links))->resource);
+
+  ASSERT_TRUE(oc_delete_resource(res1));
+  EXPECT_EQ(0, CountLinksInCollection(col1.get()));
+}
+
+#ifdef OC_HAS_FEATURE_DEVICE_ADD
+
+TEST_F(TestCollectionsWithServer, FreePerDeviceRemovesLinksFromOtherDevices)
+{
+  constexpr size_t kOtherDeviceID = kDeviceID + 1;
+  auto col1 = oc::NewCollection("col1", "/col1", kDeviceID);
+  ASSERT_NE(nullptr, col1);
+  ASSERT_TRUE(oc_collection_add(col1.get()));
+  oc_resource_t *col2 = oc_new_collection("col2", "/col2", 0, kDeviceID);
+  ASSERT_NE(nullptr, col2);
+  ASSERT_TRUE(oc_collection_add(reinterpret_cast<oc_collection_t *>(col2)));
+  // only the device index is checked, no such device is needed
+  col2->device = kOtherDeviceID;
+
+  oc_link_t *link = oc_new_link(col2);
+  ASSERT_NE(nullptr, link);
+  oc_collection_add_link(&col1->res, link);
+  ASSERT_EQ(1, CountLinksInCollection(col1.get()));
+
+  size_t num_collections = CountCollections();
+  oc_collections_free_per_device(kOtherDeviceID);
+  EXPECT_EQ(num_collections - 1, CountCollections());
+  EXPECT_EQ(0, CountLinksInCollection(col1.get()));
+}
+
+#endif /* OC_HAS_FEATURE_DEVICE_ADD */
+
 TEST_F(TestCollectionsWithServer, GetByURI)
 {
   EXPECT_EQ(nullptr, oc_get_collection_by_uri("", 0, kDeviceID));

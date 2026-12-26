@@ -21,6 +21,7 @@
 #if defined(OC_COLLECTIONS) && defined(OC_SERVER)
 #include "api/oc_collection_internal.h"
 #include "api/oc_endpoint_internal.h"
+#include "api/oc_event_callback_internal.h"
 #include "api/oc_helpers_internal.h"
 #include "api/oc_link_internal.h"
 #include "api/oc_resource_internal.h"
@@ -132,6 +133,7 @@ collection_free(oc_collection_t *collection, bool notify)
   oc_remove_delayed_callback(collection, collection_notify_batch_async);
   oc_remove_delayed_callback(collection, collection_notify_baseline_async);
   oc_remove_delayed_callback(collection, collection_notify_links_list_async);
+  oc_periodic_observe_callback_remove(&collection->res);
 
   oc_ri_free_resource_properties(&collection->res);
   collection_free_resource_types(collection->supported_rts);
@@ -140,14 +142,84 @@ collection_free(oc_collection_t *collection, bool notify)
   oc_memb_free(&g_collections_s, collection);
 }
 
+static bool
+collection_remove_links_to_resource(oc_collection_t *col,
+                                    const oc_resource_t *target, bool notify,
+                                    bool discoveryBatchDispatch)
+{
+  bool notified = false;
+  oc_link_t *link = (oc_link_t *)oc_list_head(col->links);
+  while (link != NULL) {
+    oc_link_t *next = link->next;
+    if (link->resource == target) {
+      if (oc_collection_remove_link_and_notify(&col->res, link, notify,
+                                               discoveryBatchDispatch)) {
+        notified = true;
+      }
+      oc_delete_link(link);
+    }
+    link = next;
+  }
+  return notified;
+}
+
+bool
+oc_collections_remove_links_to_resource(const oc_resource_t *target,
+                                        bool notify_same_device,
+                                        bool discoveryBatchDispatch)
+{
+  bool notified = false;
+  oc_collection_t *col = (oc_collection_t *)oc_list_head(g_collections);
+  for (; col != NULL; col = (oc_collection_t *)col->res.next) {
+    if (&col->res == target) {
+      continue;
+    }
+    bool notify = notify_same_device || col->res.device != target->device;
+    if (collection_remove_links_to_resource(col, target, notify,
+                                            discoveryBatchDispatch)) {
+      notified = true;
+    }
+  }
+  return notified;
+}
+
 void
 oc_collection_free(oc_collection_t *collection)
 {
   if (collection == NULL) {
     return;
   }
+  oc_collections_remove_links_to_resource(&collection->res,
+                                          /*notify_same_device*/ true,
+                                          /*discoveryBatchDispatch*/ true);
   collection_free(collection, true);
 }
+
+#ifdef OC_HAS_FEATURE_DEVICE_ADD
+
+void
+oc_collections_free_per_device(size_t device)
+{
+  oc_collection_t *collection = (oc_collection_t *)oc_list_head(g_collections);
+  while (collection != NULL) {
+    oc_collection_t *next = (oc_collection_t *)collection->res.next;
+    if (collection->res.device == device) {
+      oc_notify_clear(&collection->res);
+      if (collection->res.num_observers > 0) {
+        coap_remove_observers_by_resource(&collection->res);
+      }
+      // collections of the removed device are freed too, notify only the
+      // collections of other devices
+      oc_collections_remove_links_to_resource(&collection->res,
+                                              /*notify_same_device*/ false,
+                                              /*discoveryBatchDispatch*/ true);
+      collection_free(collection, false);
+    }
+    collection = next;
+  }
+}
+
+#endif /* OC_HAS_FEATURE_DEVICE_ADD */
 
 void
 oc_collections_free_all(void)

@@ -1,0 +1,556 @@
+/******************************************************************
+ *
+ * Copyright 2020 Intel Corporation
+ * Copyright 2023 ETRI Joo-Chul Kevin Lee (rune@etri.re.kr)
+ * Copyright (c) 2026 plgd.dev s.r.o.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ ******************************************************************/
+
+#include "util/oc_features.h"
+
+#ifdef OC_HAS_FEATURE_BRIDGE
+
+#include "api/oc_core_res_internal.h"
+#include "api/oc_storage_internal.h"
+#include "api/oc_vod_map_internal.h"
+#include "oc_bridge.h"
+#include "oc_core_res.h"
+#include "oc_rep.h"
+#include "port/oc_log_internal.h"
+#include "util/oc_list.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+OC_LIST(g_vod_mapping_list);
+static size_t g_bridge_device = 0;
+static bool g_bridge_device_set = false;
+/* The next storage id of a VOD; storage ids are never reused, so a new VOD
+ * cannot load the stored data of a deleted VOD. */
+static uint32_t g_next_sid = 1;
+
+/* Indexes that are not assigned to a new VOD until the stack is restarted. */
+typedef struct vod_map_retired_t
+{
+  struct vod_map_retired_t *next;
+  size_t index;
+} vod_map_retired_t;
+
+OC_LIST(g_vod_map_retired);
+
+static bool
+vod_map_index_is_retired(size_t index)
+{
+  for (const vod_map_retired_t *r =
+         (vod_map_retired_t *)oc_list_head(g_vod_map_retired);
+       r != NULL; r = r->next) {
+    if (r->index == index) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool
+oc_vod_map_retire_index(size_t index)
+{
+  if (vod_map_index_is_retired(index)) {
+    return true;
+  }
+  vod_map_retired_t *r = (vod_map_retired_t *)calloc(1, sizeof(*r));
+  if (r == NULL) {
+    OC_ERR("oc_vod_map: cannot allocate retired index");
+    return false;
+  }
+  r->index = index;
+  oc_list_add(g_vod_map_retired, r);
+  return true;
+}
+
+static void
+vod_map_retired_free(void)
+{
+  vod_map_retired_t *r = (vod_map_retired_t *)oc_list_pop(g_vod_map_retired);
+  while (r != NULL) {
+    free(r);
+    r = (vod_map_retired_t *)oc_list_pop(g_vod_map_retired);
+  }
+}
+
+static void
+vod_map_free_entry(oc_virtual_device_t *vod)
+{
+  free(vod->v_id);
+  oc_free_string(&vod->econame);
+  free(vod);
+}
+
+static oc_virtual_device_t *
+vod_map_new_entry(const uint8_t *vod_id, size_t vod_id_size,
+                  const char *econame, size_t econame_len, size_t index,
+                  uint32_t sid)
+{
+  oc_virtual_device_t *vod =
+    (oc_virtual_device_t *)calloc(1, sizeof(oc_virtual_device_t));
+  if (vod == NULL) {
+    OC_ERR("oc_vod_map: cannot allocate entry");
+    return NULL;
+  }
+  vod->v_id = (uint8_t *)malloc(vod_id_size);
+  if (vod->v_id == NULL) {
+    OC_ERR("oc_vod_map: cannot allocate entry");
+    free(vod);
+    return NULL;
+  }
+  memcpy(vod->v_id, vod_id, vod_id_size);
+  vod->v_id_size = vod_id_size;
+  oc_new_string(&vod->econame, econame, econame_len);
+  vod->index = index;
+  vod->sid = sid;
+  return vod;
+}
+
+/* Insert the entry so that the list is sorted by the index. */
+static void
+vod_map_insert_entry(oc_virtual_device_t *vod)
+{
+  oc_virtual_device_t *prev = NULL;
+  oc_virtual_device_t *v =
+    (oc_virtual_device_t *)oc_list_head(g_vod_mapping_list);
+  while (v != NULL && v->index < vod->index) {
+    prev = v;
+    v = v->next;
+  }
+  oc_list_insert(g_vod_mapping_list, prev, vod);
+}
+
+static int
+vod_map_encode(size_t device, const void *data)
+{
+  (void)device;
+  (void)data;
+  oc_rep_start_root_object();
+  oc_rep_open_array(root, vods);
+  for (const oc_virtual_device_t *v =
+         (oc_virtual_device_t *)oc_list_head(g_vod_mapping_list);
+       v != NULL; v = v->next) {
+    oc_rep_object_array_begin_item(vods);
+    oc_rep_set_byte_string(vods, vod_id, v->v_id, v->v_id_size);
+    oc_rep_set_text_string_v1(vods, econame, oc_string(v->econame),
+                              oc_string_len(v->econame));
+    oc_rep_set_int(vods, index, (int64_t)v->index);
+    // an entry without a storage id is migrated at the next start
+    if (v->sid != 0) {
+      oc_rep_set_int(vods, sid, (int64_t)v->sid);
+      if (v->erase_index_data) {
+        oc_rep_set_boolean(vods, eraseidx, true);
+      }
+    }
+    oc_rep_object_array_end_item(vods);
+  }
+  oc_rep_close_array(root, vods);
+  oc_rep_set_int(root, nextsid, (int64_t)g_next_sid);
+  oc_rep_end_root_object();
+  return oc_rep_get_cbor_errno();
+}
+
+static bool
+vod_map_dump(void)
+{
+  if (oc_storage_data_save(OC_VOD_MAP_STORE_NAME, g_bridge_device,
+                           vod_map_encode, NULL) <= 0) {
+    OC_ERR("oc_vod_map: cannot store the VOD mapping list");
+    return false;
+  }
+  return true;
+}
+
+static bool
+vod_map_index_is_used(size_t index)
+{
+  for (const oc_virtual_device_t *v =
+         (oc_virtual_device_t *)oc_list_head(g_vod_mapping_list);
+       v != NULL; v = v->next) {
+    if (v->index == index) {
+      return true;
+    }
+  }
+  return false;
+}
+
+static bool
+vod_map_sid_is_used(uint32_t sid)
+{
+  for (const oc_virtual_device_t *v =
+         (oc_virtual_device_t *)oc_list_head(g_vod_mapping_list);
+       v != NULL; v = v->next) {
+    if (v->sid == sid) {
+      return true;
+    }
+  }
+  return false;
+}
+
+static bool
+vod_map_decode_entry(const oc_rep_t *rep)
+{
+  char *vod_id = NULL;
+  size_t vod_id_size = 0;
+  if (!oc_rep_get_byte_string(rep, "vod_id", &vod_id, &vod_id_size) ||
+      vod_id_size == 0) {
+    OC_ERR("oc_vod_map: decode 'vod_id' failed");
+    return false;
+  }
+  char *econame = NULL;
+  size_t econame_len = 0;
+  if (!oc_rep_get_string(rep, "econame", &econame, &econame_len) ||
+      econame_len != strlen(econame) || !oc_bridge_is_valid_econame(econame)) {
+    OC_ERR("oc_vod_map: decode 'econame' failed");
+    return false;
+  }
+  if (oc_vod_map_get_vod_index((const uint8_t *)vod_id, vod_id_size, econame) !=
+      0) {
+    OC_ERR("oc_vod_map: duplicate VOD");
+    return false;
+  }
+  int64_t index = 0;
+  if (!oc_rep_get_int(rep, "index", &index) || index <= 0 ||
+      (uint64_t)index >= (uint64_t)UINT32_MAX ||
+      (size_t)index == g_bridge_device ||
+      vod_map_index_is_used((size_t)index)) {
+    OC_ERR("oc_vod_map: decode 'index' failed");
+    return false;
+  }
+  // an entry stored by a previous version has no storage id, it gets one by
+  // oc_vod_map_migrate_legacy_entries
+  int64_t sid = 0;
+  if (oc_rep_get_int(rep, "sid", &sid) &&
+      (sid <= 0 || sid >= (int64_t)UINT32_MAX ||
+       vod_map_sid_is_used((uint32_t)sid))) {
+    OC_ERR("oc_vod_map: decode 'sid' failed");
+    return false;
+  }
+  oc_virtual_device_t *vod =
+    vod_map_new_entry((const uint8_t *)vod_id, vod_id_size, econame,
+                      econame_len, (size_t)index, (uint32_t)sid);
+  if (vod == NULL) {
+    return false;
+  }
+  bool erase_index_data = false;
+  vod->erase_index_data = sid != 0 &&
+                          oc_rep_get_bool(rep, "eraseidx", &erase_index_data) &&
+                          erase_index_data;
+  vod_map_insert_entry(vod);
+  if ((uint32_t)sid >= g_next_sid) {
+    g_next_sid = (uint32_t)sid + 1;
+  }
+  return true;
+}
+
+static int
+vod_map_decode(const oc_rep_t *rep, size_t device, void *data)
+{
+  (void)device;
+  (void)data;
+  int64_t next_sid = 0;
+  if (oc_rep_get_int(rep, "nextsid", &next_sid) && next_sid > 0 &&
+      next_sid < (int64_t)UINT32_MAX && (uint32_t)next_sid > g_next_sid) {
+    g_next_sid = (uint32_t)next_sid;
+  }
+  oc_rep_t *vods = NULL;
+  if (!oc_rep_get_object_array(rep, "vods", &vods)) {
+    // an empty list is not encoded as an array of objects
+    OC_DBG("oc_vod_map: no VOD mapping entries");
+    return 0;
+  }
+  for (; vods != NULL; vods = vods->next) {
+    // skip invalid entries, the other bridged devices keep their indexes
+    vod_map_decode_entry(vods->value.object);
+  }
+  return 0;
+}
+
+void
+oc_vod_map_init(size_t bridge_device)
+{
+  oc_vod_map_free();
+  g_bridge_device = bridge_device;
+  g_bridge_device_set = true;
+  g_next_sid = 1;
+  if (oc_storage_data_load(OC_VOD_MAP_STORE_NAME, bridge_device, vod_map_decode,
+                           NULL) <= 0) {
+    OC_DBG("oc_vod_map: no stored VOD mapping list");
+  }
+}
+
+void
+oc_vod_map_free(void)
+{
+  vod_map_retired_free();
+  oc_virtual_device_t *v =
+    (oc_virtual_device_t *)oc_list_pop(g_vod_mapping_list);
+  while (v != NULL) {
+    vod_map_free_entry(v);
+    v = (oc_virtual_device_t *)oc_list_pop(g_vod_mapping_list);
+  }
+}
+
+void
+oc_vod_map_reset(void)
+{
+  oc_vod_map_free();
+  vod_map_dump();
+}
+
+size_t
+oc_vod_map_get_vod_index(const uint8_t *vod_id, size_t vod_id_size,
+                         const char *econame)
+{
+  size_t econame_len = strlen(econame);
+  for (const oc_virtual_device_t *v =
+         (oc_virtual_device_t *)oc_list_head(g_vod_mapping_list);
+       v != NULL; v = v->next) {
+    if (v->v_id_size == vod_id_size &&
+        memcmp(vod_id, v->v_id, vod_id_size) == 0 &&
+        oc_string_len(v->econame) == econame_len &&
+        memcmp(econame, oc_string(v->econame), econame_len) == 0) {
+      return v->index;
+    }
+  }
+  return 0;
+}
+
+/* The lowest index that is used neither by a device nor by a VOD mapping
+ * entry (the VODs that were not added yet keep their indexes). */
+static size_t
+vod_map_find_free_index(void)
+{
+  size_t device_count = oc_core_get_num_devices();
+  size_t index = 1;
+  for (; index < device_count; ++index) {
+    if (index != g_bridge_device && oc_core_device_is_removed(index) &&
+        !vod_map_index_is_used(index) && !vod_map_index_is_retired(index)) {
+      return index;
+    }
+  }
+  while (vod_map_index_is_used(index)) {
+    ++index;
+  }
+  return index;
+}
+
+size_t
+oc_vod_map_add_mapping_entry(const uint8_t *vod_id, size_t vod_id_size,
+                             const char *econame)
+{
+  if (vod_id_size == 0) {
+    OC_ERR("oc_vod_map: invalid VOD id");
+    return 0;
+  }
+  size_t index = oc_vod_map_get_vod_index(vod_id, vod_id_size, econame);
+  if (index != 0) {
+    return index;
+  }
+
+  if (g_next_sid == UINT32_MAX) {
+    OC_ERR("oc_vod_map: no free storage id");
+    return 0;
+  }
+  oc_virtual_device_t *vod =
+    vod_map_new_entry(vod_id, vod_id_size, econame, strlen(econame),
+                      vod_map_find_free_index(), g_next_sid);
+  if (vod == NULL) {
+    return 0;
+  }
+  ++g_next_sid;
+  vod_map_insert_entry(vod);
+  if (!vod_map_dump()) {
+    // an index that is not stored could be assigned to another VOD after a
+    // restart
+    oc_list_remove(g_vod_mapping_list, vod);
+    vod_map_free_entry(vod);
+    return 0;
+  }
+  return vod->index;
+}
+
+bool
+oc_vod_map_remove_mapping_entry(size_t device_index)
+{
+  oc_virtual_device_t *v = oc_vod_map_get_mapping_entry(device_index);
+  if (v == NULL) {
+    return true;
+  }
+  oc_list_remove(g_vod_mapping_list, v);
+  if (!vod_map_dump()) {
+    // the stored list still contains the entry, keep it so the removal can be
+    // retried
+    vod_map_insert_entry(v);
+    return false;
+  }
+  vod_map_free_entry(v);
+  return true;
+}
+
+oc_virtual_device_t *
+oc_vod_map_get_mapping_entry(size_t device_index)
+{
+  for (oc_virtual_device_t *v =
+         (oc_virtual_device_t *)oc_list_head(g_vod_mapping_list);
+       v != NULL; v = v->next) {
+    if (v->index == device_index) {
+      return v;
+    }
+  }
+  return NULL;
+}
+
+oc_virtual_device_t *
+oc_vod_map_get_mapping_list(void)
+{
+  return (oc_virtual_device_t *)oc_list_head(g_vod_mapping_list);
+}
+
+size_t
+oc_vod_map_reassign_index(size_t device_index)
+{
+  oc_virtual_device_t *v = oc_vod_map_get_mapping_entry(device_index);
+  if (v == NULL) {
+    return 0;
+  }
+  oc_list_remove(g_vod_mapping_list, v);
+  size_t new_index = vod_map_find_free_index();
+  v->index = new_index;
+  vod_map_insert_entry(v);
+  if (!vod_map_dump()) {
+    oc_list_remove(g_vod_mapping_list, v);
+    v->index = device_index;
+    vod_map_insert_entry(v);
+    return 0;
+  }
+  return new_index;
+}
+
+void
+oc_vod_map_shutdown(void)
+{
+  oc_vod_map_free();
+  g_bridge_device = 0;
+  g_bridge_device_set = false;
+  g_next_sid = 1;
+}
+
+int
+oc_vod_map_storage_suffix(size_t device, char *buffer, size_t buffer_size)
+{
+  if (!g_bridge_device_set) {
+    return 0;
+  }
+  if (device == g_bridge_device) {
+    return snprintf(buffer, buffer_size, "_b");
+  }
+  const oc_virtual_device_t *v = oc_vod_map_get_mapping_entry(device);
+  if (v == NULL || !v->is_vod_added || v->sid == 0) {
+    return 0;
+  }
+  return snprintf(buffer, buffer_size, "_v%u", (unsigned)v->sid);
+}
+
+static void
+vod_map_migrate_rollback(oc_vod_map_migrate_fn_t migrate, uint32_t first_sid)
+{
+  for (oc_virtual_device_t *v =
+         (oc_virtual_device_t *)oc_list_head(g_vod_mapping_list);
+       v != NULL; v = v->next) {
+    // the storage ids assigned by the migration
+    if (v->sid < first_sid) {
+      continue;
+    }
+    if (migrate != NULL) {
+      migrate(v, OC_VOD_MAP_MIGRATE_ROLLBACK);
+    }
+    v->sid = 0;
+    v->erase_index_data = false;
+  }
+}
+
+/* Erase the data at the indexes of the migrated entries (also of the entries
+ * migrated by an interrupted start). */
+static void
+vod_map_migrate_commit(oc_vod_map_migrate_fn_t migrate)
+{
+  bool changed = false;
+  for (oc_virtual_device_t *v =
+         (oc_virtual_device_t *)oc_list_head(g_vod_mapping_list);
+       v != NULL; v = v->next) {
+    if (!v->erase_index_data) {
+      continue;
+    }
+    if (migrate != NULL && !migrate(v, OC_VOD_MAP_MIGRATE_COMMIT)) {
+      OC_ERR("oc_vod_map: cannot erase the stored data of VOD(%zu)", v->index);
+      continue;
+    }
+    v->erase_index_data = false;
+    changed = true;
+  }
+  // the data are erased again at the next start if the list is not stored
+  if (changed) {
+    vod_map_dump();
+  }
+}
+
+bool
+oc_vod_map_migrate_legacy_entries(oc_vod_map_migrate_fn_t migrate)
+{
+  // the storage ids loaded with the list are lower
+  uint32_t first_sid = g_next_sid;
+  bool changed = false;
+  bool ok = true;
+  for (oc_virtual_device_t *v =
+         (oc_virtual_device_t *)oc_list_head(g_vod_mapping_list);
+       v != NULL; v = v->next) {
+    if (v->sid != 0) {
+      continue;
+    }
+    if (g_next_sid == UINT32_MAX) {
+      OC_ERR("oc_vod_map: no free storage id");
+      ok = false;
+      break;
+    }
+    v->sid = g_next_sid;
+    if (migrate != NULL && !migrate(v, OC_VOD_MAP_MIGRATE_COPY)) {
+      // the data are kept at the index, the migration is retried at the next
+      // start
+      OC_ERR("oc_vod_map: cannot migrate the stored data of VOD(%zu)",
+             v->index);
+      v->sid = 0;
+      ok = false;
+      continue;
+    }
+    v->erase_index_data = true;
+    ++g_next_sid;
+    changed = true;
+  }
+  if (changed && !vod_map_dump()) {
+    vod_map_migrate_rollback(migrate, first_sid);
+    g_next_sid = first_sid;
+    return false;
+  }
+  vod_map_migrate_commit(migrate);
+  return ok;
+}
+
+#endif /* OC_HAS_FEATURE_BRIDGE */

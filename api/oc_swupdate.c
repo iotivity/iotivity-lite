@@ -413,15 +413,41 @@ oc_swupdate_create(void)
 #ifdef OC_HAS_FEATURE_DEVICE_ADD
 
 void
-oc_swupdate_create_new_device(size_t device_index)
+oc_swupdate_init_new_device(size_t device_index)
 {
-  assert(device_index + 1 == oc_core_get_num_devices());
+  assert(device_index < oc_core_get_num_devices());
 #ifdef OC_DYNAMIC_ALLOCATION
-  g_sw = (oc_swupdate_t *)oc_core_device_array_grow(g_sw, sizeof(oc_swupdate_t),
-                                                    device_index + 1, NULL);
+  // a removed device reuses its item
+  if (device_index + 1 == oc_core_get_num_devices()) {
+    g_sw = (oc_swupdate_t *)oc_core_device_array_grow(
+      g_sw, sizeof(oc_swupdate_t), device_index + 1, NULL);
+  }
 #endif /* OC_DYNAMIC_ALLOCATION */
   memset(&g_sw[device_index], 0, sizeof(oc_swupdate_t));
+}
+
+void
+oc_swupdate_create_new_device(size_t device_index)
+{
+  oc_swupdate_init_new_device(device_index);
   swupdate_create_resource(device_index);
+}
+
+void
+oc_swupdate_deinit_device(size_t device_index)
+{
+  assert(device_index < oc_core_get_num_devices());
+  swupdate_item_free(&g_sw[device_index]);
+  memset(&g_sw[device_index], 0, sizeof(oc_swupdate_t));
+}
+
+bool
+oc_swupdate_is_in_progress(size_t device_index)
+{
+  assert(device_index < oc_core_get_num_devices());
+  const oc_swupdate_t *s = &g_sw[device_index];
+  return s->swupdateaction != OC_SWUPDATE_IDLE ||
+         s->swupdatestate != OC_SWUPDATE_STATE_IDLE;
 }
 
 #endif /* OC_HAS_FEATURE_DEVICE_ADD */
@@ -1075,10 +1101,29 @@ oc_swupdate_notify_resource_changed(size_t device)
 #endif /* OC_SERVER */
 }
 
+/* A notification of the application for a device that does not exist (e.g. a
+ * deleted virtual device) is ignored. */
+static bool
+swupdate_notify_device_is_valid(size_t device)
+{
+  if (device >= oc_core_get_num_devices()
+#ifdef OC_HAS_FEATURE_DEVICE_ADD
+      || oc_core_device_is_removed(device)
+#endif /* OC_HAS_FEATURE_DEVICE_ADD */
+  ) {
+    OC_ERR("swupdate: notification for invalid device(%zu) ignored", device);
+    return false;
+  }
+  return true;
+}
+
 void
 oc_swupdate_notify_new_version_available(size_t device, const char *version,
                                          oc_swupdate_result_t result)
 {
+  if (!swupdate_notify_device_is_valid(device)) {
+    return;
+  }
   OC_DBG("swupdate: new software version(%s) available for device(%zd) with "
          "result=%d",
          version, device, (int)result);
@@ -1103,6 +1148,9 @@ void
 oc_swupdate_notify_downloaded(size_t device, const char *version,
                               oc_swupdate_result_t result)
 {
+  if (!swupdate_notify_device_is_valid(device)) {
+    return;
+  }
   (void)version;
   OC_DBG("swupdate: software version %s downloaded and validated for "
          "device(%zd) with result=%d",
@@ -1132,6 +1180,9 @@ oc_swupdate_notify_upgrading(size_t device, const char *version,
                              oc_clock_time_t timestamp,
                              oc_swupdate_result_t result)
 {
+  if (!swupdate_notify_device_is_valid(device)) {
+    return;
+  }
   OC_DBG("swupdate: upgrading to software version %s on device(%zd) with "
          "result=%d",
          version, device, (int)result);
@@ -1151,6 +1202,9 @@ oc_swupdate_notify_upgrading(size_t device, const char *version,
 void
 oc_swupdate_notify_done(size_t device, oc_swupdate_result_t result)
 {
+  if (!swupdate_notify_device_is_valid(device)) {
+    return;
+  }
   OC_DBG("swupdate: software upgrade done on device(%zd) with result=%d",
          device, (int)result);
 #ifdef OC_SECURITY

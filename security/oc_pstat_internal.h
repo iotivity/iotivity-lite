@@ -89,6 +89,14 @@ void oc_sec_pstat_free(void);
  */
 void oc_sec_pstat_init_at_index(size_t device_index);
 
+/**
+ * @brief Free the data of the removed device and reset its item to the empty
+ * state. The stored data of the device are not changed.
+ *
+ * @param device_index index of the device
+ */
+void oc_sec_pstat_deinit_at_index(size_t device_index);
+
 #endif /* OC_HAS_FEATURE_DEVICE_ADD */
 
 /**

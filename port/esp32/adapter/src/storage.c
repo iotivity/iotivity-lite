@@ -124,7 +124,7 @@ oc_storage_size(const char *store)
     OC_ERR("oc_storage_read cannot nvs_get_blob  %s: %s", store,
            esp_err_to_name(err));
     nvs_close(handle);
-    return -EINVAL;
+    return err == ESP_ERR_NVS_NOT_FOUND ? -ENOENT : -EINVAL;
   }
   nvs_close(handle);
   return (long)required_size;
@@ -145,7 +145,7 @@ oc_storage_read(const char *store, uint8_t *buf, size_t size)
     OC_ERR("oc_storage_read cannot nvs_get_blob  %s: %s", store,
            esp_err_to_name(err));
     nvs_close(handle);
-    return -EINVAL;
+    return err == ESP_ERR_NVS_NOT_FOUND ? -ENOENT : -EINVAL;
   }
   nvs_close(handle);
   return size;

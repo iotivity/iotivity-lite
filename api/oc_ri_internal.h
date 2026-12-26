@@ -129,6 +129,16 @@ uint64_t oc_ri_get_batch_etag(const oc_resource_t *resource,
  */
 void oc_ri_free_resource_properties(oc_resource_t *resource) OC_NONNULL();
 
+#if defined(OC_SERVER) && defined(OC_HAS_FEATURE_DEVICE_ADD)
+/**
+ * @brief Delete the application resources, the collections and the resources
+ * created by resource factories of the device. No notifications are sent.
+ *
+ * @param device index of the device
+ */
+void oc_ri_delete_app_resources_per_device(size_t device);
+#endif /* OC_SERVER && OC_HAS_FEATURE_DEVICE_ADD */
+
 /**
  * @brief Check if given URI is in use by given device
  *
