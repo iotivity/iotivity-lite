@@ -495,17 +495,22 @@ oc_bridge_add_bridge_device(const char *name, const char *spec_version,
     OC_ERR("oc_bridge: bridge device already added");
     return -1;
   }
+  // data stored by a previous version with the index are moved to the tags of
+  // the bridge device (added as the next device), the bridge cannot work with
+  // partially moved data
+  size_t bridge_device = oc_core_get_num_devices();
+  if (!bridge_storage_migrate_bridge_device(bridge_device)) {
+    OC_ERR("oc_bridge: cannot move stored data of the bridge device(%zu)",
+           bridge_device);
+    return -1;
+  }
   int ret = oc_add_device("/oic/d", "oic.d.bridge", name, spec_version,
                           data_model_version, add_device_cb, data);
   if (ret != 0) {
     return ret;
   }
-  size_t bridge_device = oc_core_get_num_devices() - 1;
-  // data stored by a previous version with the index are moved to the tags of
-  // the bridge device, the bridge cannot work with partially moved data
-  if (!bridge_storage_migrate_bridge_device(bridge_device)) {
-    OC_ERR("oc_bridge: cannot move stored data of the bridge device(%zu)",
-           bridge_device);
+  if (bridge_device != oc_core_get_num_devices() - 1) {
+    OC_ERR("oc_bridge: unexpected index of the bridge device");
     return -1;
   }
 
@@ -589,6 +594,7 @@ oc_bridge_free_storage_map(void)
 }
 
 static bool bridge_vod_clear_storage(size_t device_index);
+static bool bridge_storage_erase_index_data(size_t device_index);
 
 static size_t
 bridge_add_existing_virtual_device(size_t index)
@@ -863,6 +869,12 @@ bridge_storage_erase(size_t device, const char *suffix,
     if (!bridge_storage_has_data(from)) {
       continue;
     }
+    if (what == BRIDGE_STORAGE_ERASE_SOURCES && !bridge_storage_has_data(to)) {
+      // not copied (the data at the index could not be read), they are kept
+      OC_ERR("oc_bridge: stored data %s are not copied to %s", from, to);
+      ok = false;
+      continue;
+    }
     if (!bridge_storage_erase_tag(what == BRIDGE_STORAGE_ERASE_SOURCES ? from
                                                                        : to)) {
       OC_ERR("oc_bridge: cannot erase stored data");
@@ -973,6 +985,24 @@ bridge_storage_migrate_bridge_device(size_t bridge_device)
                               BRIDGE_STORAGE_ERASE_SOURCES);
 }
 
+/* Erase the data stored with the index of the VOD by a previous version. */
+static bool
+bridge_storage_erase_index_data(size_t device_index)
+{
+  char index_suffix[32];
+  snprintf(index_suffix, sizeof(index_suffix), "_%zu", device_index);
+  bool ok = true;
+  for (size_t i = 0; i < OC_ARRAY_SIZE(g_bridge_device_stores); ++i) {
+    char tag[OC_STORAGE_SVR_TAG_MAX];
+    if (!bridge_storage_tag(g_bridge_device_stores[i], index_suffix, tag,
+                            sizeof(tag)) ||
+        (bridge_storage_has_data(tag) && !bridge_storage_erase_tag(tag))) {
+      ok = false;
+    }
+  }
+  return ok;
+}
+
 static bool
 bridge_storage_migrate_vod(const oc_virtual_device_t *vod,
                            oc_vod_map_migrate_step_t step)
@@ -1032,6 +1062,10 @@ oc_bridge_delete_virtual_device(size_t device_index)
   // device and its index are kept until the stored data are cleared, so the
   // deletion can be retried
   if (!bridge_vod_clear_storage(device_index)) {
+    return -1;
+  }
+  // the data stored with the index by a previous version are not erased yet
+  if (vod->erase_index_data && !bridge_storage_erase_index_data(device_index)) {
     return -1;
   }
   // the stored mapping is removed before the device, so a failure keeps the
