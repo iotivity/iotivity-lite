@@ -278,6 +278,14 @@ oc_periodic_observe_callback_remove(const oc_resource_t *resource)
   if (event_cb == NULL) {
     return false;
   }
+  if (g_currently_processed_event_cb == event_cb) {
+    // the resource is deleted by its notification, the callback is removed by
+    // event_callbacks_poll_timers when it returns
+    g_currently_processed_event_cb_delete = true;
+    g_currently_processed_event_on_delete = NULL;
+    event_cb->data = NULL;
+    return true;
+  }
   oc_etimer_stop(&event_cb->timer);
   oc_list_remove(g_observe_callbacks, event_cb);
   OC_TRACE("oc_event_callback: observe callback(%p) for resource(%s) removed",
