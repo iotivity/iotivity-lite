@@ -613,6 +613,39 @@ TEST_F(TestBridge, Restart_LegacyStorage)
                                buf.data(), buf.size()));
 }
 
+TEST_F(TestBridge, Restart_LegacyStorageInterrupted)
+{
+  SetOwned(kBridgeDeviceID, true);
+  oc_sec_dump_doxm(kBridgeDeviceID);
+  oc_sec_dump_pstat(kBridgeDeviceID);
+  oc_uuid_t bridge_di = oc_sec_get_doxm(kBridgeDeviceID)->deviceuuid;
+
+  oc::TestDevice::StopServer();
+  // an interrupted migration: the VOD mapping list is still stored at the
+  // index, a copy is written partially
+  const std::string bridge = "_" + std::to_string(kBridgeDeviceID);
+  renameStored("_b", bridge);
+  // CBOR encoded empty VOD mapping list: {"vods": []}
+  const std::array<uint8_t, 7> map{ 0xa1, 0x64, 'v', 'o', 'd', 's', 0x80 };
+  ASSERT_EQ(static_cast<long>(map.size()),
+            oc_storage_write((std::string(OC_VOD_MAP_STORE_NAME) + bridge)
+                               .c_str(),
+                             map.data(), map.size()));
+  const std::array<uint8_t, 3> partial{ 0xbf, 0x01, 0x02 };
+  ASSERT_EQ(static_cast<long>(partial.size()),
+            oc_storage_write("doxm_b", partial.data(), partial.size()));
+
+  StartBridge();
+
+  EXPECT_TRUE(oc_is_owned_device(kBridgeDeviceID));
+  EXPECT_TRUE(oc_uuid_is_equal(bridge_di,
+                               oc_core_get_device_info(kBridgeDeviceID)->di));
+  std::array<uint8_t, 16> buf{};
+  EXPECT_GE(0, oc_storage_read((std::string(OC_VOD_MAP_STORE_NAME) + bridge)
+                                 .c_str(),
+                               buf.data(), buf.size()));
+}
+
 TEST_F(TestBridge, Restart_LegacyStorageWithoutVODs)
 {
   SetOwned(kBridgeDeviceID, true);

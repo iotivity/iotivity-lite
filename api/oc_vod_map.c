@@ -262,8 +262,9 @@ vod_map_decode(const oc_rep_t *rep, size_t device, void *data)
   }
   oc_rep_t *vods = NULL;
   if (!oc_rep_get_object_array(rep, "vods", &vods)) {
-    OC_ERR("oc_vod_map: decode 'vods' failed");
-    return -1;
+    // an empty list is not encoded as an array of objects
+    OC_DBG("oc_vod_map: no VOD mapping entries");
+    return 0;
   }
   for (; vods != NULL; vods = vods->next) {
     // skip invalid entries, the other bridged devices keep their indexes
@@ -458,9 +459,31 @@ oc_vod_map_storage_suffix(size_t device, char *buffer, size_t buffer_size)
   return snprintf(buffer, buffer_size, "_v%u", (unsigned)v->sid);
 }
 
+static void
+vod_map_migrate_finish(oc_vod_map_migrate_fn_t migrate, uint32_t first_sid,
+                       oc_vod_map_migrate_step_t step)
+{
+  for (oc_virtual_device_t *v =
+         (oc_virtual_device_t *)oc_list_head(g_vod_mapping_list);
+       v != NULL; v = v->next) {
+    // the storage ids assigned by the migration
+    if (v->sid < first_sid) {
+      continue;
+    }
+    if (migrate != NULL) {
+      migrate(v, step);
+    }
+    if (step == OC_VOD_MAP_MIGRATE_ROLLBACK) {
+      v->sid = 0;
+    }
+  }
+}
+
 bool
 oc_vod_map_migrate_legacy_entries(oc_vod_map_migrate_fn_t migrate)
 {
+  // the storage ids loaded with the list are lower
+  uint32_t first_sid = g_next_sid;
   bool changed = false;
   bool ok = true;
   for (oc_virtual_device_t *v =
@@ -471,12 +494,11 @@ oc_vod_map_migrate_legacy_entries(oc_vod_map_migrate_fn_t migrate)
     }
     if (g_next_sid == UINT32_MAX) {
       OC_ERR("oc_vod_map: no free storage id");
-      return false;
+      ok = false;
+      break;
     }
-    // the entries are sorted by the index, so the storage ids are assigned in
-    // the same way when the migration is repeated after a failure
     v->sid = g_next_sid;
-    if (migrate != NULL && !migrate(v)) {
+    if (migrate != NULL && !migrate(v, OC_VOD_MAP_MIGRATE_COPY)) {
       // the data are kept at the index, the migration is retried at the next
       // start
       OC_ERR("oc_vod_map: cannot migrate the stored data of VOD(%zu)",
@@ -488,9 +510,15 @@ oc_vod_map_migrate_legacy_entries(oc_vod_map_migrate_fn_t migrate)
     ++g_next_sid;
     changed = true;
   }
-  if (changed && !vod_map_dump()) {
+  if (!changed) {
+    return ok;
+  }
+  if (!vod_map_dump()) {
+    vod_map_migrate_finish(migrate, first_sid, OC_VOD_MAP_MIGRATE_ROLLBACK);
+    g_next_sid = first_sid;
     return false;
   }
+  vod_map_migrate_finish(migrate, first_sid, OC_VOD_MAP_MIGRATE_COMMIT);
   return ok;
 }
 
