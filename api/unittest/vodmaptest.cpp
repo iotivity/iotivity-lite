@@ -284,11 +284,15 @@ TEST_F(TestVodMap, LoadInvalidEntries)
   EXPECT_EQ(4, count);
   // the legacy entry keeps no storage id if its data cannot be moved
   EXPECT_FALSE(oc_vod_map_migrate_legacy_entries(
-    [](const oc_virtual_device_t *) { return false; }));
+    [](const oc_virtual_device_t *, oc_vod_map_migrate_step_t step) {
+      return step != OC_VOD_MAP_MIGRATE_COPY;
+    }));
   EXPECT_EQ(0, legacy->sid);
   // the legacy entry gets a storage id that has not been used yet
   EXPECT_TRUE(oc_vod_map_migrate_legacy_entries(
-    [](const oc_virtual_device_t *) { return true; }));
+    [](const oc_virtual_device_t *, oc_vod_map_migrate_step_t) {
+      return true;
+    }));
   EXPECT_EQ(9, legacy->sid);
 }
 

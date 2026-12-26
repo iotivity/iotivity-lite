@@ -146,16 +146,27 @@ void oc_vod_map_shutdown(void);
  */
 int oc_vod_map_storage_suffix(size_t device, char *buffer, size_t buffer_size);
 
-typedef bool (*oc_vod_map_migrate_fn_t)(const oc_virtual_device_t *vod);
+typedef enum {
+  OC_VOD_MAP_MIGRATE_COPY,     ///< copy the stored data to the storage id
+  OC_VOD_MAP_MIGRATE_COMMIT,   ///< the list is stored, erase the data at index
+  OC_VOD_MAP_MIGRATE_ROLLBACK, ///< the list is not stored, erase the copies
+} oc_vod_map_migrate_step_t;
+
+typedef bool (*oc_vod_map_migrate_fn_t)(const oc_virtual_device_t *vod,
+                                        oc_vod_map_migrate_step_t step);
 
 /**
  * @brief Assign storage ids to the entries stored by a previous version
  * (without a storage id) and store the list.
  *
- * @param migrate invoked for each such entry after its storage id is assigned,
- * to move the stored data of the VOD from its index to its storage id. If it
- * fails, the entry keeps no storage id (its data stay at its index) and the
- * migration is retried at the next start.
+ * For each such entry the stored data are copied to its storage id first
+ * (OC_VOD_MAP_MIGRATE_COPY). An entry whose data cannot be copied keeps no
+ * storage id (its data stay at its index) and it is migrated at the next
+ * start. Then the list is stored: on success the data at the indexes are
+ * erased (OC_VOD_MAP_MIGRATE_COMMIT), otherwise the copies are erased
+ * (OC_VOD_MAP_MIGRATE_ROLLBACK) and the entries keep no storage id.
+ *
+ * @param migrate moves the stored data of a VOD (can be NULL)
  * @return true on success
  */
 bool oc_vod_map_migrate_legacy_entries(oc_vod_map_migrate_fn_t migrate);
