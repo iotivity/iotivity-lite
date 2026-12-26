@@ -146,6 +146,18 @@ void oc_vod_map_shutdown(void);
  */
 int oc_vod_map_storage_suffix(size_t device, char *buffer, size_t buffer_size);
 
+typedef void (*oc_vod_map_migrate_fn_t)(oc_virtual_device_t *vod);
+
+/**
+ * @brief Assign storage ids to the entries stored by a previous version
+ * (without a storage id) and store the list.
+ *
+ * @param migrate invoked for each such entry after its storage id is assigned,
+ * to move the stored data of the VOD from its index to its storage id
+ * @return true on success
+ */
+bool oc_vod_map_migrate_legacy_entries(oc_vod_map_migrate_fn_t migrate);
+
 /**
  * @brief Get the VOD mapping entry of the VOD.
  *

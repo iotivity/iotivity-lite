@@ -265,7 +265,11 @@ TEST_F(TestVodMap, LoadInvalidEntries)
   EXPECT_EQ(0, Get("vod7", "BLE"));
   EXPECT_EQ(0, Get("vod8", "BLE"));
   EXPECT_EQ(0, Get("vod9", "BLE"));
-  EXPECT_EQ(0, Get("vod10", "BLE"));
+  // an entry without a storage id is a legacy one, it gets an id later
+  EXPECT_EQ(8, Get("vod10", "BLE"));
+  const oc_virtual_device_t *legacy = oc_vod_map_get_mapping_entry(8);
+  ASSERT_NE(nullptr, legacy);
+  EXPECT_EQ(0, legacy->sid);
   // the storage ids are not reused: the next one follows the highest loaded
   size_t index = Add("vod11", "BLE");
   ASSERT_NE(0, index);
@@ -277,7 +281,10 @@ TEST_F(TestVodMap, LoadInvalidEntries)
        v != nullptr; v = v->next) {
     ++count;
   }
-  EXPECT_EQ(3, count);
+  EXPECT_EQ(4, count);
+  // the legacy entry gets a storage id that has not been used yet
+  EXPECT_TRUE(oc_vod_map_migrate_legacy_entries(nullptr));
+  EXPECT_EQ(9, legacy->sid);
 }
 
 TEST_F(TestVodMap, StorageIdsAreNotReused)
