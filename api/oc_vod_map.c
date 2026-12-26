@@ -462,6 +462,7 @@ bool
 oc_vod_map_migrate_legacy_entries(oc_vod_map_migrate_fn_t migrate)
 {
   bool changed = false;
+  bool ok = true;
   for (oc_virtual_device_t *v =
          (oc_virtual_device_t *)oc_list_head(g_vod_mapping_list);
        v != NULL; v = v->next) {
@@ -474,13 +475,23 @@ oc_vod_map_migrate_legacy_entries(oc_vod_map_migrate_fn_t migrate)
     }
     // the entries are sorted by the index, so the storage ids are assigned in
     // the same way when the migration is repeated after a failure
-    v->sid = g_next_sid++;
-    if (migrate != NULL) {
-      migrate(v);
+    v->sid = g_next_sid;
+    if (migrate != NULL && !migrate(v)) {
+      // the data are kept at the index, the migration is retried at the next
+      // start
+      OC_ERR("oc_vod_map: cannot migrate the stored data of VOD(%zu)",
+             v->index);
+      v->sid = 0;
+      ok = false;
+      continue;
     }
+    ++g_next_sid;
     changed = true;
   }
-  return !changed || vod_map_dump();
+  if (changed && !vod_map_dump()) {
+    return false;
+  }
+  return ok;
 }
 
 #endif /* OC_HAS_FEATURE_BRIDGE */
