@@ -9,10 +9,22 @@ devices of other (non-OCF) ecosystems are exposed as Virtual OCF Devices.
 - A VOD is an OCF Device that represents a bridged (non-OCF) device. It has
   its own device index, endpoints, core resources, security resources and
   stored data, and the additional device type `oic.d.virtual`.
-- The device index of a bridged device never changes: the stored data of a
-  device are keyed by its index, so the mapping of the bridged devices to the
-  device indexes (VOD mapping list) is stored and loaded when the bridge is
-  added. When a VOD is deleted, its index is reused by a new VOD.
+- The mapping of the bridged devices to the device indexes and to storage ids
+  (VOD mapping list) is stored and loaded when the bridge is added. The stored
+  data of a VOD are keyed by its storage id (stored data suffix `_v<id>`) and
+  the stored data of the Bridge Device by the suffix `_b`, so they are not
+  mixed with the stored data of other devices when the device indexes change.
+  Storage ids are never reused.
+- When a VOD is deleted, its index is not assigned to a new VOD until the stack
+  is restarted, so work of the application for the deleted VOD (e.g. a software
+  update notification) cannot reach another device. A bridge that deletes and
+  adds VODs often uses new indexes (and memory for them) until the restart.
+- The stored data of a previous version keyed by the device indexes are moved
+  when the bridge is added. The data at the index of the Bridge Device are
+  moved only if the VOD mapping list of the previous version is stored there,
+  so a Bridge Device of a previous version without VODs must be onboarded
+  again. If the data cannot be moved, adding the bridge fails and the move is
+  repeated at the next start.
 
 ## Bridge Device
 

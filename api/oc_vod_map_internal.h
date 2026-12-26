@@ -58,7 +58,8 @@ extern "C" {
  * @brief Initialize the VOD mapping list and load it from the storage.
  *
  * An entry stored with the index of the bridge device (the bridge device moved
- * to the index) keeps its storage id and gets a new index.
+ * to the index) keeps its storage id, it gets a new index by
+ * oc_vod_map_migrate_legacy_entries.
  *
  * @param bridge_device index of the bridge device
  */
@@ -178,7 +179,8 @@ typedef bool (*oc_vod_map_migrate_fn_t)(const oc_virtual_device_t *vod,
  * start. Then the list is stored: on success the data at the indexes are
  * erased (OC_VOD_MAP_MIGRATE_COMMIT, repeated at the next start until it
  * succeeds), otherwise the copies are erased (OC_VOD_MAP_MIGRATE_ROLLBACK) and
- * the entries keep no storage id.
+ * the entries keep no storage id. At last an entry at the index of the bridge
+ * device gets a new index.
  *
  * @param migrate moves the stored data of a VOD (can be NULL)
  * @return true on success

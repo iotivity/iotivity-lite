@@ -107,9 +107,10 @@ typedef struct oc_virtual_device_s
  *       the application with oc_storage_data_save are not moved). The data at
  *       the index of the bridge device are moved only if the VOD mapping list
  *       of a previous version is stored there (otherwise they can belong to
- *       another device). The function fails if the data of the bridge device
- *       or of the VODs cannot be moved: the application should not continue
- *       (the migration is repeated at the next start).
+ *       another device; a bridge device of a previous version without virtual
+ *       devices must be onboarded again). The function fails if the data of the
+ * bridge device or of the VODs cannot be moved: the application should not
+ * continue (the migration is repeated at the next start).
  */
 OC_API
 int oc_bridge_add_bridge_device(const char *name, const char *spec_version,
@@ -231,7 +232,8 @@ int oc_bridge_remove_virtual_device(size_t device_index);
  * device until the stack is restarted, so work of the application for the
  * deleted device (e.g. a software update notification) cannot reach another
  * device. Work held outside of the process must be finished or cancelled
- * before a restart.
+ * before a restart. A new virtual device then uses a new index (and memory for
+ * it) until the restart.
  *
  * @param device_index index of the virtual device
  *

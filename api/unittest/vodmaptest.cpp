@@ -440,8 +440,9 @@ TEST_F(TestVodMap, ReassignIndex_NotMigrated)
 }
 
 static int
-encodeEntryAtIndex3(size_t, const void *)
+encodeEntryAtIndex3(size_t, const void *data)
 {
+  bool erase_index_data = data != nullptr;
   oc_rep_start_root_object();
   oc_rep_open_array(root, vods);
   oc_rep_object_array_begin_item(vods);
@@ -451,6 +452,9 @@ encodeEntryAtIndex3(size_t, const void *)
   oc_rep_set_text_string(vods, econame, "BLE");
   oc_rep_set_int(vods, index, 3);
   oc_rep_set_int(vods, sid, 5);
+  if (erase_index_data) {
+    oc_rep_set_boolean(vods, eraseidx, true);
+  }
   oc_rep_object_array_end_item(vods);
   oc_rep_close_array(root, vods);
   oc_rep_set_int(root, nextsid, 6);
@@ -458,33 +462,63 @@ encodeEntryAtIndex3(size_t, const void *)
   return oc_rep_get_cbor_errno();
 }
 
-TEST_F(TestVodMap, LoadEntryAtBridgeIndex)
+static std::vector<size_t> g_commit_indexes;
+
+static void
+checkEntryAtBridgeIndex(bool erase_index_data)
 {
   // the bridge device moved to the index of a VOD
   constexpr size_t kMovedBridgeDeviceID = 3;
   oc_vod_map_shutdown();
   oc_vod_map_init(kMovedBridgeDeviceID);
+  static int marker = 0;
   ASSERT_LT(0, oc_storage_data_save(OC_VOD_MAP_STORE_NAME, kMovedBridgeDeviceID,
-                                    encodeEntryAtIndex3, nullptr));
+                                    encodeEntryAtIndex3,
+                                    erase_index_data ? &marker : nullptr));
   oc_vod_map_init(kMovedBridgeDeviceID);
+  g_commit_indexes.clear();
+  EXPECT_TRUE(oc_vod_map_migrate_legacy_entries(
+    [](const oc_virtual_device_t *vod, oc_vod_map_migrate_step_t step) {
+      if (step == OC_VOD_MAP_MIGRATE_COMMIT) {
+        g_commit_indexes.push_back(vod->index);
+      }
+      return true;
+    }));
+  // the data stored by a previous version are erased at the original index
+  if (erase_index_data) {
+    EXPECT_EQ(std::vector<size_t>{ kMovedBridgeDeviceID }, g_commit_indexes);
+  } else {
+    EXPECT_TRUE(g_commit_indexes.empty());
+  }
 
   // the VOD keeps its storage id and gets a new index
-  size_t index = Get("vod1", "BLE");
+  size_t index = TestVodMap::Get("vod1", "BLE");
   EXPECT_NE(0, index);
   EXPECT_NE(kMovedBridgeDeviceID, index);
   const oc_virtual_device_t *vod = oc_vod_map_get_mapping_entry(index);
   ASSERT_NE(nullptr, vod);
   EXPECT_EQ(5, vod->sid);
+  EXPECT_FALSE(vod->erase_index_data);
   EXPECT_EQ(nullptr, oc_vod_map_get_mapping_entry(kMovedBridgeDeviceID));
   EXPECT_EQ(6, oc_vod_map_next_storage_id());
 
   // the new index is stored
   oc_vod_map_init(kMovedBridgeDeviceID);
-  EXPECT_EQ(index, Get("vod1", "BLE"));
+  EXPECT_EQ(index, TestVodMap::Get("vod1", "BLE"));
   vod = oc_vod_map_get_mapping_entry(index);
   ASSERT_NE(nullptr, vod);
   EXPECT_EQ(5, vod->sid);
   oc_vod_map_shutdown();
+}
+
+TEST_F(TestVodMap, LoadEntryAtBridgeIndex)
+{
+  checkEntryAtBridgeIndex(false);
+}
+
+TEST_F(TestVodMap, LoadEntryAtBridgeIndex_EraseIndexData)
+{
+  checkEntryAtBridgeIndex(true);
 }
 
 TEST_F(TestVodMap, StorageIdsAreNotReused)

@@ -506,15 +506,6 @@ oc_bridge_add_bridge_device(const char *name, const char *spec_version,
            bridge_device);
     return -1;
   }
-  int ret = oc_add_device("/oic/d", "oic.d.bridge", name, spec_version,
-                          data_model_version, add_device_cb, data);
-  if (ret != 0) {
-    return ret;
-  }
-  if (bridge_device != oc_core_get_num_devices() - 1) {
-    OC_ERR("oc_bridge: unexpected index of the bridge device");
-    return -1;
-  }
   // the VOD map identifies the bridge device and the VODs for the storage
   // tags, so it is loaded first; the data of the VODs stored by a previous
   // version with the indexes are moved, the stack cannot start while they are
@@ -522,6 +513,17 @@ oc_bridge_add_bridge_device(const char *name, const char *spec_version,
   oc_vod_map_init(bridge_device);
   if (!oc_vod_map_migrate_legacy_entries(bridge_storage_migrate_vod)) {
     OC_ERR("oc_bridge: cannot move stored data of the VODs");
+    oc_vod_map_shutdown();
+    return -1;
+  }
+  int ret = oc_add_device("/oic/d", "oic.d.bridge", name, spec_version,
+                          data_model_version, add_device_cb, data);
+  if (ret != 0) {
+    oc_vod_map_shutdown();
+    return ret;
+  }
+  if (bridge_device != oc_core_get_num_devices() - 1) {
+    OC_ERR("oc_bridge: unexpected index of the bridge device");
     return -1;
   }
 
@@ -787,8 +789,8 @@ bridge_storage_load(const char *tag, uint8_t **data)
     return 0;
   }
   // the size is not available on all ports, the data are read up to the
-  // maximal size then
-  size_t buf_size = size > 0 ? (size_t)size : (size_t)OC_MAX_APP_DATA_SIZE;
+  // maximal size then (with an extra byte to detect larger data)
+  size_t buf_size = size > 0 ? (size_t)size : (size_t)OC_MAX_APP_DATA_SIZE + 1;
   uint8_t *buf = (uint8_t *)malloc(buf_size);
   if (buf == NULL) {
     OC_ERR("oc_bridge: cannot allocate buffer to read stored data %s", tag);
@@ -799,7 +801,8 @@ bridge_storage_load(const char *tag, uint8_t **data)
     free(buf);
     return 0;
   }
-  // with an unknown size, data that fill the buffer can be truncated
+  // with an unknown size, data that fill the buffer are larger than the
+  // maximal size (truncated)
   if (ret < 0 || (size > 0 && ret != size) ||
       (size < 0 && (size_t)ret >= buf_size)) {
     OC_ERR("oc_bridge: cannot read stored data %s", tag);
