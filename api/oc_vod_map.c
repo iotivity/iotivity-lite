@@ -152,7 +152,13 @@ vod_map_encode(size_t device, const void *data)
     oc_rep_set_text_string_v1(vods, econame, oc_string(v->econame),
                               oc_string_len(v->econame));
     oc_rep_set_int(vods, index, (int64_t)v->index);
-    oc_rep_set_int(vods, sid, (int64_t)v->sid);
+    // an entry without a storage id is migrated at the next start
+    if (v->sid != 0) {
+      oc_rep_set_int(vods, sid, (int64_t)v->sid);
+      if (v->erase_index_data) {
+        oc_rep_set_boolean(vods, eraseidx, true);
+      }
+    }
     oc_rep_object_array_end_item(vods);
   }
   oc_rep_close_array(root, vods);
@@ -243,6 +249,10 @@ vod_map_decode_entry(const oc_rep_t *rep)
   if (vod == NULL) {
     return false;
   }
+  bool erase_index_data = false;
+  vod->erase_index_data = sid != 0 &&
+                          oc_rep_get_bool(rep, "eraseidx", &erase_index_data) &&
+                          erase_index_data;
   vod_map_insert_entry(vod);
   if ((uint32_t)sid >= g_next_sid) {
     g_next_sid = (uint32_t)sid + 1;
@@ -460,8 +470,7 @@ oc_vod_map_storage_suffix(size_t device, char *buffer, size_t buffer_size)
 }
 
 static void
-vod_map_migrate_finish(oc_vod_map_migrate_fn_t migrate, uint32_t first_sid,
-                       oc_vod_map_migrate_step_t step)
+vod_map_migrate_rollback(oc_vod_map_migrate_fn_t migrate, uint32_t first_sid)
 {
   for (oc_virtual_device_t *v =
          (oc_virtual_device_t *)oc_list_head(g_vod_mapping_list);
@@ -471,11 +480,35 @@ vod_map_migrate_finish(oc_vod_map_migrate_fn_t migrate, uint32_t first_sid,
       continue;
     }
     if (migrate != NULL) {
-      migrate(v, step);
+      migrate(v, OC_VOD_MAP_MIGRATE_ROLLBACK);
     }
-    if (step == OC_VOD_MAP_MIGRATE_ROLLBACK) {
-      v->sid = 0;
+    v->sid = 0;
+    v->erase_index_data = false;
+  }
+}
+
+/* Erase the data at the indexes of the migrated entries (also of the entries
+ * migrated by an interrupted start). */
+static void
+vod_map_migrate_commit(oc_vod_map_migrate_fn_t migrate)
+{
+  bool changed = false;
+  for (oc_virtual_device_t *v =
+         (oc_virtual_device_t *)oc_list_head(g_vod_mapping_list);
+       v != NULL; v = v->next) {
+    if (!v->erase_index_data) {
+      continue;
     }
+    if (migrate != NULL && !migrate(v, OC_VOD_MAP_MIGRATE_COMMIT)) {
+      OC_ERR("oc_vod_map: cannot erase the stored data of VOD(%zu)", v->index);
+      continue;
+    }
+    v->erase_index_data = false;
+    changed = true;
+  }
+  // the data are erased again at the next start if the list is not stored
+  if (changed) {
+    vod_map_dump();
   }
 }
 
@@ -507,18 +540,16 @@ oc_vod_map_migrate_legacy_entries(oc_vod_map_migrate_fn_t migrate)
       ok = false;
       continue;
     }
+    v->erase_index_data = true;
     ++g_next_sid;
     changed = true;
   }
-  if (!changed) {
-    return ok;
-  }
-  if (!vod_map_dump()) {
-    vod_map_migrate_finish(migrate, first_sid, OC_VOD_MAP_MIGRATE_ROLLBACK);
+  if (changed && !vod_map_dump()) {
+    vod_map_migrate_rollback(migrate, first_sid);
     g_next_sid = first_sid;
     return false;
   }
-  vod_map_migrate_finish(migrate, first_sid, OC_VOD_MAP_MIGRATE_COMMIT);
+  vod_map_migrate_commit(migrate);
   return ok;
 }
 

@@ -71,6 +71,9 @@ typedef struct oc_virtual_device_s
   bool is_vod_online; ///< the bridged device is online (the VOD was not
                       ///< removed by oc_bridge_remove_virtual_device)
   bool is_vod_connected; ///< the connectivity of the VOD is initialized
+  bool erase_index_data; ///< internal: the data stored with the index by a
+                         ///< previous version are moved to the storage id but
+                         ///< not erased yet
 } oc_virtual_device_t;
 
 /**

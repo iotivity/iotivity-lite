@@ -784,8 +784,7 @@ bridge_storage_load(const char *tag, uint8_t **data)
     return -1;
   }
   long ret = oc_storage_read(tag, buf, buf_size);
-  if (ret == -ENOENT || ret == 0 || (size < 0 && ret < 0)) {
-    // no data, or the data cannot be read without their size (no store)
+  if (ret == -ENOENT || ret == 0) {
     free(buf);
     return 0;
   }
@@ -808,16 +807,26 @@ bridge_storage_has_data(const char *tag)
   return size != 0;
 }
 
+static bool
+bridge_storage_erase_tag(const char *tag)
+{
+  return oc_storage_write(tag, (const uint8_t *)"", 0) >= 0;
+}
+
 /* Copy the stored data from the index-based tag to the target tag. Data at the
  * target tag are written by an interrupted migration (the data at the index
- * are erased only after the migration is stored), they are overwritten. */
+ * are erased only after the migration is stored), they are overwritten. If
+ * there are no data at the index, the data at the target tag are erased if
+ * clear_target is set (a copy of another device made by an interrupted
+ * migration), otherwise they are kept (moved before). */
 static bool
-bridge_storage_copy(const char *from, const char *to)
+bridge_storage_copy(const char *from, const char *to, bool clear_target)
 {
   uint8_t *data = NULL;
   long size = bridge_storage_load(from, &data);
   if (size == 0) {
-    return true;
+    return !clear_target || !bridge_storage_has_data(to) ||
+           bridge_storage_erase_tag(to);
   }
   bool ok =
     size > 0 && oc_storage_write(to, data, (size_t)size) == size;
@@ -834,25 +843,33 @@ typedef enum {
 } bridge_storage_erase_t;
 
 /* Erase the data at the index or the copies of the data that are still stored
- * at the index. */
-static void
+ * at the index. Returns false if some data cannot be erased. */
+static bool
 bridge_storage_erase(size_t device, const char *suffix,
                      const char *const *names, size_t names_count,
                      bridge_storage_erase_t what)
 {
   char index_suffix[32];
   snprintf(index_suffix, sizeof(index_suffix), "_%zu", device);
+  bool ok = true;
   for (size_t i = 0; i < names_count; ++i) {
     char from[OC_STORAGE_SVR_TAG_MAX];
     char to[OC_STORAGE_SVR_TAG_MAX];
     if (!bridge_storage_tag(names[i], index_suffix, from, sizeof(from)) ||
-        !bridge_storage_tag(names[i], suffix, to, sizeof(to)) ||
-        !bridge_storage_has_data(from)) {
+        !bridge_storage_tag(names[i], suffix, to, sizeof(to))) {
+      ok = false;
       continue;
     }
-    oc_storage_write(what == BRIDGE_STORAGE_ERASE_SOURCES ? from : to,
-                     (const uint8_t *)"", 0);
+    if (!bridge_storage_has_data(from)) {
+      continue;
+    }
+    if (!bridge_storage_erase_tag(what == BRIDGE_STORAGE_ERASE_SOURCES ? from
+                                                                       : to)) {
+      OC_ERR("oc_bridge: cannot erase stored data");
+      ok = false;
+    }
   }
+  return ok;
 }
 
 /* Copy the stored data from the index-based tags of a device stored by a
@@ -860,7 +877,8 @@ bridge_storage_erase(size_t device, const char *suffix,
  * migration can be repeated; on failure the copies are erased. */
 static bool
 bridge_storage_copy_all(size_t device, const char *suffix,
-                        const char *const *names, size_t names_count)
+                        const char *const *names, size_t names_count,
+                        bool clear_target)
 {
   char index_suffix[32];
   snprintf(index_suffix, sizeof(index_suffix), "_%zu", device);
@@ -869,7 +887,7 @@ bridge_storage_copy_all(size_t device, const char *suffix,
     char to[OC_STORAGE_SVR_TAG_MAX];
     if (!bridge_storage_tag(names[i], index_suffix, from, sizeof(from)) ||
         !bridge_storage_tag(names[i], suffix, to, sizeof(to)) ||
-        !bridge_storage_copy(from, to)) {
+        !bridge_storage_copy(from, to, clear_target)) {
       bridge_storage_erase(device, suffix, names, names_count,
                            BRIDGE_STORAGE_ERASE_COPIES);
       return false;
@@ -942,12 +960,17 @@ bridge_storage_migrate_bridge_device(size_t bridge_device)
   }
   OC_DBG("oc_bridge: moving stored data of the bridge device(%zu)",
          bridge_device);
-  if (!bridge_storage_copy_all(bridge_device, "_b", stores, count)) {
+  // the data at the index are erased by an interrupted migration, the copies
+  // are kept
+  if (!bridge_storage_copy_all(bridge_device, "_b", stores, count, false)) {
     return false;
   }
-  bridge_storage_erase(bridge_device, "_b", stores, count,
-                       BRIDGE_STORAGE_ERASE_SOURCES);
-  return true;
+  // the VOD mapping list (the last one) is erased only if the other data are
+  // erased, otherwise the migration is repeated at the next start
+  return bridge_storage_erase(bridge_device, "_b", stores, count - 1,
+                              BRIDGE_STORAGE_ERASE_SOURCES) &&
+         bridge_storage_erase(bridge_device, "_b", &stores[count - 1], 1,
+                              BRIDGE_STORAGE_ERASE_SOURCES);
 }
 
 static bool
@@ -959,13 +982,15 @@ bridge_storage_migrate_vod(const oc_virtual_device_t *vod,
   switch (step) {
   case OC_VOD_MAP_MIGRATE_COPY:
     OC_DBG("oc_bridge: moving stored data of VOD(%zu)", vod->index);
+    // the data at the index are erased only after the storage id is stored,
+    // a copy without the data at the index belongs to another VOD (made by an
+    // interrupted migration with other storage ids)
     return bridge_storage_copy_all(vod->index, suffix, g_bridge_device_stores,
-                                   OC_ARRAY_SIZE(g_bridge_device_stores));
+                                   OC_ARRAY_SIZE(g_bridge_device_stores), true);
   case OC_VOD_MAP_MIGRATE_COMMIT:
-    bridge_storage_erase(vod->index, suffix, g_bridge_device_stores,
-                         OC_ARRAY_SIZE(g_bridge_device_stores),
-                         BRIDGE_STORAGE_ERASE_SOURCES);
-    return true;
+    return bridge_storage_erase(vod->index, suffix, g_bridge_device_stores,
+                                OC_ARRAY_SIZE(g_bridge_device_stores),
+                                BRIDGE_STORAGE_ERASE_SOURCES);
   case OC_VOD_MAP_MIGRATE_ROLLBACK:
     bridge_storage_erase(vod->index, suffix, g_bridge_device_stores,
                          OC_ARRAY_SIZE(g_bridge_device_stores),

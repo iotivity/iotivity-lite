@@ -282,6 +282,13 @@ TEST_F(TestVodMap, LoadInvalidEntries)
     ++count;
   }
   EXPECT_EQ(4, count);
+  // the legacy entry is stored without a storage id, it is loaded again
+  oc_vod_map_free();
+  oc_vod_map_init(kBridgeDeviceID);
+  EXPECT_EQ(8, Get("vod10", "BLE"));
+  legacy = oc_vod_map_get_mapping_entry(8);
+  ASSERT_NE(nullptr, legacy);
+  EXPECT_EQ(0, legacy->sid);
   // the legacy entry keeps no storage id if its data cannot be moved
   EXPECT_FALSE(oc_vod_map_migrate_legacy_entries(
     [](const oc_virtual_device_t *, oc_vod_map_migrate_step_t step) {
@@ -294,6 +301,118 @@ TEST_F(TestVodMap, LoadInvalidEntries)
       return true;
     }));
   EXPECT_EQ(9, legacy->sid);
+}
+
+static int
+encodeLegacyEntry(size_t, const void *data)
+{
+  // the format of a previous version: no storage ids
+  const auto *id = static_cast<const std::string *>(data);
+  oc_rep_start_root_object();
+  oc_rep_open_array(root, vods);
+  oc_rep_object_array_begin_item(vods);
+  oc_rep_set_byte_string(vods, vod_id,
+                         reinterpret_cast<const uint8_t *>(id->c_str()),
+                         id->length());
+  oc_rep_set_text_string(vods, econame, "BLE");
+  oc_rep_set_int(vods, index, 1);
+  oc_rep_object_array_end_item(vods);
+  oc_rep_close_array(root, vods);
+  oc_rep_end_root_object();
+  return oc_rep_get_cbor_errno();
+}
+
+static std::vector<oc_vod_map_migrate_step_t> g_migrate_steps;
+
+TEST_F(TestVodMap, MigrateLegacyEntries_StoreFailure)
+{
+  oc_vod_map_free();
+  // the largest legacy list that can be stored, the list with the storage id
+  // cannot be stored
+  std::string id;
+  for (size_t len = OC_MAX_APP_DATA_SIZE; len > 0; --len) {
+    id.assign(len, 'x');
+    if (oc_storage_data_save(OC_VOD_MAP_STORE_NAME, kBridgeDeviceID,
+                             encodeLegacyEntry, &id) > 0) {
+      break;
+    }
+  }
+  oc_vod_map_init(kBridgeDeviceID);
+  const oc_virtual_device_t *vod = oc_vod_map_get_mapping_entry(1);
+  ASSERT_NE(nullptr, vod);
+  ASSERT_EQ(0, vod->sid);
+
+  g_migrate_steps.clear();
+  EXPECT_FALSE(oc_vod_map_migrate_legacy_entries(
+    [](const oc_virtual_device_t *, oc_vod_map_migrate_step_t step) {
+      g_migrate_steps.push_back(step);
+      return true;
+    }));
+  // the copies are erased and the entry keeps no storage id
+  std::vector<oc_vod_map_migrate_step_t> expected{
+    OC_VOD_MAP_MIGRATE_COPY, OC_VOD_MAP_MIGRATE_ROLLBACK
+  };
+  EXPECT_EQ(expected, g_migrate_steps);
+  EXPECT_EQ(0, vod->sid);
+
+  // the stored list is not changed, the migration is retried after a restart
+  oc_vod_map_free();
+  oc_vod_map_init(kBridgeDeviceID);
+  vod = oc_vod_map_get_mapping_entry(1);
+  ASSERT_NE(nullptr, vod);
+  EXPECT_EQ(0, vod->sid);
+}
+
+TEST_F(TestVodMap, MigrateLegacyEntries_EraseFailure)
+{
+  oc_vod_map_free();
+  std::string id = "vod1";
+  ASSERT_LT(0, oc_storage_data_save(OC_VOD_MAP_STORE_NAME, kBridgeDeviceID,
+                                    encodeLegacyEntry, &id));
+  oc_vod_map_init(kBridgeDeviceID);
+
+  // the data at the index cannot be erased
+  g_migrate_steps.clear();
+  EXPECT_TRUE(oc_vod_map_migrate_legacy_entries(
+    [](const oc_virtual_device_t *, oc_vod_map_migrate_step_t step) {
+      g_migrate_steps.push_back(step);
+      return step != OC_VOD_MAP_MIGRATE_COMMIT;
+    }));
+  std::vector<oc_vod_map_migrate_step_t> expected{
+    OC_VOD_MAP_MIGRATE_COPY, OC_VOD_MAP_MIGRATE_COMMIT
+  };
+  EXPECT_EQ(expected, g_migrate_steps);
+  const oc_virtual_device_t *vod = oc_vod_map_get_mapping_entry(1);
+  ASSERT_NE(nullptr, vod);
+  uint32_t sid = vod->sid;
+  EXPECT_NE(0, sid);
+
+  // the data are erased at the next start, the storage id is kept
+  oc_vod_map_free();
+  oc_vod_map_init(kBridgeDeviceID);
+  g_migrate_steps.clear();
+  EXPECT_TRUE(oc_vod_map_migrate_legacy_entries(
+    [](const oc_virtual_device_t *, oc_vod_map_migrate_step_t step) {
+      g_migrate_steps.push_back(step);
+      return true;
+    }));
+  expected = { OC_VOD_MAP_MIGRATE_COMMIT };
+  EXPECT_EQ(expected, g_migrate_steps);
+  vod = oc_vod_map_get_mapping_entry(1);
+  ASSERT_NE(nullptr, vod);
+  EXPECT_EQ(sid, vod->sid);
+  EXPECT_FALSE(vod->erase_index_data);
+
+  // and not again
+  oc_vod_map_free();
+  oc_vod_map_init(kBridgeDeviceID);
+  g_migrate_steps.clear();
+  EXPECT_TRUE(oc_vod_map_migrate_legacy_entries(
+    [](const oc_virtual_device_t *, oc_vod_map_migrate_step_t step) {
+      g_migrate_steps.push_back(step);
+      return true;
+    }));
+  EXPECT_TRUE(g_migrate_steps.empty());
 }
 
 TEST_F(TestVodMap, StorageIdsAreNotReused)

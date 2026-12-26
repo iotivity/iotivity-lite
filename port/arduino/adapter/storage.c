@@ -120,15 +120,16 @@ oc_storage_read(const char *store, uint8_t *buf, size_t len)
   sdfile_open_read(_file_holder, g_store_path, O_RDONLY);
   if (!sdfile_isOpen(_file_holder)) {
     OC_ERR("error opening %s", g_store_path);
-    return -1;
+    return -ENOENT;
   }
-  while (sdfile_available(_file_holder)) {
-    // TODO: check for overflow of buffer
-    if ((len = sdfile_read(_file_holder, buf, len)) == -1) {
+  long ret = 0;
+  if (sdfile_available(_file_holder)) {
+    ret = sdfile_read(_file_holder, buf, len);
+    if (ret < 0) {
       OC_ERR("Error reading from: %s", g_store_path);
     }
   }
   sdfile_close(_file_holder);
-  return len;
+  return ret;
 }
 #endif /* OC_SECURITY */
