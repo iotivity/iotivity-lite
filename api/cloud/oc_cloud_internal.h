@@ -91,6 +91,14 @@ void oc_cloud_shutdown(void);
 bool oc_cloud_init_device_at_index(size_t device);
 
 /**
+ * @brief Remove the callbacks (delayed callbacks and the session event
+ * callback) which reference the context.
+ *
+ * @param ctx the context (cannot be NULL)
+ */
+void cloud_context_remove_callbacks(oc_cloud_context_t *ctx) OC_NONNULL();
+
+/**
  * @brief Deinitialize cloud data of a removed device (the cloud manager of the
  * device is stopped, the stored cloud data of the device are not changed).
  *

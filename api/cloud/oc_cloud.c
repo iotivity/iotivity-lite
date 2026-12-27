@@ -595,6 +595,20 @@ oc_cloud_init(void)
   return true;
 }
 
+void
+cloud_context_remove_callbacks(oc_cloud_context_t *ctx)
+{
+  oc_remove_delayed_callback(ctx, restart_manager);
+  oc_remove_delayed_callback(ctx, start_manager);
+  cloud_rd_reset_context(ctx);
+  cloud_manager_stop(ctx);
+  oc_cloud_deregister_stop(ctx);
+#ifdef OC_SESSION_EVENTS
+  oc_remove_session_event_callback_v1(cloud_ep_session_event_handler, ctx,
+                                      false);
+#endif /* OC_SESSION_EVENTS */
+}
+
 bool
 oc_cloud_init_device_at_index(size_t device)
 {
@@ -617,25 +631,16 @@ oc_cloud_deinit_device_at_index(size_t device)
   // context) are invoked while the context is valid: the requests sent to any
   // endpoint (also to an endpoint replaced by a restart or an endpoint which is
   // not closed by oc_cloud_reset_endpoint, e.g. UDP); the callbacks scheduled
-  // by the handlers are removed below. The device must not be removed from a
-  // handler of its cloud request (the handler uses the context after it
-  // returns).
+  // by the handlers are removed below (a handler which removed the device is
+  // skipped, it can use the context until the context is deallocated)
   oc_client_cbs_free_by_device(device, OC_CONNECTION_CLOSED);
   oc_cloud_reset_endpoint(ctx);
-  oc_remove_delayed_callback(ctx, restart_manager);
-  oc_remove_delayed_callback(ctx, start_manager);
-  cloud_rd_reset_context(ctx);
-  cloud_manager_stop(ctx);
-  oc_cloud_deregister_stop(ctx);
-#ifdef OC_SESSION_EVENTS
   // removed after the handlers (a callback of the application invoked by a
-  // handler can start the cloud manager again, which adds the callback)
-  oc_remove_session_event_callback_v1(cloud_ep_session_event_handler, ctx,
-                                      false);
-#endif /* OC_SESSION_EVENTS */
-  // the stored cloud data of the removed device are kept (the pending storing
-  // of the data is removed with the context)
-  cloud_context_deinit_v1(ctx, false);
+  // handler can start the cloud manager again)
+  cloud_context_remove_callbacks(ctx);
+  // the context is deallocated asynchronously (the device can be removed by a
+  // callback which uses the context after it returns)
+  cloud_context_remove(ctx);
 #ifdef OC_NETWORK_MONITOR
   if (cloud_context_size() == 0) {
     oc_remove_network_interface_event_callback(cloud_interface_event_handler);
@@ -664,6 +669,7 @@ oc_cloud_shutdown(void)
     cloud_context_deinit(ctx);
     OC_CLOUD_DBG("cloud_shutdown for %zu", device);
   }
+  cloud_context_free_removed();
   oc_ri_on_delete_resource_remove_callback(oc_cloud_delete_resource);
   g_cloud_initialized = false;
 }

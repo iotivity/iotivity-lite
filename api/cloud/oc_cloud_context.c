@@ -27,6 +27,7 @@
 #include "api/cloud/oc_cloud_manager_internal.h"
 #include "api/cloud/oc_cloud_rd_internal.h"
 #include "api/cloud/oc_cloud_store_internal.h"
+#include "oc_api.h"
 #include "oc_core_res.h"
 #include "oc_endpoint.h"
 #include "oc_session_events.h"
@@ -98,6 +99,8 @@ cloud_context_init(size_t device)
   ctx->cloud_ep = oc_new_endpoint();
   ctx->selected_identity_cred_id = -1;
   oc_cloud_store_initialize(&ctx->store, cloud_context_on_server_change, ctx);
+  // the stored data of the device are loaded and stored
+  ctx->store.device = device;
   oc_cloud_store_load(&ctx->store);
   ctx->store.status &=
     ~(OC_CLOUD_LOGGED_IN | OC_CLOUD_TOKEN_EXPIRY | OC_CLOUD_REFRESHED_TOKEN |
@@ -114,7 +117,7 @@ cloud_context_init(size_t device)
 }
 
 void
-cloud_context_deinit_v1(oc_cloud_context_t *ctx, bool reinitialize_storage)
+cloud_context_deinit(oc_cloud_context_t *ctx)
 {
   if (ctx == NULL) {
     return;
@@ -123,9 +126,7 @@ cloud_context_deinit_v1(oc_cloud_context_t *ctx, bool reinitialize_storage)
   cloud_rd_deinit(ctx);
   // In the case of a factory reset, the cloud data may remain on the device
   // when the device is shut down during de-registration.
-  if (reinitialize_storage) {
-    reinitialize_cloud_storage(ctx);
-  }
+  reinitialize_cloud_storage(ctx);
   oc_cloud_store_deinitialize(&ctx->store);
   oc_cloud_close_endpoint(ctx->cloud_ep);
   oc_free_endpoint(ctx->cloud_ep);
@@ -133,10 +134,54 @@ cloud_context_deinit_v1(oc_cloud_context_t *ctx, bool reinitialize_storage)
   oc_memb_free(&g_cloud_context_pool, ctx);
 }
 
-void
-cloud_context_deinit(oc_cloud_context_t *ctx)
+/* The contexts of the removed devices: they are freed asynchronously (a
+ * callback which removed the device can use the context after it returns). */
+OC_LIST(g_cloud_removed_context_list);
+
+static void
+cloud_context_free_removed_context(oc_cloud_context_t *ctx)
 {
-  cloud_context_deinit_v1(ctx, true);
+  // the callbacks scheduled after the removal (e.g. by the callback which
+  // removed the device) are removed
+  cloud_context_remove_callbacks(ctx);
+  oc_cloud_registration_context_deinit(&ctx->registration_ctx);
+  cloud_rd_deinit(ctx);
+  oc_cloud_store_deinitialize(&ctx->store);
+  oc_list_remove(g_cloud_removed_context_list, ctx);
+  oc_free_endpoint(ctx->cloud_ep);
+  oc_memb_free(&g_cloud_context_pool, ctx);
+}
+
+static oc_event_callback_retval_t
+cloud_context_free_removed_async(void *data)
+{
+  cloud_context_free_removed_context((oc_cloud_context_t *)data);
+  return OC_EVENT_DONE;
+}
+
+void
+cloud_context_remove(oc_cloud_context_t *ctx)
+{
+  oc_cloud_registration_context_deinit(&ctx->registration_ctx);
+  cloud_rd_deinit(ctx);
+  // the stored cloud data of the removed device are kept (the pending storing
+  // of the data is removed)
+  oc_cloud_store_deinitialize(&ctx->store);
+  oc_cloud_close_endpoint(ctx->cloud_ep);
+  oc_list_remove(g_cloud_context_list, ctx);
+  oc_list_add(g_cloud_removed_context_list, ctx);
+  oc_set_delayed_callback(ctx, cloud_context_free_removed_async, 0);
+}
+
+void
+cloud_context_free_removed(void)
+{
+  oc_cloud_context_t *ctx = oc_list_head(g_cloud_removed_context_list);
+  while (ctx != NULL) {
+    oc_remove_delayed_callback(ctx, cloud_context_free_removed_async);
+    cloud_context_free_removed_context(ctx);
+    ctx = oc_list_head(g_cloud_removed_context_list);
+  }
 }
 
 oc_cloud_context_t *

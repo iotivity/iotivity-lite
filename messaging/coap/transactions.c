@@ -275,6 +275,31 @@ coap_free_all_transactions(void)
 }
 
 void
+coap_free_transactions_by_device(size_t device, oc_status_t code)
+{
+#ifndef OC_CLIENT
+  (void)code;
+#endif /* !OC_CLIENT */
+  coap_transaction_t *t = (coap_transaction_t *)oc_list_head(transactions_list);
+  while (t != NULL) {
+    coap_transaction_t *next = t->next;
+    if (t->message->endpoint.device == device) {
+#ifdef OC_CLIENT
+      int count = oc_list_length(transactions_list);
+      /* Remove the client callback tied to this transaction */
+      oc_ri_free_client_cbs_by_mid_v1(t->mid, code);
+      if ((count - oc_list_length(transactions_list)) > 0) {
+        t = (coap_transaction_t *)oc_list_head(transactions_list);
+        continue;
+      }
+#endif /* OC_CLIENT */
+      coap_clear_transaction(t);
+    }
+    t = next;
+  }
+}
+
+void
 coap_free_transactions_by_endpoint(const oc_endpoint_t *endpoint,
                                    oc_status_t code)
 {

@@ -22,6 +22,7 @@
 #ifdef OC_CLIENT
 
 #include "api/client/oc_client_cb_internal.h"
+#include "api/oc_core_res_internal.h"
 #include "api/oc_discovery_internal.h"
 #include "api/oc_event_callback_internal.h"
 #include "api/oc_helpers_internal.h"
@@ -65,15 +66,40 @@ typedef struct client_cb_match_address_t
   oc_method_t method;
 } client_cb_match_address_t;
 
-/* No request is sent by the device (it is being removed). */
-static size_t g_blocked_device = SIZE_MAX;
+/* The devices which send no request (they are being removed, a nested removal
+ * adds its device). */
+static oc_client_cbs_block_t *g_blocked_devices = NULL;
 
-size_t
-oc_client_cbs_set_blocked_device(size_t device)
+void
+oc_client_cbs_block_device(oc_client_cbs_block_t *block, size_t device)
 {
-  size_t prev = g_blocked_device;
-  g_blocked_device = device;
-  return prev;
+  block->device = device;
+  block->next = g_blocked_devices;
+  g_blocked_devices = block;
+}
+
+void
+oc_client_cbs_unblock_device(const oc_client_cbs_block_t *block)
+{
+  oc_client_cbs_block_t **b = &g_blocked_devices;
+  while (*b != NULL && *b != block) {
+    b = &(*b)->next;
+  }
+  if (*b != NULL) {
+    *b = block->next;
+  }
+}
+
+static bool
+client_cbs_is_device_blocked(size_t device)
+{
+  for (const oc_client_cbs_block_t *b = g_blocked_devices; b != NULL;
+       b = b->next) {
+    if (b->device == device) {
+      return true;
+    }
+  }
+  return false;
 }
 
 oc_client_cb_t *
@@ -82,7 +108,7 @@ oc_ri_alloc_client_cb(const char *uri, const oc_endpoint_t *endpoint,
                       oc_client_handler_t handler, oc_qos_t qos,
                       void *user_data)
 {
-  if (endpoint != NULL && endpoint->device == g_blocked_device) {
+  if (endpoint != NULL && client_cbs_is_device_blocked(endpoint->device)) {
     OC_ERR("cannot add client callback: device(%zu) is being removed",
            endpoint->device);
     return NULL;
@@ -636,6 +662,19 @@ oc_client_cb_invoke(const coap_packet_t *response, oc_client_cb_t *cb,
   }
 
   cb->ref_count = 0;
+
+#ifdef OC_HAS_FEATURE_DEVICE_ADD
+  // the handler removed the device of the callback (the callback is skipped by
+  // the removal while it is invoked), e.g. an observation is not kept
+  if (!cb->multicast && !cb->discovery &&
+      oc_core_device_is_removed(cb->endpoint.device)) {
+    oc_client_cb_free(cb);
+#ifdef OC_BLOCK_WISE
+    *response_state = NULL;
+#endif /* OC_BLOCK_WISE */
+    return true;
+  }
+#endif /* OC_HAS_FEATURE_DEVICE_ADD */
 
   if (client_response.observe_option == OC_COAP_OPTION_OBSERVE_NOT_SET &&
       !separate && !cb->discovery) {

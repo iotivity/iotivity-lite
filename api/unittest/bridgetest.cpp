@@ -307,11 +307,57 @@ TEST_F(TestBridge, AddVirtualDevice_CloudContext)
   ASSERT_NE(nullptr, ctx);
   EXPECT_EQ(index, oc_cloud_get_device(ctx));
 
-  // the context is freed with the deleted VOD
+  // the context is removed with the deleted VOD (and deallocated
+  // asynchronously)
   ASSERT_EQ(0, oc_bridge_delete_virtual_device(index));
   EXPECT_EQ(nullptr, oc_cloud_get_context(index));
   EXPECT_NE(nullptr, oc_cloud_get_context(kBridgeDeviceID));
+  oc::TestDevice::PoolEventsMsV1(10ms);
 }
+
+TEST_F(TestBridge, AddVirtualDevice_CloudContextDeletedNotFreed)
+{
+  size_t index = AddVOD(kVOD1);
+  ASSERT_NE(0, index);
+  // the context of the deleted VOD is deallocated by the shutdown (the
+  // asynchronous deallocation is not run)
+  ASSERT_EQ(0, oc_bridge_delete_virtual_device(index));
+  EXPECT_EQ(nullptr, oc_cloud_get_context(index));
+}
+
+#ifdef OC_STORAGE
+TEST_F(TestBridge, AddVirtualDevice_CloudStoreOfVOD)
+{
+#ifdef OC_SECURITY
+  // the cloud data of an owned device are kept at a restart
+  SetOwned(kBridgeDeviceID, true);
+  oc_sec_dump_doxm(kBridgeDeviceID);
+  oc_sec_dump_pstat(kBridgeDeviceID);
+#endif /* OC_SECURITY */
+  oc_cloud_context_t *bridgeCtx = oc_cloud_get_context(kBridgeDeviceID);
+  ASSERT_NE(nullptr, bridgeCtx);
+  const std::string bridgeServer{ "coaps+tcp://bridge.cloud:5684" };
+  ASSERT_EQ(0, oc_cloud_provision_conf_resource(
+                 bridgeCtx, bridgeServer.c_str(), "access_token",
+                 "00000000-0000-0000-0000-000000000001", "apn"));
+  oc::TestDevice::PoolEventsMsV1(10ms);
+
+  size_t index = AddVOD(kVOD1);
+  ASSERT_NE(0, index);
+  const oc_cloud_context_t *ctx = oc_cloud_get_context(index);
+  ASSERT_NE(nullptr, ctx);
+  oc::TestDevice::PoolEventsMsV1(10ms);
+
+  // the VOD does not use (or reset) the stored cloud data of the bridge
+  oc::TestDevice::StopServer();
+  StartBridge();
+  bridgeCtx = oc_cloud_get_context(kBridgeDeviceID);
+  ASSERT_NE(nullptr, bridgeCtx);
+  const oc_string_t *server = oc_cloud_get_server_uri(bridgeCtx);
+  ASSERT_NE(nullptr, server);
+  EXPECT_STREQ(bridgeServer.c_str(), oc_string(*server));
+}
+#endif /* OC_STORAGE */
 #endif /* OC_CLIENT && OC_CLOUD */
 
 #ifdef OC_SECURITY

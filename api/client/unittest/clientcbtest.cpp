@@ -360,13 +360,26 @@ TEST_F(TestClientCB, BlockedDevice)
 {
   oc_endpoint_t ep1 = oc::endpoint::FromString("coap://[::1]:5683");
   ep1.device = 1;
+  oc_endpoint_t ep2 = oc::endpoint::FromString("coap://[::1]:5683");
+  ep2.device = 2;
   oc_endpoint_t ep0 = oc::endpoint::FromString("coap://[::1]:5683");
   ep0.device = 0;
-  EXPECT_EQ(SIZE_MAX, oc_client_cbs_set_blocked_device(1));
+  oc_client_cbs_block_t block1;
+  oc_client_cbs_block_device(&block1, 1);
   // no request of the blocked device
   EXPECT_EQ(nullptr, allocDummyClientCB("/blocked", &ep1));
   EXPECT_NE(nullptr, allocDummyClientCB("/allowed", &ep0));
-  EXPECT_EQ(1, oc_client_cbs_set_blocked_device(SIZE_MAX));
+
+  // a nested block keeps the outer device blocked
+  oc_client_cbs_block_t block2;
+  oc_client_cbs_block_device(&block2, 2);
+  EXPECT_EQ(nullptr, allocDummyClientCB("/blocked", &ep1));
+  EXPECT_EQ(nullptr, allocDummyClientCB("/blocked", &ep2));
+  oc_client_cbs_unblock_device(&block2);
+  EXPECT_EQ(nullptr, allocDummyClientCB("/blocked", &ep1));
+  EXPECT_NE(nullptr, allocDummyClientCB("/unblocked", &ep2));
+
+  oc_client_cbs_unblock_device(&block1);
   EXPECT_NE(nullptr, allocDummyClientCB("/unblocked", &ep1));
 }
 
@@ -383,11 +396,12 @@ TEST_F(TestClientCB, FreeByDevice_BlockedDevice)
                                              handler, LOW_QOS, nullptr);
   ASSERT_NE(nullptr, cb);
   uint16_t mid = cb->mid;
-  oc_client_cbs_set_blocked_device(1);
+  oc_client_cbs_block_t block;
+  oc_client_cbs_block_device(&block, 1);
   g_resentMid = 0;
   // the handler cannot send the request again
   oc_client_cbs_free_by_device(1, OC_CONNECTION_CLOSED);
-  oc_client_cbs_set_blocked_device(SIZE_MAX);
+  oc_client_cbs_unblock_device(&block);
   EXPECT_EQ(nullptr, oc_ri_find_client_cb_by_mid(mid));
   EXPECT_EQ(0, g_resentMid);
 }

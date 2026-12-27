@@ -21,6 +21,7 @@
 #include "api/oc_event_callback_internal.h"
 #include "api/oc_platform_internal.h"
 #include "messaging/coap/oc_coap.h"
+#include "messaging/coap/transactions_internal.h"
 #include "oc_api.h"
 #include "oc_core_res.h"
 #include "oc_core_res_internal.h"
@@ -794,12 +795,16 @@ oc_core_remove_device_at_index(size_t index)
 
 #ifdef OC_CLIENT
   // the handlers invoked by the removal cannot send a request of the device
-  size_t blocked = oc_client_cbs_set_blocked_device(index);
+  oc_client_cbs_block_t block;
+  oc_client_cbs_block_device(&block, index);
 #endif /* OC_CLIENT */
 #ifdef OC_CORE_DEVICE_CLOUD
   // the cloud manager of the device is stopped before its data are freed
   oc_cloud_deinit_device_at_index(index);
 #endif /* OC_CORE_DEVICE_CLOUD */
+  // the pending transactions of the device (e.g. retransmitted UDP requests)
+  // are freed, the callbacks of the requests are notified
+  coap_free_transactions_by_device(index, OC_CONNECTION_CLOSED);
 #ifdef OC_CLIENT
   // the pending requests sent by the removed device are finished
   oc_client_cbs_free_by_device(index, OC_CONNECTION_CLOSED);
@@ -821,7 +826,7 @@ oc_core_remove_device_at_index(size_t index)
 
   core_set_device_removed(index, true);
 #ifdef OC_CLIENT
-  oc_client_cbs_set_blocked_device(blocked);
+  oc_client_cbs_unblock_device(&block);
 #endif /* OC_CLIENT */
   return true;
 }

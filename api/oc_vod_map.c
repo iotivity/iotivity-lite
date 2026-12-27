@@ -252,6 +252,9 @@ vod_map_dump_journaled(void)
     if (pending) {
       vod_map_dump_to(OC_VOD_MAP_MIGRATION_STORE_NAME);
     }
+    // the copy is loaded at the next start: the list (e.g. restored by the
+    // caller) is stored again by oc_vod_map_store_pending
+    g_journal_pending = true;
     return false;
   }
   return true;
