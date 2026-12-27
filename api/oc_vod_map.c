@@ -51,6 +51,9 @@ static bool g_migration_loaded = false;
 static bool g_load_incomplete = false;
 // the list stored before an unfinished migration exists, but it was not loaded
 static bool g_migration_undecoded = false;
+// the storing of the list failed after its copy was stored: the copy is the
+// only complete list until the list is stored
+static bool g_journal_pending = false;
 
 /* Indexes that are not assigned to a new VOD until the stack is restarted. */
 typedef struct vod_map_retired_t
@@ -177,6 +180,11 @@ vod_map_encode(size_t device, const void *data)
       if (v->erase_index_data) {
         oc_rep_set_boolean(vods, eraseidx, true);
       }
+      // the ecosystem name of an entry stored by a previous version is not
+      // checked, it stays accepted after the migration
+      if (!oc_bridge_is_valid_econame(oc_string(v->econame))) {
+        oc_rep_set_boolean(vods, ecolegacy, true);
+      }
     }
     oc_rep_object_array_end_item(vods);
   }
@@ -209,19 +217,35 @@ vod_map_dump(void)
 static bool
 vod_map_dump_journaled(void)
 {
-  if (!vod_map_dump_to(OC_VOD_MAP_MIGRATION_STORE_NAME)) {
+  // the copy stored by a failed call is the only complete list, it is not
+  // replaced until the list is stored
+  if (!g_journal_pending && !vod_map_dump_to(OC_VOD_MAP_MIGRATION_STORE_NAME)) {
+    // the stored list is not changed, the copy can be truncated by the failed
+    // storing (it would block the next start)
+    if (!oc_storage_data_clear(OC_VOD_MAP_MIGRATION_STORE_NAME,
+                               g_bridge_device)) {
+      OC_ERR("oc_vod_map: cannot erase the copy of the VOD mapping list");
+    }
     return false;
   }
   if (!vod_map_dump()) {
     // the list can be truncated by the failed storing, the copy is the only
     // complete list (a change that the caller reverts is loaded at the next
     // start, unless the list is stored again before)
+    g_journal_pending = true;
     return false;
   }
+  bool pending = g_journal_pending;
+  g_journal_pending = false;
   if (!oc_storage_data_clear(OC_VOD_MAP_MIGRATION_STORE_NAME,
                              g_bridge_device)) {
     OC_ERR("oc_vod_map: cannot erase the VOD mapping list before the "
            "migration");
+    // the copy of an earlier list would be loaded at the next start instead
+    // of the stored list
+    if (pending) {
+      vod_map_dump_to(OC_VOD_MAP_MIGRATION_STORE_NAME);
+    }
     return false;
   }
   return true;
@@ -276,10 +300,15 @@ vod_map_decode_entry_fields(const oc_rep_t *rep, bool legacy)
   }
   char *econame = NULL;
   size_t econame_len = 0;
+  bool econame_legacy = false;
   if (!oc_rep_get_string(rep, "econame", &econame, &econame_len) ||
       econame_len == 0 || econame_len != strlen(econame) ||
-      // a previous version did not check the econame
-      (!legacy && !oc_bridge_is_valid_econame(econame))) {
+      // a previous version did not check the econame (also of an entry
+      // migrated from it)
+      (!legacy &&
+       !(oc_rep_get_bool(rep, "ecolegacy", &econame_legacy) &&
+         econame_legacy) &&
+       !oc_bridge_is_valid_econame(econame))) {
     OC_ERR("oc_vod_map: decode 'econame' failed");
     return false;
   }
@@ -436,6 +465,7 @@ oc_vod_map_init(size_t bridge_device)
   g_bridge_device_set = true;
   g_next_sid = 1;
   g_load_incomplete = false;
+  g_journal_pending = false;
   // the list stored before an unfinished migration
   bool decoded = false;
   g_migration_loaded =
@@ -641,6 +671,7 @@ oc_vod_map_shutdown(void)
   g_bridge_device_set = false;
   g_migration_loaded = false;
   g_migration_undecoded = false;
+  g_journal_pending = false;
   g_load_incomplete = false;
   g_next_sid = 1;
 }

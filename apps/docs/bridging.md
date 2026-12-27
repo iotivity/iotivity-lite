@@ -43,7 +43,10 @@ devices of other (non-OCF) ecosystems are exposed as Virtual OCF Devices.
   earlier VOD) are erased when a new VOD gets it, so the VODs must be onboarded
   again. The stored list of VODs (`vodlist`, the `oic.r.vodlist` resource) is
   not deleted with them: an entry of an earlier VOD is removed when a new VOD
-  gets its storage id, until then it stays listed.
+  gets its storage id, until then it stays listed. If the move of the data of
+  a previous version is not finished, the data stored with the device indexes
+  must be deleted too (or the storage restored from a backup), otherwise a
+  device that gets such an index loads them.
 - The data of a previous version are moved to storage ids: a previous version
   cannot read the moved data, so going back to it needs a backup of the
   storage made before the upgrade.
@@ -54,10 +57,11 @@ devices of other (non-OCF) ecosystems are exposed as Virtual OCF Devices.
   loaded (e.g. its index is used by another entry) makes adding the bridge
   fail: its data stored with its index would be loaded by another device at the
   index. The ecosystem name of such an entry is not checked (a previous version
-  did not check it).
+  did not check it), also after the entry is moved to a storage id.
 - The VOD mapping list is stored as a copy (`vod_map_mig`) first, so an
   interrupted storing of the list does not lose it (the copy is loaded at the
-  next start).
+  next start). If storing the list fails, the copy is not replaced until the
+  list is stored (a retried change stores the list first).
 
 ## Bridge Device
 

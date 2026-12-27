@@ -34,6 +34,7 @@
 
 #include <array>
 #include <cstring>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -454,7 +455,7 @@ readStored(const char *name)
       0) {
     return {};
   }
-  std::vector<uint8_t> data(64);
+  std::vector<uint8_t> data(1024);
   long ret = oc_storage_read(tag.data(), data.data(), data.size());
   data.resize(ret > 0 ? static_cast<size_t>(ret) : 0);
   return data;
@@ -826,6 +827,86 @@ TEST_F(TestVodMap, AddMappingEntry_CopyErased)
   EXPECT_NE(0, Add(id, "BLE"));
   EXPECT_FALSE(hasStored(OC_VOD_MAP_MIGRATION_STORE_NAME));
   EXPECT_TRUE(hasStored(OC_VOD_MAP_STORE_NAME));
+}
+
+#ifdef __linux__
+static std::filesystem::path
+storedPath(const char *name)
+{
+  std::array<char, OC_STORAGE_SVR_TAG_MAX> tag{};
+  if (oc_storage_gen_svr_tag(name, kBridgeDeviceID, tag.data(), tag.size()) <
+      0) {
+    return {};
+  }
+  return std::filesystem::path(oc::TestStorage.Path()) / tag.data();
+}
+
+TEST_F(TestVodMap, AddMappingEntry_CopyKeptUntilStored)
+{
+  ASSERT_NE(0, Add("vod1", "BLE"));
+  // the list cannot be stored (e.g. a failed storing truncated it): the copy
+  // is the only complete list
+  std::filesystem::path list = storedPath(OC_VOD_MAP_STORE_NAME);
+  ASSERT_FALSE(list.empty());
+  std::filesystem::remove(list);
+  ASSERT_TRUE(std::filesystem::create_directory(list));
+  EXPECT_EQ(0, Add("vod2", "BLE"));
+  std::vector<uint8_t> copy = readStored(OC_VOD_MAP_MIGRATION_STORE_NAME);
+  ASSERT_FALSE(copy.empty());
+  // a retry does not replace the copy before the list is stored
+  EXPECT_EQ(0, Add("vod3", "BLE"));
+  EXPECT_EQ(copy, readStored(OC_VOD_MAP_MIGRATION_STORE_NAME));
+  // the list is stored, the copy is erased
+  std::filesystem::remove_all(list);
+  size_t index3 = Add("vod3", "BLE");
+  ASSERT_NE(0, index3);
+  EXPECT_FALSE(hasStored(OC_VOD_MAP_MIGRATION_STORE_NAME));
+  oc_vod_map_free();
+  oc_vod_map_init(kBridgeDeviceID);
+  EXPECT_NE(0, Get("vod1", "BLE"));
+  EXPECT_EQ(0, Get("vod2", "BLE"));
+  EXPECT_EQ(index3, Get("vod3", "BLE"));
+}
+#endif /* __linux__ */
+
+static int
+encodeLegacyEntryUnknownEconame(size_t, const void *)
+{
+  // an entry of a previous version with an econame unknown to this version
+  oc_rep_start_root_object();
+  oc_rep_open_array(root, vods);
+  oc_rep_object_array_begin_item(vods);
+  oc_rep_set_byte_string(vods, vod_id, reinterpret_cast<const uint8_t *>("v1"),
+                         2);
+  oc_rep_set_text_string(vods, econame, "Matter");
+  oc_rep_set_int(vods, index, 2);
+  oc_rep_object_array_end_item(vods);
+  oc_rep_close_array(root, vods);
+  oc_rep_end_root_object();
+  return oc_rep_get_cbor_errno();
+}
+
+TEST_F(TestVodMap, MigrateLegacyEntries_UnknownEconameKept)
+{
+  oc_vod_map_free();
+  ASSERT_LT(0, oc_storage_data_save(OC_VOD_MAP_STORE_NAME, kBridgeDeviceID,
+                                    encodeLegacyEntryUnknownEconame, nullptr));
+  oc_vod_map_init(kBridgeDeviceID);
+  EXPECT_TRUE(oc_vod_map_migrate_legacy_entries(
+    [](const oc_virtual_device_t *, oc_vod_map_migrate_step_t) {
+      return true;
+    }));
+  const oc_virtual_device_t *vod = oc_vod_map_get_mapping_entry(2);
+  ASSERT_NE(nullptr, vod);
+  uint32_t sid = vod->sid;
+  EXPECT_NE(0, sid);
+  // the migrated entry is loaded after a restart
+  oc_vod_map_free();
+  oc_vod_map_init(kBridgeDeviceID);
+  vod = oc_vod_map_get_mapping_entry(2);
+  ASSERT_NE(nullptr, vod);
+  EXPECT_EQ(sid, vod->sid);
+  EXPECT_STREQ("Matter", oc_string(vod->econame));
 }
 
 TEST_F(TestVodMap, ReassignIndex_NotMigrated)
