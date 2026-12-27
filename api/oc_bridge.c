@@ -77,6 +77,9 @@ static bool bridge_storage_migrate_vod(const oc_virtual_device_t *vod,
 /* The vods property of oic.r.vodlist: the owned VODs */
 OC_LIST(g_vods);
 static oc_resource_t *g_vodlist_res = NULL;
+// the list of VODs was changed but it was not stored, it is stored again when
+// a VOD is added
+static bool g_vods_store_pending = false;
 static size_t g_bridge_device = 0;
 #ifdef OC_SECURITY
 /* The bridge became unowned: the unowned VODs must be reset. */
@@ -212,8 +215,10 @@ vods_dump(void)
   if (oc_storage_data_save(OC_BRIDGE_VODLIST_STORE_NAME, g_bridge_device,
                            vods_encode, NULL) <= 0) {
     OC_ERR("oc_bridge: cannot store the list of VODs");
+    g_vods_store_pending = true;
     return false;
   }
+  g_vods_store_pending = false;
   return true;
 }
 
@@ -654,6 +659,7 @@ oc_bridge_shutdown(void)
   g_reset_unowned_vods = false;
 #endif /* OC_SECURITY */
   vods_free();
+  g_vods_store_pending = false;
   // the VOD mapping list is kept until oc_bridge_free_storage_map, the storage
   // tags of the bridge and the VODs depend on it
   // the resource is deleted with the other application resources
@@ -758,6 +764,10 @@ oc_bridge_add_virtual_device(const uint8_t *virtual_device_id,
 #else  /* !OC_SECURITY */
   vods_set_owned_vod(index, &device->di);
 #endif /* OC_SECURITY */
+  if (g_vods_store_pending) {
+    // a change of the list (e.g. a removed entry) is not lost at a restart
+    vods_dump();
+  }
   if (!bridge_vod_update_connectivity(vod)) {
     // the VOD is added, but it is not reachable: the caller can retry by
     // oc_bridge_add_virtual_device or oc_bridge_add_vod

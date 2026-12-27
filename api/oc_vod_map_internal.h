@@ -202,9 +202,14 @@ typedef bool (*oc_vod_map_migrate_fn_t)(const oc_virtual_device_t *vod,
  * the entries keep no storage id. At last an entry at the index of the bridge
  * device gets a new index.
  *
- * The migration fails without any change if a valid stored entry or the
- * stored list was not loaded (e.g. it cannot be allocated, read or parsed):
- * the data would stay at the indexes and the stored list would be replaced.
+ * The migration fails without any change if a valid stored entry, an entry
+ * stored by a previous version or the stored list was not loaded (e.g. it
+ * cannot be allocated, read or parsed): the data would stay at the indexes
+ * and the stored list would be replaced.
+ *
+ * The list stored after the data at the indexes are erased is stored as the
+ * list before the migration first, so an interrupted storing does not lose the
+ * list (the data at the indexes cannot be migrated again).
  *
  * @param migrate moves the stored data of a VOD (can be NULL)
  * @return true on success

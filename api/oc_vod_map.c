@@ -202,6 +202,25 @@ vod_map_dump(void)
   return vod_map_dump_to(OC_VOD_MAP_STORE_NAME);
 }
 
+/* Store the list after the migration: the list is stored as the list before
+ * the migration first, so if the storing of the list is interrupted, the list
+ * before the migration is loaded at the next start (the data at the indexes
+ * are erased, the list cannot be migrated again). */
+static bool
+vod_map_dump_after_migration(void)
+{
+  if (!vod_map_dump_to(OC_VOD_MAP_MIGRATION_STORE_NAME) || !vod_map_dump()) {
+    return false;
+  }
+  if (!oc_storage_data_clear(OC_VOD_MAP_MIGRATION_STORE_NAME,
+                             g_bridge_device)) {
+    OC_ERR("oc_vod_map: cannot erase the VOD mapping list before the "
+           "migration");
+    return false;
+  }
+  return true;
+}
+
 static bool
 vod_map_index_is_used(size_t index)
 {
@@ -229,8 +248,19 @@ vod_map_sid_is_used(uint32_t sid)
 }
 
 static bool
-vod_map_decode_entry(const oc_rep_t *rep)
+vod_map_decode_entry_fields(const oc_rep_t *rep)
 {
+  int64_t bridge_index = 0;
+  int64_t stored_sid = 0;
+  if (oc_rep_get_int(rep, "index", &bridge_index) && bridge_index >= 0 &&
+      (uint64_t)bridge_index == (uint64_t)g_bridge_device &&
+      !oc_rep_get_int(rep, "sid", &stored_sid)) {
+    // an entry stored by a previous version at the index of the bridge device:
+    // the data at the index are the data of the bridge device now (they are
+    // not the data of the entry)
+    OC_ERR("oc_vod_map: decode 'index' failed");
+    return true;
+  }
   char *vod_id = NULL;
   size_t vod_id_size = 0;
   if (!oc_rep_get_byte_string(rep, "vod_id", &vod_id, &vod_id_size) ||
@@ -266,11 +296,6 @@ vod_map_decode_entry(const oc_rep_t *rep)
     OC_ERR("oc_vod_map: decode 'sid' failed");
     return false;
   }
-  if ((size_t)index == g_bridge_device && sid == 0) {
-    // the data at the index are the data of the bridge device now
-    OC_ERR("oc_vod_map: decode 'index' failed");
-    return false;
-  }
   // an entry at the index of the bridge device (the bridge device moved to the
   // index of the VOD) keeps its storage id and so its stored data, it gets a
   // new index by oc_vod_map_migrate_legacy_entries (after the data stored by a
@@ -291,6 +316,21 @@ vod_map_decode_entry(const oc_rep_t *rep)
   vod_map_insert_entry(vod);
   if ((uint32_t)sid >= g_next_sid) {
     g_next_sid = (uint32_t)sid + 1;
+  }
+  return true;
+}
+
+static bool
+vod_map_decode_entry(const oc_rep_t *rep)
+{
+  // the data of an entry stored by a previous version (without a storage id)
+  // are stored with its index, an entry that is not loaded would leave them to
+  // another device at the index
+  int64_t stored_sid = 0;
+  bool legacy = !oc_rep_get_int(rep, "sid", &stored_sid);
+  if (!vod_map_decode_entry_fields(rep) && legacy) {
+    g_load_incomplete = true;
+    return false;
   }
   return true;
 }
@@ -631,7 +671,7 @@ vod_map_migrate_commit(oc_vod_map_migrate_fn_t migrate)
     changed = true;
   }
   // the data are erased again at the next start if the list is not stored
-  if (changed && !vod_map_dump()) {
+  if (changed && !vod_map_dump_after_migration()) {
     ok = false;
   }
   return ok;
@@ -654,7 +694,7 @@ vod_map_move_from_bridge_index(void)
          v->index);
   // if the list is not stored, the index is assigned again at the next start,
   // the VOD keeps its storage id
-  vod_map_dump();
+  vod_map_dump_after_migration();
 }
 
 bool
