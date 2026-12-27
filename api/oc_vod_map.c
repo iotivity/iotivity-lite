@@ -23,6 +23,8 @@
 #ifdef OC_HAS_FEATURE_BRIDGE
 
 #include "api/oc_core_res_internal.h"
+#include "api/oc_rep_decode_internal.h"
+#include "api/oc_rep_internal.h"
 #include "api/oc_storage_internal.h"
 #include "api/oc_vod_map_internal.h"
 #include "oc_bridge.h"
@@ -426,33 +428,53 @@ typedef enum {
   VOD_MAP_STORE_ABSENT,  // no data (also an empty store)
   VOD_MAP_STORE_VALID,   // the data are parsed
   VOD_MAP_STORE_CORRUPT, // the data are read, but they cannot be parsed
-  VOD_MAP_STORE_ERROR,   // the data cannot be read (e.g. an allocation failure)
+  VOD_MAP_STORE_ERROR,   // the data cannot be read or parsed now (e.g. an
+                         // allocation failure)
 } vod_map_store_state_t;
 
-static int
-vod_map_decode_generation(const oc_rep_t *rep, size_t device, void *data)
-{
-  (void)device;
-  int64_t *generation = (int64_t *)data;
-  // a list without a generation is older than any list with one
-  *generation = 0;
-  oc_rep_get_int(rep, "gen", generation);
-  return 0;
-}
-
-/* Check the stored data and read the generation of the stored list. */
+/* Check the stored data and read the generation of the stored list. The data
+ * are parsed here (not by oc_storage_data_load), so a parse error caused by an
+ * allocation failure is not taken as corrupt data. */
 static vod_map_store_state_t
 vod_map_probe(const char *name, int64_t *generation)
 {
   *generation = -1;
-  long ret = oc_storage_data_load(name, g_bridge_device,
-                                  vod_map_decode_generation, generation);
-  if (ret > 0) {
-    // the decode callback is not invoked for data that cannot be parsed
-    return *generation >= 0 ? VOD_MAP_STORE_VALID : VOD_MAP_STORE_CORRUPT;
+  char tag[OC_STORAGE_SVR_TAG_MAX];
+  if (oc_storage_gen_svr_tag(name, g_bridge_device, tag, sizeof(tag)) < 0) {
+    return VOD_MAP_STORE_ERROR;
   }
-  return vod_map_store_has_data(name) ? VOD_MAP_STORE_ERROR
-                                      : VOD_MAP_STORE_ABSENT;
+  oc_storage_buffer_t buf = oc_storage_get_buffer(OC_MAX_APP_DATA_SIZE);
+  if (buf.buffer == NULL) {
+    return VOD_MAP_STORE_ERROR;
+  }
+  long ret = oc_storage_read(tag, buf.buffer, buf.size);
+  if (ret <= 0) {
+    oc_storage_free_buffer(buf);
+    return vod_map_store_has_data(name) ? VOD_MAP_STORE_ERROR
+                                        : VOD_MAP_STORE_ABSENT;
+  }
+  OC_MEMB_LOCAL(rep_objects, oc_rep_t, OC_MAX_NUM_REP_OBJECTS);
+  oc_memb_t *prev_rep_objects = oc_rep_reset_pool(&rep_objects);
+  oc_rep_parse_result_t result;
+  memset(&result, 0, sizeof(result));
+  int err = oc_rep_parse_payload(buf.buffer, (size_t)ret, &result);
+  vod_map_store_state_t state = VOD_MAP_STORE_CORRUPT;
+  if (err == CborErrorOutOfMemory) {
+    state = VOD_MAP_STORE_ERROR;
+  } else if (err == CborNoError && result.type == OC_REP_PARSE_RESULT_REP &&
+             result.rep != NULL) {
+    state = VOD_MAP_STORE_VALID;
+    // a list without a generation is older than any list with one
+    *generation = 0;
+    oc_rep_get_int(result.rep, "gen", generation);
+  }
+  // the parser frees the parsed data on an error
+  if (err == CborNoError && result.type == OC_REP_PARSE_RESULT_REP) {
+    oc_free_rep(result.rep);
+  }
+  oc_rep_set_pool(prev_rep_objects);
+  oc_storage_free_buffer(buf);
+  return state;
 }
 
 bool
