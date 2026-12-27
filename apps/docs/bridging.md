@@ -29,8 +29,9 @@ devices of other (non-OCF) ecosystems are exposed as Virtual OCF Devices.
   repeated at the next start. The VOD mapping list of the previous version is
   kept until the moved list is stored, so the move is repeated also if storing
   the list is interrupted.
-- If the stored VOD mapping list exists but it cannot be read or parsed,
-  adding the bridge fails (the stored identities of the VODs would be lost).
+- If the stored VOD mapping list exists but it cannot be read or parsed, or
+  it is empty and the list kept for an unfinished move cannot be read, adding
+  the bridge fails (the stored identities of the VODs would be lost).
   The stored list must be repaired or deleted to start the bridge again;
   deleting it gives new device indexes and storage ids to the VODs.
 

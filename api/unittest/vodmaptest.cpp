@@ -26,6 +26,7 @@
 #include "api/oc_vod_map_internal.h"
 #include "oc_core_res.h"
 #include "port/oc_storage.h"
+#include "port/oc_storage_internal.h"
 #include "tests/gtest/Device.h"
 #include "tests/gtest/Storage.h"
 
@@ -678,6 +679,27 @@ TEST_F(TestVodMap, MigrateLegacyEntries_EmptyList)
       return true;
     }));
   EXPECT_EQ(nullptr, oc_vod_map_get_mapping_entry(1));
+}
+
+TEST_F(TestVodMap, MigrateLegacyEntries_UndecodedListBeforeMigrationKept)
+{
+  oc_vod_map_free();
+  // the list before the migration cannot be loaded and the stored list is
+  // empty (its storing could have been interrupted): the list before the
+  // migration is the only complete list, it is kept
+  writeStored(OC_VOD_MAP_MIGRATION_STORE_NAME, { 0xbf });
+  oc_vod_map_init(kBridgeDeviceID);
+  g_migrate_steps.clear();
+  EXPECT_FALSE(oc_vod_map_migrate_legacy_entries(
+    [](const oc_virtual_device_t *, oc_vod_map_migrate_step_t step) {
+      g_migrate_steps.push_back(step);
+      return true;
+    }));
+  EXPECT_TRUE(g_migrate_steps.empty());
+  std::array<char, OC_STORAGE_SVR_TAG_MAX> tag{};
+  ASSERT_LT(0, oc_storage_gen_svr_tag(OC_VOD_MAP_MIGRATION_STORE_NAME,
+                                      kBridgeDeviceID, tag.data(), tag.size()));
+  EXPECT_EQ(1, oc_storage_size(tag.data()));
 }
 
 TEST_F(TestVodMap, MigrateLegacyEntries_UndecodedListBeforeMigrationErased)
