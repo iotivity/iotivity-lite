@@ -303,8 +303,10 @@ resendResponseHandler(oc_client_response_t *response)
   };
   const oc_client_cb_t *cb = oc_ri_alloc_client_cb(
     "/resend", response->endpoint, OC_GET, nullptr, handler, LOW_QOS, nullptr);
-  ASSERT_NE(nullptr, cb);
-  g_resentMid = cb->mid;
+  // NULL if the device is blocked
+  if (cb != nullptr) {
+    g_resentMid = cb->mid;
+  }
 }
 
 TEST_F(TestClientCB, FreeByDevice)
@@ -352,6 +354,42 @@ TEST_F(TestClientCB, FreeByDevice_ResentRequest)
   oc_client_cbs_free_by_device(1, OC_CONNECTION_CLOSED);
   EXPECT_EQ(nullptr, oc_ri_find_client_cb_by_mid(mid));
   EXPECT_NE(nullptr, oc_ri_find_client_cb_by_mid(g_resentMid));
+}
+
+TEST_F(TestClientCB, BlockedDevice)
+{
+  oc_endpoint_t ep1 = oc::endpoint::FromString("coap://[::1]:5683");
+  ep1.device = 1;
+  oc_endpoint_t ep0 = oc::endpoint::FromString("coap://[::1]:5683");
+  ep0.device = 0;
+  EXPECT_EQ(SIZE_MAX, oc_client_cbs_set_blocked_device(1));
+  // no request of the blocked device
+  EXPECT_EQ(nullptr, allocDummyClientCB("/blocked", &ep1));
+  EXPECT_NE(nullptr, allocDummyClientCB("/allowed", &ep0));
+  EXPECT_EQ(1, oc_client_cbs_set_blocked_device(SIZE_MAX));
+  EXPECT_NE(nullptr, allocDummyClientCB("/unblocked", &ep1));
+}
+
+TEST_F(TestClientCB, FreeByDevice_BlockedDevice)
+{
+  oc_endpoint_t ep = oc::endpoint::FromString("coap://[::1]:5683");
+  ep.device = 1;
+  oc_client_handler_t handler = {
+    /*response=*/resendResponseHandler,
+    /*discovery=*/nullptr,
+    /*discovery_all=*/nullptr,
+  };
+  oc_client_cb_t *cb = oc_ri_alloc_client_cb("/resend", &ep, OC_GET, nullptr,
+                                             handler, LOW_QOS, nullptr);
+  ASSERT_NE(nullptr, cb);
+  uint16_t mid = cb->mid;
+  oc_client_cbs_set_blocked_device(1);
+  g_resentMid = 0;
+  // the handler cannot send the request again
+  oc_client_cbs_free_by_device(1, OC_CONNECTION_CLOSED);
+  oc_client_cbs_set_blocked_device(SIZE_MAX);
+  EXPECT_EQ(nullptr, oc_ri_find_client_cb_by_mid(mid));
+  EXPECT_EQ(0, g_resentMid);
 }
 
 class TestClientCBWithServer : public testing::Test {

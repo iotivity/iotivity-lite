@@ -30,6 +30,8 @@
 #include "api/oc_ri_internal.h"
 #include "messaging/coap/options_internal.h"
 #include "oc_client_state.h"
+
+#include <stdint.h>
 #include "util/oc_list.h"
 #include "util/oc_memb.h"
 #include "util/oc_macros_internal.h"
@@ -63,12 +65,28 @@ typedef struct client_cb_match_address_t
   oc_method_t method;
 } client_cb_match_address_t;
 
+/* No request is sent by the device (it is being removed). */
+static size_t g_blocked_device = SIZE_MAX;
+
+size_t
+oc_client_cbs_set_blocked_device(size_t device)
+{
+  size_t prev = g_blocked_device;
+  g_blocked_device = device;
+  return prev;
+}
+
 oc_client_cb_t *
 oc_ri_alloc_client_cb(const char *uri, const oc_endpoint_t *endpoint,
                       oc_method_t method, const char *query,
                       oc_client_handler_t handler, oc_qos_t qos,
                       void *user_data)
 {
+  if (endpoint != NULL && endpoint->device == g_blocked_device) {
+    OC_ERR("cannot add client callback: device(%zu) is being removed",
+           endpoint->device);
+    return NULL;
+  }
   oc_client_cb_t *cb = oc_memb_alloc(&g_client_cbs_s);
   if (cb == NULL) {
     OC_ERR("insufficient memory to add client callback");
@@ -385,8 +403,9 @@ client_cb_is_of_device(const oc_client_cb_t *cb, size_t device)
 void
 oc_client_cbs_free_by_device(size_t device, oc_status_t code)
 {
-  // a handler can send a request again (a new callback of the device), so the
-  // number of notified callbacks is limited by the callbacks existing now
+  // a handler can send a request again (a new callback of the device, unless
+  // the device is blocked), so the number of notified callbacks is limited by
+  // the number of callbacks existing now
   size_t count = 0;
   for (const oc_client_cb_t *cb =
          (const oc_client_cb_t *)oc_list_head(g_client_cbs);

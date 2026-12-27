@@ -84,11 +84,21 @@ oc_client_cb_t *oc_client_cb_find_by_filter(oc_client_cb_filter_t filter,
 void oc_client_cb_free(oc_client_cb_t *cb) OC_NONNULL();
 
 /**
+ * @brief Block the requests of the device: no client callback is allocated for
+ * an endpoint of the device (e.g. the device is being removed).
+ *
+ * @param device index of the device (SIZE_MAX to unblock)
+ * @return the previously blocked device (SIZE_MAX if none)
+ */
+size_t oc_client_cbs_set_blocked_device(size_t device);
+
+/**
  * @brief Notify and free the unicast callbacks of the requests sent by the
  * device (e.g. the device is removed).
  *
- * Only the callbacks which exist when the function is called are notified (a
- * request sent again by a handler is not notified). A callback which is being
+ * At most the number of callbacks which exist when the function is called are
+ * notified (a handler can send a request again, block the device by
+ * oc_client_cbs_set_blocked_device to prevent it). A callback which is being
  * invoked is skipped.
  *
  * @param device index of the device

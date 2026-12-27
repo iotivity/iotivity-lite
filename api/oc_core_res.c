@@ -792,6 +792,10 @@ oc_core_remove_device_at_index(size_t index)
     return false;
   }
 
+#ifdef OC_CLIENT
+  // the handlers invoked by the removal cannot send a request of the device
+  size_t blocked = oc_client_cbs_set_blocked_device(index);
+#endif /* OC_CLIENT */
 #ifdef OC_CORE_DEVICE_CLOUD
   // the cloud manager of the device is stopped before its data are freed
   oc_cloud_deinit_device_at_index(index);
@@ -816,6 +820,9 @@ oc_core_remove_device_at_index(size_t index)
   memset(info, 0, sizeof(oc_device_info_t));
 
   core_set_device_removed(index, true);
+#ifdef OC_CLIENT
+  oc_client_cbs_set_blocked_device(blocked);
+#endif /* OC_CLIENT */
   return true;
 }
 
