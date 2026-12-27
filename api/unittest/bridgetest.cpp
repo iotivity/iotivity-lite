@@ -32,6 +32,10 @@
 #include "port/oc_storage.h"
 #include "port/oc_storage_internal.h"
 #include "tests/gtest/Device.h"
+#ifdef OC_COLLECTIONS
+#include "oc_collection.h"
+#include "tests/gtest/Collection.h"
+#endif /* OC_COLLECTIONS */
 #include "tests/gtest/Storage.h"
 
 #ifdef OC_SOFTWARE_UPDATE
@@ -430,6 +434,27 @@ TEST_F(TestBridge, DeleteVirtualDevice)
   EXPECT_FALSE(oc_is_owned_device(index2));
   EXPECT_EQ(0, CountVods());
 }
+
+#ifdef OC_COLLECTIONS
+TEST_F(TestBridge, DeleteVirtualDevice_RemovesLinksToCoreResources)
+{
+  size_t index = AddVOD(kVOD1);
+  ASSERT_NE(0, index);
+  // a collection of the bridge links a core resource of the VOD
+  auto col = oc::NewCollection("col", "/col", kBridgeDeviceID);
+  ASSERT_NE(nullptr, col);
+  ASSERT_TRUE(oc_collection_add(col.get()));
+  oc_resource_t *device_res = oc_core_get_resource_by_index(OCF_D, index);
+  ASSERT_NE(nullptr, device_res);
+  oc_link_t *link = oc_new_link(device_res);
+  ASSERT_NE(nullptr, link);
+  oc_collection_add_link(&col->res, link);
+  ASSERT_NE(nullptr, oc_collection_get_links(&col->res));
+
+  ASSERT_EQ(0, oc_bridge_delete_virtual_device(index));
+  EXPECT_EQ(nullptr, oc_collection_get_links(&col->res));
+}
+#endif /* OC_COLLECTIONS */
 
 #ifdef OC_SOFTWARE_UPDATE
 TEST_F(TestBridge, DeleteVirtualDevice_SoftwareUpdateInProgress)

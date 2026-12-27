@@ -44,6 +44,10 @@
 #include "messaging/coap/observe_internal.h"
 #endif /* OC_SERVER */
 
+#if defined(OC_COLLECTIONS) && defined(OC_SERVER)
+#include "api/oc_collection_internal.h"
+#endif /* OC_COLLECTIONS && OC_SERVER */
+
 #if defined(OC_HAS_FEATURE_DEVICE_ADD) && defined(OC_SECURITY)
 #include "security/oc_svr_internal.h"
 #endif /* OC_HAS_FEATURE_DEVICE_ADD && OC_SECURITY */
@@ -747,6 +751,11 @@ core_device_resources_free(size_t device)
   for (size_t i = 0; i < OC_NUM_CORE_LOGICAL_DEVICE_RESOURCES; ++i) {
     oc_resource_t *resource = &resources[i];
 #ifdef OC_SERVER
+#ifdef OC_COLLECTIONS
+    // the collections of other devices can link the core resources, the
+    // collections of the device are already deleted
+    oc_collections_remove_links_to_resource(resource, false, true);
+#endif /* OC_COLLECTIONS */
     oc_notify_clear(resource);
     if (resource->num_observers > 0) {
       coap_remove_observers_by_resource(resource);
