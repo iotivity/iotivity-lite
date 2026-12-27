@@ -615,10 +615,21 @@ oc_cloud_deinit_device_at_index(size_t device)
   oc_remove_session_event_callback_v1(cloud_ep_session_event_handler, ctx,
                                       false);
 #endif /* OC_SESSION_EVENTS */
+  // the handlers of the pending requests (they reference the context) are
+  // invoked while the context is valid, also for an endpoint which is not
+  // closed by oc_cloud_reset_endpoint (e.g. UDP); the callbacks scheduled by
+  // the handlers are removed below
+  if (!oc_endpoint_is_empty(ctx->cloud_ep)) {
+    oc_ri_free_client_cbs_by_endpoint_v1(ctx->cloud_ep, OC_CONNECTION_CLOSED);
+  }
+  oc_cloud_reset_endpoint(ctx);
   oc_remove_delayed_callback(ctx, restart_manager);
   oc_remove_delayed_callback(ctx, start_manager);
+  cloud_rd_reset_context(ctx);
   cloud_manager_stop(ctx);
-  // the stored cloud data of the removed device are kept
+  oc_cloud_deregister_stop(ctx);
+  // the stored cloud data of the removed device are kept (the pending storing
+  // of the data is removed with the context)
   cloud_context_deinit_v1(ctx, false);
 #ifdef OC_NETWORK_MONITOR
   if (cloud_context_size() == 0) {
