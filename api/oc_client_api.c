@@ -149,21 +149,38 @@ dispatch_reset(void)
 }
 
 void
+oc_client_api_on_client_cb_free(const oc_client_cb_t *cb)
+{
+  if (cb != g_dispatch.client_cb) {
+    return;
+  }
+  // the callback of the prepared request is freed (e.g. the device is removed
+  // or the session is closed): the request is not sent
+  static uint8_t no_payload[1];
+  // the payload is not encoded to the freed buffers of the request
+  oc_rep_new_v1(no_payload, 0);
+  if (g_dispatch.transaction != NULL &&
+      coap_get_transaction_by_mid(cb->mid) == g_dispatch.transaction) {
+    coap_clear_transaction(g_dispatch.transaction);
+  }
+#ifdef OC_BLOCK_WISE
+  // the request buffer is freed with the buffers of the callback
+  g_request.buffer = NULL;
+#endif /* OC_BLOCK_WISE */
+  g_dispatch.transaction = NULL;
+  g_dispatch.client_cb = NULL;
+}
+
+void
 oc_client_cancel_prepared_request(size_t device)
 {
   if (g_dispatch.client_cb == NULL ||
       g_dispatch.client_cb->endpoint.device != device) {
     return;
   }
-  // the request prepared by oc_init_post or oc_init_put is not sent (the
-  // request buffer is freed before the callback, which frees its buffers)
-  coap_transaction_t *transaction = g_dispatch.transaction;
-  oc_client_cb_t *cb = g_dispatch.client_cb;
-  dispatch_reset();
-  if (transaction != NULL) {
-    coap_clear_transaction(transaction);
-  }
-  oc_client_cb_free(cb);
+  // the request prepared by oc_init_post or oc_init_put is not sent
+  // (oc_client_api_on_client_cb_free resets the prepared request)
+  oc_client_cb_free(g_dispatch.client_cb);
 }
 
 static bool

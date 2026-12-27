@@ -65,10 +65,8 @@
 #endif /* OC_BLOCK_WISE */
 
 #ifdef OC_CLIENT
-#include "oc_client_state.h"
-#ifdef OC_CLIENT
 #include "api/client/oc_client_cb_internal.h"
-#endif /* OC_CLIENT */
+#include "oc_client_state.h"
 #endif /* OC_CLIENT */
 
 #ifdef OC_SECURITY

@@ -22,6 +22,7 @@
 #ifdef OC_CLIENT
 
 #include "api/client/oc_client_cb_internal.h"
+#include "api/oc_client_api_internal.h"
 #include "api/oc_core_res_internal.h"
 #include "api/oc_discovery_internal.h"
 #include "api/oc_event_callback_internal.h"
@@ -323,6 +324,8 @@ oc_client_cb_dealloc(oc_client_cb_t *cb)
       cb, oc_remove_ping_handler_async) ||
     !oc_ri_has_timed_event_callback(cb, oc_remove_ping_handler_async, false));
 #endif /* OC_TCP */
+  // the request prepared with the callback is not sent
+  oc_client_api_on_client_cb_free(cb);
 #ifdef OC_BLOCK_WISE
   oc_blockwise_scrub_buffers_for_client_cb(cb);
 #endif /* OC_BLOCK_WISE */

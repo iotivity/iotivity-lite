@@ -360,6 +360,10 @@ TEST_F(TestBridge, DeleteVirtualDevice_PreparedRequestCancelled)
   ASSERT_TRUE(oc_init_post(
     "/a", &ep, nullptr, [](oc_client_response_t *) {}, LOW_QOS, nullptr));
   ASSERT_EQ(0, oc_bridge_delete_virtual_device(index));
+  // the payload is not encoded to the freed buffers of the request
+  oc_rep_start_root_object();
+  oc_rep_set_text_string(root, name, "payload of the cancelled request");
+  oc_rep_end_root_object();
   // the request prepared for the removed device is not sent
   EXPECT_FALSE(oc_do_post());
 }

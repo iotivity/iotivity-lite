@@ -69,6 +69,15 @@ bool oc_init_async_request(oc_method_t method, const char *uri,
  */
 void oc_client_cancel_prepared_request(size_t device);
 
+/**
+ * @brief Reset the request prepared by oc_init_post or oc_init_put if the
+ * client callback of the request is freed (called by the deallocation of a
+ * client callback).
+ *
+ * @param cb the client callback which is freed
+ */
+void oc_client_api_on_client_cb_free(const oc_client_cb_t *cb) OC_NONNULL();
+
 #ifdef __cplusplus
 }
 #endif
