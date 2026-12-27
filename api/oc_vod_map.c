@@ -43,6 +43,8 @@ static bool g_bridge_device_set = false;
 static uint32_t g_next_sid = 1;
 // the list stored before an unfinished migration was loaded
 static bool g_migration_loaded = false;
+// a valid stored entry was not loaded (it cannot be allocated)
+static bool g_load_incomplete = false;
 
 /* Indexes that are not assigned to a new VOD until the stack is restarted. */
 typedef struct vod_map_retired_t
@@ -262,6 +264,9 @@ vod_map_decode_entry(const oc_rep_t *rep)
     vod_map_new_entry((const uint8_t *)vod_id, vod_id_size, econame,
                       econame_len, (size_t)index, (uint32_t)sid);
   if (vod == NULL) {
+    // the data of the entry are not migrated and the list is not stored
+    // without it (oc_vod_map_migrate_legacy_entries fails)
+    g_load_incomplete = true;
     return false;
   }
   bool erase_index_data = false;
@@ -307,6 +312,7 @@ oc_vod_map_init(size_t bridge_device)
   g_bridge_device = bridge_device;
   g_bridge_device_set = true;
   g_next_sid = 1;
+  g_load_incomplete = false;
   // the list stored before an unfinished migration
   bool decoded = false;
   g_migration_loaded =
@@ -321,6 +327,7 @@ oc_vod_map_init(size_t bridge_device)
   // interrupted), the stored list was not changed
   oc_vod_map_free();
   g_next_sid = 1;
+  g_load_incomplete = false;
   if (oc_storage_data_load(OC_VOD_MAP_STORE_NAME, bridge_device, vod_map_decode,
                            NULL) <= 0) {
     OC_DBG("oc_vod_map: no stored VOD mapping list");
@@ -496,6 +503,7 @@ oc_vod_map_shutdown(void)
   g_bridge_device = 0;
   g_bridge_device_set = false;
   g_migration_loaded = false;
+  g_load_incomplete = false;
   g_next_sid = 1;
 }
 
@@ -584,6 +592,11 @@ vod_map_move_from_bridge_index(void)
 bool
 oc_vod_map_migrate_legacy_entries(oc_vod_map_migrate_fn_t migrate)
 {
+  if (g_load_incomplete) {
+    // an entry that was not loaded would neither be migrated nor stored
+    OC_ERR("oc_vod_map: the VOD mapping list is not loaded completely");
+    return false;
+  }
   // the storage ids loaded with the list are lower
   uint32_t first_sid = g_next_sid;
   bool legacy = false;
@@ -650,5 +663,15 @@ oc_vod_map_migrate_legacy_entries(oc_vod_map_migrate_fn_t migrate)
   vod_map_move_from_bridge_index();
   return ok;
 }
+
+#ifdef OC_TEST
+
+void
+oc_vod_map_set_load_incomplete(void)
+{
+  g_load_incomplete = true;
+}
+
+#endif /* OC_TEST */
 
 #endif /* OC_HAS_FEATURE_BRIDGE */

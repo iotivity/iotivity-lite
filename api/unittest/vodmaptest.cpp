@@ -554,6 +554,36 @@ TEST_F(TestVodMap, MigrateLegacyEntries_LoadedCheckpointNotStoredAgain)
   EXPECT_EQ(0, vod->sid);
 }
 
+TEST_F(TestVodMap, MigrateLegacyEntries_LoadIncomplete)
+{
+  oc_vod_map_free();
+  std::string id = "vod1";
+  ASSERT_LT(0, oc_storage_data_save(OC_VOD_MAP_STORE_NAME, kBridgeDeviceID,
+                                    encodeLegacyEntry, &id));
+  oc_vod_map_init(kBridgeDeviceID);
+  // another stored entry was not loaded: nothing is migrated or stored
+  oc_vod_map_set_load_incomplete();
+  g_migrate_steps.clear();
+  EXPECT_FALSE(oc_vod_map_migrate_legacy_entries(
+    [](const oc_virtual_device_t *, oc_vod_map_migrate_step_t step) {
+      g_migrate_steps.push_back(step);
+      return true;
+    }));
+  EXPECT_TRUE(g_migrate_steps.empty());
+  EXPECT_FALSE(hasStored(OC_VOD_MAP_MIGRATION_STORE_NAME));
+
+  // the migration is done at the next start
+  oc_vod_map_free();
+  oc_vod_map_init(kBridgeDeviceID);
+  EXPECT_TRUE(oc_vod_map_migrate_legacy_entries(
+    [](const oc_virtual_device_t *, oc_vod_map_migrate_step_t) {
+      return true;
+    }));
+  const oc_virtual_device_t *vod = oc_vod_map_get_mapping_entry(1);
+  ASSERT_NE(nullptr, vod);
+  EXPECT_NE(0, vod->sid);
+}
+
 TEST_F(TestVodMap, MigrateLegacyEntries_StoreBeforeMigrationInterrupted)
 {
   oc_vod_map_free();

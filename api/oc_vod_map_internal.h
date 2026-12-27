@@ -195,12 +195,20 @@ typedef bool (*oc_vod_map_migrate_fn_t)(const oc_virtual_device_t *vod,
  * the entries keep no storage id. At last an entry at the index of the bridge
  * device gets a new index.
  *
+ * The migration fails without any change if a valid stored entry was not
+ * loaded (e.g. it cannot be allocated): its data would stay at its index.
+ *
  * @param migrate moves the stored data of a VOD (can be NULL)
  * @return true on success
  * @return false the data of some entries are still stored at their indexes
  * (the migration is repeated at the next start)
  */
 bool oc_vod_map_migrate_legacy_entries(oc_vod_map_migrate_fn_t migrate);
+
+#ifdef OC_TEST
+/** @brief Simulate a stored entry that cannot be allocated at the load. */
+void oc_vod_map_set_load_incomplete(void);
+#endif /* OC_TEST */
 
 /**
  * @brief Get the VOD mapping entry of the VOD.
