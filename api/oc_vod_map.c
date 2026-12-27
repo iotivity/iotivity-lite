@@ -54,6 +54,9 @@ static bool g_migration_undecoded = false;
 // the storing of the list failed after its copy was stored: the copy is the
 // only complete list until the list is stored
 static bool g_journal_pending = false;
+/* The list in memory is not stored (e.g. a change was reverted after the list
+ * was stored, but the stored list cannot be confirmed). */
+static bool g_list_dirty = false;
 
 /* Indexes that are not assigned to a new VOD until the stack is restarted. */
 typedef struct vod_map_retired_t
@@ -243,17 +246,20 @@ vod_map_dump_journaled(void)
   }
   bool pending = g_journal_pending;
   g_journal_pending = false;
+  g_list_dirty = false;
   if (!oc_storage_data_clear(OC_VOD_MAP_MIGRATION_STORE_NAME,
                              g_bridge_device)) {
     OC_ERR("oc_vod_map: cannot erase the VOD mapping list before the "
            "migration");
     // the copy of an earlier list would be loaded at the next start instead
     // of the stored list
-    // the copy is loaded at the next start: the list (e.g. restored by the
-    // caller) is stored again by oc_vod_map_store_pending (the copy is kept
-    // only if it is complete)
-    g_journal_pending =
-      !pending || vod_map_dump_to(OC_VOD_MAP_MIGRATION_STORE_NAME);
+    if (pending) {
+      vod_map_dump_to(OC_VOD_MAP_MIGRATION_STORE_NAME);
+    }
+    // the copy can be truncated by the failed clearing, it is stored again
+    // before the list; the list (e.g. restored by the caller) is stored again
+    // by oc_vod_map_store_pending
+    g_list_dirty = true;
     return false;
   }
   return true;
@@ -468,6 +474,7 @@ vod_map_check_undecoded_migration(void)
 void
 oc_vod_map_init(size_t bridge_device)
 {
+  g_list_dirty = false;
   oc_vod_map_free();
   g_bridge_device = bridge_device;
   g_bridge_device_set = true;
@@ -658,8 +665,9 @@ oc_vod_map_get_mapping_entry_by_sid(uint32_t sid)
 bool
 oc_vod_map_store_pending(void)
 {
-  // a failed storing of the list left the copy as the only complete list
-  return !g_journal_pending || vod_map_dump_journaled();
+  // a failed storing of the list left the copy as the only complete list, or
+  // the list in memory is not confirmed as stored
+  return (!g_journal_pending && !g_list_dirty) || vod_map_dump_journaled();
 }
 
 oc_virtual_device_t *
@@ -697,6 +705,7 @@ oc_vod_map_reassign_index(size_t device_index)
 void
 oc_vod_map_shutdown(void)
 {
+  g_list_dirty = false;
   oc_vod_map_free();
   g_bridge_device = 0;
   g_bridge_device_set = false;

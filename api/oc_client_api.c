@@ -134,9 +134,45 @@ dispatch_coap_request_set_payload(oc_dispatch_request_t *request,
   return true;
 }
 
+static void
+dispatch_reset(void)
+{
+#ifdef OC_BLOCK_WISE
+  if (g_request.buffer != NULL && g_request.buffer->ref_count == 0) {
+    oc_blockwise_free_request_buffer(g_request.buffer);
+  }
+  g_request.buffer = NULL;
+#endif /* OC_BLOCK_WISE */
+
+  g_dispatch.transaction = NULL;
+  g_dispatch.client_cb = NULL;
+}
+
+void
+oc_client_cancel_prepared_request(size_t device)
+{
+  if (g_dispatch.client_cb == NULL ||
+      g_dispatch.client_cb->endpoint.device != device) {
+    return;
+  }
+  // the request prepared by oc_init_post or oc_init_put is not sent (the
+  // request buffer is freed before the callback, which frees its buffers)
+  coap_transaction_t *transaction = g_dispatch.transaction;
+  oc_client_cb_t *cb = g_dispatch.client_cb;
+  dispatch_reset();
+  if (transaction != NULL) {
+    coap_clear_transaction(transaction);
+  }
+  oc_client_cb_free(cb);
+}
+
 static bool
 dispatch_coap_request(void)
 {
+  if (g_dispatch.client_cb == NULL || g_dispatch.transaction == NULL) {
+    // no request is prepared (or it was cancelled)
+    return false;
+  }
   bool success = false;
   if (!dispatch_coap_request_set_payload(&g_request, &g_dispatch)) {
     coap_clear_transaction(g_dispatch.transaction);
@@ -168,16 +204,7 @@ dispatch_coap_request(void)
   success = true;
 
 dispatch_coap_request_exit:
-#ifdef OC_BLOCK_WISE
-  if (g_request.buffer != NULL && g_request.buffer->ref_count == 0) {
-    oc_blockwise_free_request_buffer(g_request.buffer);
-  }
-  g_request.buffer = NULL;
-#endif /* OC_BLOCK_WISE */
-
-  g_dispatch.transaction = NULL;
-  g_dispatch.client_cb = NULL;
-
+  dispatch_reset();
   return success;
 }
 

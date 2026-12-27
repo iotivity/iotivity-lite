@@ -406,6 +406,31 @@ TEST_F(TestClientCB, FreeByDevice_BlockedDevice)
   EXPECT_EQ(0, g_resentMid);
 }
 
+TEST_F(TestClientCB, FreeByMidAndDevice)
+{
+  oc_endpoint_t ep1 = oc::endpoint::FromString("coap://[::1]:5683");
+  ep1.device = 1;
+  oc_endpoint_t ep2 = oc::endpoint::FromString("coap://[::1]:5683");
+  ep2.device = 2;
+  oc_client_cb_t *cb1 = allocDummyClientCB("/mid-1", &ep1);
+  ASSERT_NE(nullptr, cb1);
+  oc_client_cb_t *cb2 = allocDummyClientCB("/mid-2", &ep2);
+  ASSERT_NE(nullptr, cb2);
+  // the same message id (e.g. after the message id counter wrapped)
+  cb2->mid = cb1->mid;
+  uint16_t mid = cb1->mid;
+  const uint8_t *token2 = cb2->token;
+  std::array<uint8_t, sizeof(cb2->token)> t2{};
+  std::copy(token2, token2 + sizeof(cb2->token), t2.begin());
+
+  EXPECT_TRUE(
+    oc_client_cbs_free_by_mid_and_device(mid, 1, OC_CONNECTION_CLOSED));
+  // only the callback of the device is freed
+  EXPECT_NE(nullptr, oc_ri_find_client_cb_by_token(t2.data(), t2.size()));
+  EXPECT_FALSE(
+    oc_client_cbs_free_by_mid_and_device(mid, 1, OC_CONNECTION_CLOSED));
+}
+
 class TestClientCBWithServer : public testing::Test {
 public:
   static void SetUpTestCase() { ASSERT_TRUE(oc::TestDevice::StartServer()); }

@@ -401,6 +401,28 @@ oc_ri_free_client_cbs_by_mid_v1(uint16_t mid, oc_status_t code)
   }
 }
 
+static bool
+client_cb_is_of_device(const oc_client_cb_t *cb, size_t device)
+{
+  return !cb->multicast && !cb->discovery && cb->ref_count == 0 &&
+         cb->endpoint.device == device;
+}
+
+bool
+oc_client_cbs_free_by_mid_and_device(uint16_t mid, size_t device,
+                                     oc_status_t code)
+{
+  for (oc_client_cb_t *cb = (oc_client_cb_t *)oc_list_head(g_client_cbs);
+       cb != NULL; cb = cb->next) {
+    if (cb->mid == mid && client_cb_is_of_device(cb, device)) {
+      cb->ref_count = 1;
+      client_cb_notify_with_code(cb, code);
+      return true;
+    }
+  }
+  return false;
+}
+
 void
 oc_ri_free_client_cbs_by_mid(uint16_t mid)
 {
@@ -423,13 +445,6 @@ oc_ri_free_client_cbs_by_endpoint_v1(const oc_endpoint_t *endpoint,
     }
     cb = next;
   }
-}
-
-static bool
-client_cb_is_of_device(const oc_client_cb_t *cb, size_t device)
-{
-  return !cb->multicast && !cb->discovery && cb->ref_count == 0 &&
-         cb->endpoint.device == device;
 }
 
 void

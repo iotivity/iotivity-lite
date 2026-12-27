@@ -124,6 +124,18 @@ void oc_client_cbs_unblock_device(const oc_client_cbs_block_t *block)
  */
 void oc_client_cbs_free_by_device(size_t device, oc_status_t code);
 
+/**
+ * @brief Notify and free the unicast callback of the request with the message
+ * id sent by the device (a callback which is being invoked is skipped).
+ *
+ * @param mid message id of the request
+ * @param device index of the device
+ * @param code the status code passed to the handler
+ * @return true if a callback was notified
+ */
+bool oc_client_cbs_free_by_mid_and_device(uint16_t mid, size_t device,
+                                          oc_status_t code);
+
 #ifdef OC_BLOCK_WISE
 /**
  * @brief invoke the Client callback when a response is received

@@ -17,6 +17,7 @@
  ****************************************************************************/
 
 #include "api/client/oc_client_cb_internal.h"
+#include "api/oc_client_api_internal.h"
 #include "api/oc_con_resource_internal.h"
 #include "api/oc_event_callback_internal.h"
 #include "api/oc_platform_internal.h"
@@ -838,6 +839,9 @@ core_remove_device_at_index(size_t index)
   // the handlers invoked by the removal cannot send a request of the device
   oc_client_cbs_block_t block;
   oc_client_cbs_block_device(&block, index);
+  // a request prepared by oc_init_post or oc_init_put is cancelled before its
+  // callback is freed with the other callbacks of the device
+  oc_client_cancel_prepared_request(index);
 #endif /* OC_CLIENT */
 #ifdef OC_CORE_DEVICE_CLOUD
   // the cloud manager of the device is stopped before its data are freed

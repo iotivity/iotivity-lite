@@ -32,6 +32,7 @@
 #include "port/oc_storage.h"
 #include "port/oc_storage_internal.h"
 #include "tests/gtest/Device.h"
+#include "tests/gtest/Endpoint.h"
 #ifdef OC_CLOUD
 #include "oc_client_state.h"
 #include "oc_cloud.h"
@@ -348,6 +349,19 @@ TEST_F(TestBridge, DeleteVirtualDevice_RemovedByHandler)
   EXPECT_EQ(nullptr, oc_ri_alloc_client_cb("/removed", &ep, OC_GET, nullptr,
                                            handler, LOW_QOS, nullptr));
   oc::TestDevice::PoolEventsMsV1(10ms);
+}
+
+TEST_F(TestBridge, DeleteVirtualDevice_PreparedRequestCancelled)
+{
+  size_t index = AddVOD(kVOD1);
+  ASSERT_NE(0, index);
+  oc_endpoint_t ep = oc::endpoint::FromString("coap://[::1]:5683");
+  ep.device = index;
+  ASSERT_TRUE(oc_init_post(
+    "/a", &ep, nullptr, [](oc_client_response_t *) {}, LOW_QOS, nullptr));
+  ASSERT_EQ(0, oc_bridge_delete_virtual_device(index));
+  // the request prepared for the removed device is not sent
+  EXPECT_FALSE(oc_do_post());
 }
 
 TEST_F(TestBridge, AddVirtualDevice_CloudContextDeletedNotFreed)

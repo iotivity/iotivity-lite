@@ -91,9 +91,13 @@ reinitialize_cloud_storage(oc_cloud_context_t *ctx)
   }
 }
 
+static void cloud_context_schedule_free_removed(void);
+
 oc_cloud_context_t *
 cloud_context_init(size_t device)
 {
+  // a deallocation which could not be scheduled is scheduled again
+  cloud_context_schedule_free_removed();
   oc_cloud_context_t *ctx =
     (oc_cloud_context_t *)oc_memb_alloc(&g_cloud_context_pool);
   if (ctx == NULL) {
@@ -166,6 +170,27 @@ cloud_context_free_removed_async(void *data)
   return OC_EVENT_DONE;
 }
 
+/* Schedule the deallocation of the removed contexts (also a deallocation which
+ * could not be scheduled before, e.g. the pool of the delayed callbacks was
+ * exhausted). */
+static void
+cloud_context_schedule_free_removed(void)
+{
+  for (oc_cloud_context_t *ctx = oc_list_head(g_cloud_removed_context_list);
+       ctx != NULL; ctx = ctx->next) {
+    if (oc_has_delayed_callback(ctx, cloud_context_free_removed_async, false)) {
+      continue;
+    }
+    oc_set_delayed_callback(ctx, cloud_context_free_removed_async, 0);
+    if (!oc_has_delayed_callback(ctx, cloud_context_free_removed_async,
+                                 false)) {
+      OC_CLOUD_ERR("cannot schedule the deallocation of the cloud context of "
+                   "removed device(%zu)",
+                   ctx->device);
+    }
+  }
+}
+
 void
 cloud_context_remove(oc_cloud_context_t *ctx)
 {
@@ -180,7 +205,7 @@ cloud_context_remove(oc_cloud_context_t *ctx)
   oc_cloud_close_endpoint(ctx->cloud_ep);
   oc_list_remove(g_cloud_context_list, ctx);
   oc_list_add(g_cloud_removed_context_list, ctx);
-  oc_set_delayed_callback(ctx, cloud_context_free_removed_async, 0);
+  cloud_context_schedule_free_removed();
 }
 
 void

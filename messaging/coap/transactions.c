@@ -66,6 +66,9 @@
 
 #ifdef OC_CLIENT
 #include "oc_client_state.h"
+#ifdef OC_CLIENT
+#include "api/client/oc_client_cb_internal.h"
+#endif /* OC_CLIENT */
 #endif /* OC_CLIENT */
 
 #ifdef OC_SECURITY
@@ -285,11 +288,11 @@ coap_free_transactions_by_device(size_t device, oc_status_t code)
     coap_transaction_t *next = t->next;
     if (t->message->endpoint.device == device) {
 #ifdef OC_CLIENT
-      /* Remove the client callback tied to this transaction; the handler can
-       * change the list, so it is searched again (the transaction is cleared
-       * when it has no callback) */
-      if (oc_ri_find_client_cb_by_mid(t->mid) != NULL) {
-        oc_ri_free_client_cbs_by_mid_v1(t->mid, code);
+      /* Notify the client callback of the device tied to this transaction;
+       * the handler can change the list, so it is searched again (the
+       * transaction is cleared when no callback is notified, e.g. a callback
+       * which is being invoked is freed when its handler returns) */
+      if (oc_client_cbs_free_by_mid_and_device(t->mid, device, code)) {
         t = (coap_transaction_t *)oc_list_head(transactions_list);
         continue;
       }
