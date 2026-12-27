@@ -40,13 +40,6 @@
 #include <assert.h>
 
 OC_LIST(g_cloud_context_list);
-#ifdef OC_HAS_FEATURE_DEVICE_ADD
-// the context of a removed device is deallocated asynchronously, a device added
-// at its index meanwhile needs another context
-#define OC_CLOUD_CONTEXT_POOL_SIZE (2 * (OC_MAX_NUM_DEVICES))
-#else /* !OC_HAS_FEATURE_DEVICE_ADD */
-#define OC_CLOUD_CONTEXT_POOL_SIZE (OC_MAX_NUM_DEVICES)
-#endif /* OC_HAS_FEATURE_DEVICE_ADD */
 OC_MEMB(g_cloud_context_pool, oc_cloud_context_t, OC_CLOUD_CONTEXT_POOL_SIZE);
 
 void

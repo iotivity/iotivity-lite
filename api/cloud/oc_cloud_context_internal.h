@@ -22,9 +22,18 @@
 #include "api/cloud/oc_cloud_store_internal.h"
 #include "oc_cloud.h"
 #include "util/oc_compiler.h"
+#include "util/oc_features.h"
 
 #include <stddef.h>
 #include <stdint.h>
+
+#ifdef OC_HAS_FEATURE_DEVICE_ADD
+// the context of a removed device is deallocated asynchronously, a device added
+// at its index meanwhile needs another context
+#define OC_CLOUD_CONTEXT_POOL_SIZE (2 * (OC_MAX_NUM_DEVICES))
+#else /* !OC_HAS_FEATURE_DEVICE_ADD */
+#define OC_CLOUD_CONTEXT_POOL_SIZE (OC_MAX_NUM_DEVICES)
+#endif /* OC_HAS_FEATURE_DEVICE_ADD */
 
 #ifdef __cplusplus
 extern "C" {

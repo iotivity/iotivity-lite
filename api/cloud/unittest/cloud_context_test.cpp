@@ -39,21 +39,30 @@ TEST_F(TestCloudContext, Init)
 {
 #ifdef OC_DYNAMIC_ALLOCATION
   size_t num_devices = 3;
+  size_t num_contexts = num_devices;
 #else  /* !OC_DYNAMIC_ALLOCATION */
   size_t num_devices = OC_MAX_NUM_DEVICES;
+  // a device added at the index of a removed device gets another context
+  size_t num_contexts = OC_CLOUD_CONTEXT_POOL_SIZE;
 #endif /* OC_DYNAMIC_ALLOCATION */
 
   std::vector<oc_cloud_context_t *> contexts{};
-  for (size_t i = 0; i < num_devices; ++i) {
-    oc_cloud_context_t *ctx = cloud_context_init(i);
-    ASSERT_NE(nullptr, ctx);
-    EXPECT_EQ(i, oc_cloud_get_device(ctx));
+  for (size_t i = 0; i < num_contexts; ++i) {
+    oc_cloud_context_t *ctx = cloud_context_init(i % num_devices);
+    EXPECT_NE(nullptr, ctx);
+    if (ctx == nullptr) {
+      break;
+    }
+    EXPECT_EQ(i % num_devices, oc_cloud_get_device(ctx));
     contexts.push_back(ctx);
   }
 
 #ifndef OC_DYNAMIC_ALLOCATION
-  oc_cloud_context_t *ctx = cloud_context_init(num_devices);
-  ASSERT_EQ(nullptr, ctx);
+  oc_cloud_context_t *ctx = cloud_context_init(0);
+  EXPECT_EQ(nullptr, ctx);
+  if (ctx != nullptr) {
+    contexts.push_back(ctx);
+  }
 #endif /* !OC_DYNAMIC_ALLOCATION */
 
   for (auto ctx : contexts) {

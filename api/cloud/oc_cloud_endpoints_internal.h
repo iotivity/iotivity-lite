@@ -33,8 +33,15 @@ extern "C" {
 #endif
 
 #ifndef OC_CLOUD_MAX_ENDPOINT_ADDRESSES
+#ifdef OC_HAS_FEATURE_DEVICE_ADD
+// max two endpoint addresses per cloud context with static allocation (the
+// context of a removed device keeps its addresses until it is deallocated
+// asynchronously, see OC_CLOUD_CONTEXT_POOL_SIZE)
+#define OC_CLOUD_MAX_ENDPOINT_ADDRESSES (2 * 2 * OC_MAX_NUM_DEVICES)
+#else /* !OC_HAS_FEATURE_DEVICE_ADD */
 // max two endpoint addresses per device with static allocation
 #define OC_CLOUD_MAX_ENDPOINT_ADDRESSES (2 * OC_MAX_NUM_DEVICES)
+#endif /* OC_HAS_FEATURE_DEVICE_ADD */
 #endif /* OC_CLOUD_MAX_ENDPOINT_ADDRESSES */
 
 /** Initialize cloud server endpoint addresses */
