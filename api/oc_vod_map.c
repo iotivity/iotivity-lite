@@ -122,6 +122,12 @@ vod_map_new_entry(const uint8_t *vod_id, size_t vod_id_size,
   memcpy(vod->v_id, vod_id, vod_id_size);
   vod->v_id_size = vod_id_size;
   oc_new_string(&vod->econame, econame, econame_len);
+  if (oc_string(vod->econame) == NULL) {
+    OC_ERR("oc_vod_map: cannot allocate entry");
+    free(vod->v_id);
+    free(vod);
+    return NULL;
+  }
   vod->index = index;
   vod->sid = sid;
   return vod;
