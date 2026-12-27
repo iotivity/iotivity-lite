@@ -157,7 +157,9 @@ bool oc_bridge_is_valid_econame(const char *econame);
  *                          means of uniquely identifying the device
  * @param virtual_device_id_size size in bytes of the virtual_device_id param
  * @param econame ecosystem name of the bridged device which is exposed by this
- *                virtual device (see oc_bridge_is_valid_econame)
+ *                virtual device (see oc_bridge_is_valid_econame; a virtual
+ *                device stored by a previous version keeps its ecosystem
+ *                name, it is not checked)
  * @param cfg configuration of the virtual device (URI, resource type, name,
  *            spec and data model versions, the add device callback and its
  *            data), the same as for oc_add_device_v1(); `ports` is ignored,

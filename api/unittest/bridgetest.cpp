@@ -699,6 +699,44 @@ TEST_F(TestBridge, Restart_LegacyStorage)
 }
 
 static int
+encodeLegacyVODMapUnknownEconame(size_t, const void *)
+{
+  // an entry of a previous version with an econame unknown to this version
+  oc_rep_start_root_object();
+  oc_rep_open_array(root, vods);
+  oc_rep_object_array_begin_item(vods);
+  oc_rep_set_byte_string(vods, vod_id,
+                         reinterpret_cast<const uint8_t *>(kVOD1.id.c_str()),
+                         kVOD1.id.length());
+  oc_rep_set_text_string(vods, econame, "Matter");
+  oc_rep_set_int(vods, index, 1);
+  oc_rep_object_array_end_item(vods);
+  oc_rep_close_array(root, vods);
+  oc_rep_end_root_object();
+  return oc_rep_get_cbor_errno();
+}
+
+TEST_F(TestBridge, Restart_LegacyUnknownEconame)
+{
+  oc::TestDevice::StopServer();
+  ASSERT_LT(0, oc_storage_data_save(OC_VOD_MAP_STORE_NAME, kBridgeDeviceID,
+                                    encodeLegacyVODMapUnknownEconame, nullptr));
+  StartBridge();
+  // the migrated VOD is added with its ecosystem name, a new VOD needs a valid
+  // ecosystem name
+  VOD vod{ kVOD1.id, "Matter", kVOD1.name };
+  EXPECT_EQ(1, AddVOD(vod));
+  EXPECT_NE(0, oc_bridge_get_vod_mapping_info(1)->sid);
+  VOD other{ "vod2", "Matter", "Light 2" };
+  EXPECT_EQ(0, AddVOD(other));
+
+  // the VOD is added again after a restart
+  oc::TestDevice::StopServer();
+  StartBridge();
+  EXPECT_EQ(1, AddVOD(vod));
+}
+
+static int
 encodePlatformData(size_t, const void *)
 {
   oc_rep_start_root_object();

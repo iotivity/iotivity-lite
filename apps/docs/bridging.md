@@ -22,7 +22,12 @@ devices of other (non-OCF) ecosystems are exposed as Virtual OCF Devices.
   update notification) cannot reach another device. A bridge that deletes and
   adds VODs often uses new indexes (and memory for them) until the restart.
 - The stored data of a previous version keyed by the device indexes are moved
-  when the bridge is added. The data at the index of the Bridge Device are
+  when the bridge is added. The first start of the upgraded application must
+  add the devices in the same order as the previous version, so the Bridge
+  Device gets its previous index (the move looks for the data of the previous
+  version only at the index of the Bridge Device): otherwise another device at
+  that index loads the data of the previous Bridge Device. The order can be
+  changed after the first start. The data at the index of the Bridge Device are
   moved only if the VOD mapping list of the previous version is stored there,
   so a Bridge Device of a previous version without VODs must be onboarded
   again. If the data cannot be moved, adding the bridge fails and the move is
@@ -44,9 +49,14 @@ devices of other (non-OCF) ecosystems are exposed as Virtual OCF Devices.
   again. The stored list of VODs (`vodlist`, the `oic.r.vodlist` resource) is
   not deleted with them: an entry of an earlier VOD is removed when a new VOD
   gets its storage id, until then it stays listed. If the move of the data of
-  a previous version is not finished, the data stored with the device indexes
-  must be deleted too (or the storage restored from a backup), otherwise a
-  device that gets such an index loads them.
+  a previous version is not finished, the device stores of the previous
+  version must be deleted too (or the storage restored from a backup),
+  otherwise a device that gets such an index loads them: the stores `doxm`,
+  `u_ids`, `pstat`, `cred`, `acl`, `sp`, `ael`, `sdi`, `keypair`, `sw`,
+  `etag`, `cloud` and `IDD` with the suffix `_<index>` (e.g. `doxm_2`) of the
+  index of the Bridge Device and of each VOD of the previous version, and
+  `vodlist` of the Bridge Device. The stores of other devices and the platform
+  data (stored with the index 0) must be kept.
 - The data of a previous version are moved to storage ids: a previous version
   cannot read the moved data, so going back to it needs a backup of the
   storage made before the upgrade.

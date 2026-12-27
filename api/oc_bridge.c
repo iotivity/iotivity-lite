@@ -704,8 +704,16 @@ oc_bridge_add_virtual_device(const uint8_t *virtual_device_id,
     return 0;
   }
   if (virtual_device_id == NULL || virtual_device_id_size == 0 ||
-      !oc_bridge_is_valid_econame(econame)) {
+      econame == NULL) {
     OC_ERR("oc_bridge: invalid virtual device id or econame");
+    return 0;
+  }
+  // a VOD migrated from a previous version keeps its ecosystem name (a previous
+  // version did not check it), a new VOD needs a valid one
+  if (!oc_bridge_is_valid_econame(econame) &&
+      oc_vod_map_get_vod_index(virtual_device_id, virtual_device_id_size,
+                               econame) == 0) {
+    OC_ERR("oc_bridge: invalid econame");
     return 0;
   }
 
