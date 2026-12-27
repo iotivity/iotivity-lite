@@ -39,6 +39,11 @@ extern "C" {
 /** Name of the store with the VOD mapping list */
 #define OC_VOD_MAP_STORE_NAME "vod_map"
 
+/** Name of the store with the VOD mapping list before a migration of the
+ * entries stored by a previous version (it exists only while the migration is
+ * not finished) */
+#define OC_VOD_MAP_MIGRATION_STORE_NAME "vod_map_mig"
+
 /**
  * The VOD mapping list maps the identifiers of the bridged (non-OCF) devices
  * to the indexes of the virtual OCF devices (VODs) that represent them.
@@ -60,6 +65,10 @@ extern "C" {
  * An entry stored with the index of the bridge device (the bridge device moved
  * to the index) keeps its storage id, it gets a new index by
  * oc_vod_map_migrate_legacy_entries.
+ *
+ * If the list stored before an unfinished migration exists (the storing of the
+ * migrated list was interrupted), it is loaded instead of the stored list, so
+ * the migration is repeated.
  *
  * @param bridge_device index of the bridge device
  */
@@ -172,6 +181,10 @@ typedef bool (*oc_vod_map_migrate_fn_t)(const oc_virtual_device_t *vod,
 /**
  * @brief Assign storage ids to the entries stored by a previous version
  * (without a storage id) and store the list.
+ *
+ * The list is stored before the migration (OC_VOD_MAP_MIGRATION_STORE_NAME),
+ * it is erased after the migrated list is stored and before the data at the
+ * indexes are erased.
  *
  * For each such entry the stored data are copied to its storage id first
  * (OC_VOD_MAP_MIGRATE_COPY). An entry whose data cannot be copied keeps no

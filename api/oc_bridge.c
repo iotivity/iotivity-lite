@@ -46,10 +46,6 @@
 #include "api/oc_etag_internal.h"
 #endif /* OC_HAS_FEATURE_ETAG */
 
-#ifdef OC_HAS_FEATURE_PLGD_TIME
-#include "api/plgd/plgd_time_internal.h"
-#endif /* OC_HAS_FEATURE_PLGD_TIME */
-
 #ifdef OC_SOFTWARE_UPDATE
 #include "api/oc_swupdate_internal.h"
 #endif /* OC_SOFTWARE_UPDATE */
@@ -168,6 +164,21 @@ vods_find(const oc_uuid_t *di)
   return NULL;
 }
 
+static oc_vods_t *
+vods_find_by_sid(uint32_t sid)
+{
+  if (sid == 0) {
+    return NULL;
+  }
+  for (oc_vods_t *vod = (oc_vods_t *)oc_list_head(g_vods); vod != NULL;
+       vod = vod->next) {
+    if (vod->sid == sid) {
+      return vod;
+    }
+  }
+  return NULL;
+}
+
 static int
 vods_encode(size_t device, const void *data)
 {
@@ -185,6 +196,9 @@ vods_encode(size_t device, const void *data)
     oc_rep_set_text_string_v1(vods, di, di, di_len > 0 ? (size_t)di_len : 0);
     oc_rep_set_text_string_v1(vods, econame, oc_string(vod->econame),
                               oc_string_len(vod->econame));
+    if (vod->sid != 0) {
+      oc_rep_set_int(vods, sid, vod->sid);
+    }
     oc_rep_object_array_end_item(vods);
   }
   oc_rep_close_array(root, vods);
@@ -205,7 +219,7 @@ vods_dump(void)
 
 static oc_vods_t *
 vods_add(const char *name, size_t name_len, const oc_uuid_t *di,
-         const char *econame, size_t econame_len)
+         const char *econame, size_t econame_len, uint32_t sid)
 {
   oc_vods_t *vod = (oc_vods_t *)calloc(1, sizeof(oc_vods_t));
   if (vod == NULL) {
@@ -215,6 +229,7 @@ vods_add(const char *name, size_t name_len, const oc_uuid_t *di,
   oc_new_string(&vod->name, name, name_len);
   vod->di = *di;
   oc_new_string(&vod->econame, econame, econame_len);
+  vod->sid = sid;
   oc_list_add(g_vods, vod);
   return vod;
 }
@@ -239,7 +254,15 @@ vods_decode_item(const oc_rep_t *rep)
     OC_ERR("oc_bridge: invalid stored VOD list item");
     return false;
   }
-  return vods_add(name, name_len, &di, econame, econame_len) != NULL;
+  // the storage id is not stored by a previous version
+  int64_t sid = 0;
+  if (oc_rep_get_int(rep, "sid", &sid) &&
+      (sid <= 0 || sid > UINT32_MAX ||
+       vods_find_by_sid((uint32_t)sid) != NULL)) {
+    sid = 0;
+  }
+  return vods_add(name, name_len, &di, econame, econame_len, (uint32_t)sid) !=
+         NULL;
 }
 
 static int
@@ -278,18 +301,32 @@ vods_set_owned_vod(size_t device_index, const oc_uuid_t *di)
   if (info == NULL || vod_map == NULL) {
     return;
   }
+  // an entry of the VOD with another device id (it became unowned while the
+  // bridge was stopped) is replaced
+  oc_vods_t *stale = vods_find_by_sid(vod_map->sid);
+  if (stale != NULL && !oc_uuid_is_equal(stale->di, *di)) {
+    oc_list_remove(g_vods, stale);
+    vods_free_item(stale);
+  } else {
+    stale = NULL;
+  }
   oc_vods_t *vod = vods_find(di);
   if (vod != NULL) {
-    if (oc_string_is_equal(&vod->name, &info->name) &&
+    if (stale == NULL && vod->sid == vod_map->sid &&
+        oc_string_is_equal(&vod->name, &info->name) &&
         oc_string_is_equal(&vod->econame, &vod_map->econame)) {
       return;
     }
     oc_set_string(&vod->name, oc_string(info->name), oc_string_len(info->name));
     oc_set_string(&vod->econame, oc_string(vod_map->econame),
                   oc_string_len(vod_map->econame));
+    vod->sid = vod_map->sid;
   } else if (vods_add(oc_string(info->name), oc_string_len(info->name), di,
                       oc_string(vod_map->econame),
-                      oc_string_len(vod_map->econame)) == NULL) {
+                      oc_string_len(vod_map->econame), vod_map->sid) == NULL) {
+    if (stale != NULL) {
+      vods_changed();
+    }
     return;
   }
   OC_DBG("oc_bridge: VOD(%zu) added to the list of VODs", device_index);
@@ -309,6 +346,24 @@ vods_remove_vod(const oc_uuid_t *di)
   OC_DBG("oc_bridge: VOD removed from the list of VODs");
   vods_changed();
 }
+
+#ifdef OC_SECURITY
+/* The entry of an unowned VOD is removed when it is added: the VOD became
+ * unowned while the stored list was not updated (e.g. the storage of the list
+ * failed). */
+static void
+vods_remove_unowned_vod(const oc_virtual_device_t *vod_map)
+{
+  oc_vods_t *vod = vods_find_by_sid(vod_map->sid);
+  if (vod == NULL) {
+    return;
+  }
+  oc_list_remove(g_vods, vod);
+  vods_free_item(vod);
+  OC_DBG("oc_bridge: unowned VOD removed from the list of VODs");
+  vods_changed();
+}
+#endif /* OC_SECURITY */
 
 static void
 vodlist_get(oc_request_t *request, oc_interface_mask_t iface_mask,
@@ -681,9 +736,13 @@ oc_bridge_add_virtual_device(const uint8_t *virtual_device_id,
 
   vod->is_vod_online = true;
   vod->is_vod_connected = false;
-#ifndef OC_SECURITY
+#ifdef OC_SECURITY
+  if (!oc_is_owned_device(index)) {
+    vods_remove_unowned_vod(vod);
+  }
+#else  /* !OC_SECURITY */
   vods_set_owned_vod(index, &device->di);
-#endif /* !OC_SECURITY */
+#endif /* OC_SECURITY */
   if (!bridge_vod_update_connectivity(vod)) {
     // the VOD is added, but it is not reachable: the caller can retry by
     // oc_bridge_add_virtual_device or oc_bridge_add_vod
@@ -927,19 +986,11 @@ bridge_storage_copy_all(size_t device, const char *suffix,
 static bool
 bridge_storage_migrate_bridge_device(size_t bridge_device)
 {
-  const char *stores[OC_ARRAY_SIZE(g_bridge_device_stores) + 4];
+  // the platform data are always stored with the index 0, they are not moved
+  const char *stores[OC_ARRAY_SIZE(g_bridge_device_stores) + 2];
   size_t count = 0;
   for (size_t i = 0; i < OC_ARRAY_SIZE(g_bridge_device_stores); ++i) {
     stores[count++] = g_bridge_device_stores[i];
-  }
-  if (bridge_device == 0) {
-    // the platform data are stored with the device 0
-#ifdef OC_HAS_FEATURE_PLGD_TIME
-    stores[count++] = PLGD_TIME_STORE_NAME;
-#endif /* OC_HAS_FEATURE_PLGD_TIME */
-#ifdef OC_HAS_FEATURE_ETAG
-    stores[count++] = OC_ETAG_PLATFORM_STORE_NAME;
-#endif /* OC_HAS_FEATURE_ETAG */
   }
   stores[count++] = OC_BRIDGE_VODLIST_STORE_NAME;
   stores[count++] = OC_VOD_MAP_STORE_NAME;

@@ -168,14 +168,19 @@ vod_map_encode(size_t device, const void *data)
 }
 
 static bool
-vod_map_dump(void)
+vod_map_dump_to(const char *name)
 {
-  if (oc_storage_data_save(OC_VOD_MAP_STORE_NAME, g_bridge_device,
-                           vod_map_encode, NULL) <= 0) {
-    OC_ERR("oc_vod_map: cannot store the VOD mapping list");
+  if (oc_storage_data_save(name, g_bridge_device, vod_map_encode, NULL) <= 0) {
+    OC_ERR("oc_vod_map: cannot store the VOD mapping list to %s", name);
     return false;
   }
   return true;
+}
+
+static bool
+vod_map_dump(void)
+{
+  return vod_map_dump_to(OC_VOD_MAP_STORE_NAME);
 }
 
 static bool
@@ -272,7 +277,9 @@ static int
 vod_map_decode(const oc_rep_t *rep, size_t device, void *data)
 {
   (void)device;
-  (void)data;
+  if (data != NULL) {
+    *(bool *)data = true;
+  }
   int64_t next_sid = 0;
   if (oc_rep_get_int(rep, "nextsid", &next_sid) && next_sid > 0 &&
       next_sid < (int64_t)UINT32_MAX && (uint32_t)next_sid > g_next_sid) {
@@ -297,6 +304,18 @@ oc_vod_map_init(size_t bridge_device)
   oc_vod_map_free();
   g_bridge_device = bridge_device;
   g_bridge_device_set = true;
+  g_next_sid = 1;
+  // the list stored before an unfinished migration
+  bool decoded = false;
+  if (oc_storage_data_load(OC_VOD_MAP_MIGRATION_STORE_NAME, bridge_device,
+                           vod_map_decode, &decoded) > 0 &&
+      decoded) {
+    OC_DBG("oc_vod_map: the migration of the VOD mapping list is repeated");
+    return;
+  }
+  // the list stored before the migration is incomplete (the storing was
+  // interrupted), the stored list was not changed
+  oc_vod_map_free();
   g_next_sid = 1;
   if (oc_storage_data_load(OC_VOD_MAP_STORE_NAME, bridge_device, vod_map_decode,
                            NULL) <= 0) {
@@ -562,6 +581,17 @@ oc_vod_map_migrate_legacy_entries(oc_vod_map_migrate_fn_t migrate)
 {
   // the storage ids loaded with the list are lower
   uint32_t first_sid = g_next_sid;
+  bool legacy = false;
+  for (const oc_virtual_device_t *v =
+         (oc_virtual_device_t *)oc_list_head(g_vod_mapping_list);
+       v != NULL; v = v->next) {
+    legacy = legacy || v->sid == 0;
+  }
+  // the list before the migration is kept until the migrated list is stored:
+  // if the storing is interrupted, the stored list can be incomplete
+  if (legacy && !vod_map_dump_to(OC_VOD_MAP_MIGRATION_STORE_NAME)) {
+    return false;
+  }
   bool changed = false;
   bool ok = true;
   for (oc_virtual_device_t *v =
@@ -592,6 +622,14 @@ oc_vod_map_migrate_legacy_entries(oc_vod_map_migrate_fn_t migrate)
   if (changed && !vod_map_dump()) {
     vod_map_migrate_rollback(migrate, first_sid);
     g_next_sid = first_sid;
+    return false;
+  }
+  // the data at the indexes are erased only if the list before the migration
+  // is erased, otherwise it would be loaded at the next start
+  if (legacy && !oc_storage_data_clear(OC_VOD_MAP_MIGRATION_STORE_NAME,
+                                       g_bridge_device)) {
+    OC_ERR("oc_vod_map: cannot erase the VOD mapping list before the "
+           "migration");
     return false;
   }
   if (!vod_map_migrate_commit(migrate)) {

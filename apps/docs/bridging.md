@@ -14,7 +14,9 @@ devices of other (non-OCF) ecosystems are exposed as Virtual OCF Devices.
   data of a VOD are keyed by its storage id (stored data suffix `_v<id>`) and
   the stored data of the Bridge Device by the suffix `_b`, so they are not
   mixed with the stored data of other devices when the device indexes change.
-  Storage ids are never reused.
+  Storage ids are never reused. The platform data (e.g. the plgd time and the
+  ETags of the platform resources) are always keyed by the device index 0,
+  whichever device has the index.
 - When a VOD is deleted, its index is not assigned to a new VOD until the stack
   is restarted, so work of the application for the deleted VOD (e.g. a software
   update notification) cannot reach another device. A bridge that deletes and
@@ -24,7 +26,9 @@ devices of other (non-OCF) ecosystems are exposed as Virtual OCF Devices.
   moved only if the VOD mapping list of the previous version is stored there,
   so a Bridge Device of a previous version without VODs must be onboarded
   again. If the data cannot be moved, adding the bridge fails and the move is
-  repeated at the next start.
+  repeated at the next start. The VOD mapping list of the previous version is
+  kept until the moved list is stored, so the move is repeated also if storing
+  the list is interrupted.
 
 ## Bridge Device
 
@@ -36,7 +40,8 @@ devices of other (non-OCF) ecosystems are exposed as Virtual OCF Devices.
   reset, regardless of whether they are online. A VOD is added to the list
   when it becomes owned and removed when it becomes unowned or when it is
   deleted. The list is stored, so after a restart it contains also the owned
-  VODs that were not added yet.
+  VODs that were not added yet. A VOD that became unowned while the stored
+  list was not updated is removed from the list when it is added again.
 
 ```json
 "vods": [

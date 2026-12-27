@@ -491,8 +491,8 @@ store_encode_plgd_time(size_t device, const void *data)
 bool
 plgd_time_dump(void)
 {
-  long ret = oc_storage_data_save(PLGD_TIME_STORE_NAME, /*device*/ 0,
-                                  store_encode_plgd_time, &g_oc_plgd_time);
+  long ret = oc_storage_platform_data_save(
+    PLGD_TIME_STORE_NAME, store_encode_plgd_time, &g_oc_plgd_time);
   if (ret <= 0) {
     OC_ERR("cannot dump plgd-time to storage: error(%ld)", ret);
     return false;
@@ -517,8 +517,8 @@ plgd_time_load(void)
 {
   plgd_time_t pt;
   memset(&pt, 0, sizeof(pt));
-  if (oc_storage_data_load(PLGD_TIME_STORE_NAME, 0, store_decode_plgd_time,
-                           &pt) <= 0) {
+  if (oc_storage_platform_data_load(PLGD_TIME_STORE_NAME,
+                                    store_decode_plgd_time, &pt) <= 0) {
     OC_DBG("failed to load plgd-time from storage");
     return false;
   }

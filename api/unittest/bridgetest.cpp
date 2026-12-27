@@ -628,6 +628,70 @@ TEST_F(TestBridge, Restart_LegacyStorage)
   EXPECT_TRUE(oc_uuid_is_equal(di, oc_core_get_device_info(index)->di));
 }
 
+static int
+encodePlatformData(size_t, const void *)
+{
+  oc_rep_start_root_object();
+  oc_rep_set_int(root, value, 1);
+  oc_rep_end_root_object();
+  return oc_rep_get_cbor_errno();
+}
+
+TEST_F(TestBridge, PlatformDataStoredWithIndex)
+{
+  // the bridge is the device 0, the platform data are stored with the index 0
+  // independently of the role of the device
+  const std::string name = "platform_test";
+  ASSERT_LT(0, oc_storage_platform_data_save(name.c_str(), encodePlatformData,
+                                             nullptr));
+  EXPECT_LT(0, storedSize(name + "_" + std::to_string(kBridgeDeviceID)));
+  EXPECT_GE(0, storedSize(name + "_b"));
+
+  oc::TestDevice::StopServer();
+  StartBridge();
+  EXPECT_LT(0, oc_storage_platform_data_load(
+                 name.c_str(),
+                 [](const oc_rep_t *, size_t device, void *) {
+                   return device == 0 ? 0 : -1;
+                 },
+                 nullptr));
+  ASSERT_TRUE(oc_storage_platform_data_clear(name.c_str()));
+  EXPECT_GE(0, storedSize(name + "_" + std::to_string(kBridgeDeviceID)));
+}
+
+TEST_F(TestBridge, Restart_UnownedVODRemovedFromList)
+{
+  size_t index = AddVOD(kVOD1);
+  ASSERT_NE(0, index);
+  SetOwned(index, true);
+  oc_sec_dump_doxm(index);
+  oc_sec_dump_pstat(index);
+  ASSERT_EQ(1, CountVods());
+  uint32_t sid = oc_bridge_get_vod_mapping_info(index)->sid;
+  EXPECT_EQ(sid, oc_bridge_get_vod_list()->sid);
+
+  oc::TestDevice::StopServer();
+  // the VOD became unowned, but the stored list of VODs was not updated
+  const std::string suffix = "_v" + std::to_string(sid);
+  ASSERT_EQ(
+    0, oc_storage_write(("doxm" + suffix).c_str(), (const uint8_t *)"", 0));
+  ASSERT_EQ(0, oc_storage_write(
+                 (std::string(OCF_SEC_PSTAT_STORE_NAME) + suffix).c_str(),
+                 (const uint8_t *)"", 0));
+  StartBridge();
+  // the VOD that is not added yet stays in the list
+  EXPECT_EQ(1, CountVods());
+
+  // the entry of the unowned VOD is removed when it is added
+  ASSERT_EQ(index, AddVOD(kVOD1));
+  EXPECT_FALSE(oc_is_owned_device(index));
+  EXPECT_EQ(0, CountVods());
+
+  oc::TestDevice::StopServer();
+  StartBridge();
+  EXPECT_EQ(0, CountVods());
+}
+
 TEST_F(TestBridge, Restart_LegacyStorageInterrupted)
 {
   SetOwned(kBridgeDeviceID, true);

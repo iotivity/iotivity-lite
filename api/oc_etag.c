@@ -196,7 +196,7 @@ bool
 oc_etag_clear_storage(void)
 {
   bool success = true;
-  if (!oc_storage_data_clear(OC_ETAG_PLATFORM_STORE_NAME, 0)) {
+  if (!oc_storage_platform_data_clear(OC_ETAG_PLATFORM_STORE_NAME)) {
     OC_ERR("failed to clear etag storage for platform resources");
     success = false;
   }
@@ -301,8 +301,8 @@ static bool
 etag_dump_platform_resources(void)
 {
   etag_encode_data_t encode_data = { true };
-  long ret = oc_storage_data_save(OC_ETAG_PLATFORM_STORE_NAME, 0,
-                                  etag_store_encode, &encode_data);
+  long ret = oc_storage_platform_data_save(OC_ETAG_PLATFORM_STORE_NAME,
+                                           etag_store_encode, &encode_data);
   if (ret <= 0) {
     OC_ERR("failed to dump etag for platform resources");
     return false;
@@ -464,8 +464,9 @@ oc_etag_load_from_storage(bool from_storage_only)
                          NULL);
   }
   etag_decode_data_t decode_data = { &etag, true, true };
-  if (oc_storage_data_load(OC_ETAG_PLATFORM_STORE_NAME, 0,
-                           etag_store_decode_etags, &decode_data) <= 0) {
+  if (oc_storage_platform_data_load(OC_ETAG_PLATFORM_STORE_NAME,
+                                    etag_store_decode_etags,
+                                    &decode_data) <= 0) {
     OC_DBG("failed to load etags for platform resources");
     success = false;
   }
