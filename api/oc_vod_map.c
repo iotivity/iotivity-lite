@@ -29,8 +29,11 @@
 #include "oc_core_res.h"
 #include "oc_rep.h"
 #include "port/oc_log_internal.h"
+#include "port/oc_storage.h"
+#include "port/oc_storage_internal.h"
 #include "util/oc_list.h"
 
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -43,8 +46,11 @@ static bool g_bridge_device_set = false;
 static uint32_t g_next_sid = 1;
 // the list stored before an unfinished migration was loaded
 static bool g_migration_loaded = false;
-// a valid stored entry was not loaded (it cannot be allocated)
+// a valid stored entry or the stored list was not loaded (it cannot be
+// allocated, read or parsed)
 static bool g_load_incomplete = false;
+// the list stored before an unfinished migration exists, but it was not loaded
+static bool g_migration_undecoded = false;
 
 /* Indexes that are not assigned to a new VOD until the stack is restarted. */
 typedef struct vod_map_retired_t
@@ -121,13 +127,16 @@ vod_map_new_entry(const uint8_t *vod_id, size_t vod_id_size,
   }
   memcpy(vod->v_id, vod_id, vod_id_size);
   vod->v_id_size = vod_id_size;
-  oc_new_string(&vod->econame, econame, econame_len);
+  // the allocation is checked before the copy
+  oc_alloc_string(&vod->econame, econame_len + 1);
   if (oc_string(vod->econame) == NULL) {
     OC_ERR("oc_vod_map: cannot allocate entry");
     free(vod->v_id);
     free(vod);
     return NULL;
   }
+  memcpy(oc_string(vod->econame), econame, econame_len);
+  oc_string(vod->econame)[econame_len] = '\0';
   vod->index = index;
   vod->sid = sid;
   return vod;
@@ -311,6 +320,28 @@ vod_map_decode(const oc_rep_t *rep, size_t device, void *data)
   return 0;
 }
 
+/* Returns true if the store has data or if it cannot be determined (e.g. a
+ * read error), false if the store does not exist or it is empty. */
+static bool
+vod_map_store_has_data(const char *name)
+{
+  char tag[OC_STORAGE_SVR_TAG_MAX];
+  if (oc_storage_gen_svr_tag(name, g_bridge_device, tag, sizeof(tag)) < 0) {
+    return true;
+  }
+  long size = oc_storage_size(tag);
+  if (size == 0 || size == -ENOENT) {
+    return false;
+  }
+  if (size > 0) {
+    return true;
+  }
+  // the size is not available on all ports
+  uint8_t byte;
+  long ret = oc_storage_read(tag, &byte, sizeof(byte));
+  return ret != 0 && ret != -ENOENT;
+}
+
 void
 oc_vod_map_init(size_t bridge_device)
 {
@@ -330,14 +361,27 @@ oc_vod_map_init(size_t bridge_device)
     return;
   }
   // the list stored before the migration is incomplete (the storing was
-  // interrupted), the stored list was not changed
+  // interrupted) or it cannot be read, the stored list is used; the list
+  // before the migration is erased when the stored list is complete
+  g_migration_undecoded =
+    vod_map_store_has_data(OC_VOD_MAP_MIGRATION_STORE_NAME);
   oc_vod_map_free();
   g_next_sid = 1;
   g_load_incomplete = false;
+  decoded = false;
   if (oc_storage_data_load(OC_VOD_MAP_STORE_NAME, bridge_device, vod_map_decode,
-                           NULL) <= 0) {
-    OC_DBG("oc_vod_map: no stored VOD mapping list");
+                           &decoded) > 0 &&
+      decoded) {
+    return;
   }
+  // a stored list that cannot be read or parsed is not an empty list: the
+  // stored identities of the VODs would be lost
+  if (vod_map_store_has_data(OC_VOD_MAP_STORE_NAME)) {
+    OC_ERR("oc_vod_map: cannot load the stored VOD mapping list");
+    g_load_incomplete = true;
+    return;
+  }
+  OC_DBG("oc_vod_map: no stored VOD mapping list");
 }
 
 void
@@ -509,6 +553,7 @@ oc_vod_map_shutdown(void)
   g_bridge_device = 0;
   g_bridge_device_set = false;
   g_migration_loaded = false;
+  g_migration_undecoded = false;
   g_load_incomplete = false;
   g_next_sid = 1;
 }
@@ -655,7 +700,7 @@ oc_vod_map_migrate_legacy_entries(oc_vod_map_migrate_fn_t migrate)
   }
   // the data at the indexes are erased only if the list before the migration
   // is erased, otherwise it would be loaded at the next start
-  if ((legacy || g_migration_loaded) &&
+  if ((legacy || g_migration_loaded || g_migration_undecoded) &&
       !oc_storage_data_clear(OC_VOD_MAP_MIGRATION_STORE_NAME,
                              g_bridge_device)) {
     OC_ERR("oc_vod_map: cannot erase the VOD mapping list before the "
@@ -663,6 +708,7 @@ oc_vod_map_migrate_legacy_entries(oc_vod_map_migrate_fn_t migrate)
     return false;
   }
   g_migration_loaded = false;
+  g_migration_undecoded = false;
   if (!vod_map_migrate_commit(migrate)) {
     return false;
   }

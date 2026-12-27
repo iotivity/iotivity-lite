@@ -645,6 +645,47 @@ TEST_F(TestVodMap, MigrateLegacyEntries_InterruptedWithoutLegacyEntries)
   EXPECT_EQ(nullptr, oc_vod_map_get_mapping_entry(1));
 }
 
+static int encodeEntryAtIndex3(size_t, const void *data);
+
+TEST_F(TestVodMap, MigrateLegacyEntries_UnreadableList)
+{
+  oc_vod_map_free();
+  // the stored list cannot be parsed: it is not handled as an empty list
+  writeStored(OC_VOD_MAP_STORE_NAME, { 0xbf });
+  oc_vod_map_init(kBridgeDeviceID);
+  EXPECT_EQ(nullptr, oc_vod_map_get_mapping_entry(1));
+  g_migrate_steps.clear();
+  EXPECT_FALSE(oc_vod_map_migrate_legacy_entries(
+    [](const oc_virtual_device_t *, oc_vod_map_migrate_step_t step) {
+      g_migrate_steps.push_back(step);
+      return true;
+    }));
+  EXPECT_TRUE(g_migrate_steps.empty());
+  // the stored list is kept
+  EXPECT_TRUE(hasStored(OC_VOD_MAP_STORE_NAME));
+  EXPECT_FALSE(hasStored(OC_VOD_MAP_MIGRATION_STORE_NAME));
+}
+
+TEST_F(TestVodMap, MigrateLegacyEntries_UndecodedListBeforeMigrationErased)
+{
+  oc_vod_map_free();
+  ASSERT_LT(0, oc_storage_data_save(OC_VOD_MAP_STORE_NAME, kBridgeDeviceID,
+                                    encodeEntryAtIndex3, nullptr));
+  // an interrupted storing of the list before the migration, no legacy entry
+  // is in the stored list
+  writeStored(OC_VOD_MAP_MIGRATION_STORE_NAME, { 0xbf });
+  oc_vod_map_init(kBridgeDeviceID);
+  const oc_virtual_device_t *vod = oc_vod_map_get_mapping_entry(3);
+  ASSERT_NE(nullptr, vod);
+  EXPECT_EQ(5, vod->sid);
+  EXPECT_TRUE(oc_vod_map_migrate_legacy_entries(
+    [](const oc_virtual_device_t *, oc_vod_map_migrate_step_t) {
+      return true;
+    }));
+  EXPECT_FALSE(hasStored(OC_VOD_MAP_MIGRATION_STORE_NAME));
+  EXPECT_TRUE(hasStored(OC_VOD_MAP_STORE_NAME));
+}
+
 TEST_F(TestVodMap, ReassignIndex_NotMigrated)
 {
   oc_vod_map_free();

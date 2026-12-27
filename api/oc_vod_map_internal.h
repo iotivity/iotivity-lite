@@ -68,7 +68,12 @@ extern "C" {
  *
  * If the list stored before an unfinished migration exists (the storing of the
  * migrated list was interrupted), it is loaded instead of the stored list, so
- * the migration is repeated.
+ * the migration is repeated. If that list cannot be read or parsed (its
+ * storing was interrupted), the stored list is loaded and the list before the
+ * migration is erased by oc_vod_map_migrate_legacy_entries.
+ *
+ * A stored list that exists but cannot be read or parsed is not handled as an
+ * empty list: oc_vod_map_migrate_legacy_entries fails.
  *
  * @param bridge_device index of the bridge device
  */
@@ -195,8 +200,9 @@ typedef bool (*oc_vod_map_migrate_fn_t)(const oc_virtual_device_t *vod,
  * the entries keep no storage id. At last an entry at the index of the bridge
  * device gets a new index.
  *
- * The migration fails without any change if a valid stored entry was not
- * loaded (e.g. it cannot be allocated): its data would stay at its index.
+ * The migration fails without any change if a valid stored entry or the
+ * stored list was not loaded (e.g. it cannot be allocated, read or parsed):
+ * the data would stay at the indexes and the stored list would be replaced.
  *
  * @param migrate moves the stored data of a VOD (can be NULL)
  * @return true on success
