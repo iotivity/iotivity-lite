@@ -593,8 +593,11 @@ oc_vod_map_migrate_legacy_entries(oc_vod_map_migrate_fn_t migrate)
     legacy = legacy || v->sid == 0;
   }
   // the list before the migration is kept until the migrated list is stored:
-  // if the storing is interrupted, the stored list can be incomplete
-  if (legacy && !vod_map_dump_to(OC_VOD_MAP_MIGRATION_STORE_NAME)) {
+  // if the storing is interrupted, the stored list can be incomplete; a loaded
+  // list before the migration is not stored again, an interrupted write would
+  // leave no complete list
+  if (legacy && !g_migration_loaded &&
+      !vod_map_dump_to(OC_VOD_MAP_MIGRATION_STORE_NAME)) {
     return false;
   }
   bool changed = false;

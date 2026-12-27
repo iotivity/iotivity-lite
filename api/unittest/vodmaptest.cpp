@@ -488,6 +488,72 @@ TEST_F(TestVodMap, MigrateLegacyEntries_Interrupted)
   EXPECT_EQ(sid, vod->sid);
 }
 
+static int
+encodeLegacyEntryWithMarker(size_t, const void *data)
+{
+  // the list before the migration with a field that is not written by the
+  // migration
+  const auto *id = static_cast<const std::string *>(data);
+  oc_rep_start_root_object();
+  oc_rep_open_array(root, vods);
+  oc_rep_object_array_begin_item(vods);
+  oc_rep_set_byte_string(
+    vods, vod_id, reinterpret_cast<const uint8_t *>(id->c_str()), id->length());
+  oc_rep_set_text_string(vods, econame, "BLE");
+  oc_rep_set_int(vods, index, 1);
+  oc_rep_object_array_end_item(vods);
+  oc_rep_close_array(root, vods);
+  // larger than the fields written by the migration (nextsid), smaller than
+  // the fields of a migrated entry
+  oc_rep_set_text_string(root, marker, "12345678");
+  oc_rep_end_root_object();
+  return oc_rep_get_cbor_errno();
+}
+
+TEST_F(TestVodMap, MigrateLegacyEntries_LoadedCheckpointNotStoredAgain)
+{
+  oc_vod_map_free();
+  // the largest list before the migration that can be stored, the migrated list
+  // cannot be stored
+  std::string id;
+  for (size_t len = OC_MAX_APP_DATA_SIZE; len > 0; --len) {
+    id.assign(len, 'x');
+    if (oc_storage_data_save(OC_VOD_MAP_MIGRATION_STORE_NAME, kBridgeDeviceID,
+                             encodeLegacyEntryWithMarker, &id) > 0) {
+      break;
+    }
+  }
+  writeStored(OC_VOD_MAP_STORE_NAME, { 0xbf });
+  oc_vod_map_init(kBridgeDeviceID);
+  ASSERT_NE(nullptr, oc_vod_map_get_mapping_entry(1));
+
+  // the loaded list before the migration is not stored again, it is kept as it
+  // was loaded when the migrated list cannot be stored
+  EXPECT_FALSE(oc_vod_map_migrate_legacy_entries(
+    [](const oc_virtual_device_t *, oc_vod_map_migrate_step_t) {
+      return true;
+    }));
+  bool marker = false;
+  EXPECT_LT(0, oc_storage_data_load(
+                 OC_VOD_MAP_MIGRATION_STORE_NAME, kBridgeDeviceID,
+                 [](const oc_rep_t *rep, size_t, void *data) {
+                   char *str = nullptr;
+                   size_t len = 0;
+                   *static_cast<bool *>(data) =
+                     oc_rep_get_string(rep, "marker", &str, &len);
+                   return 0;
+                 },
+                 &marker));
+  EXPECT_TRUE(marker);
+
+  // the migration is repeated from it after a restart
+  oc_vod_map_free();
+  oc_vod_map_init(kBridgeDeviceID);
+  const oc_virtual_device_t *vod = oc_vod_map_get_mapping_entry(1);
+  ASSERT_NE(nullptr, vod);
+  EXPECT_EQ(0, vod->sid);
+}
+
 TEST_F(TestVodMap, MigrateLegacyEntries_StoreBeforeMigrationInterrupted)
 {
   oc_vod_map_free();
