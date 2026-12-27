@@ -114,7 +114,7 @@ cloud_context_init(size_t device)
 }
 
 void
-cloud_context_deinit(oc_cloud_context_t *ctx)
+cloud_context_deinit_v1(oc_cloud_context_t *ctx, bool reinitialize_storage)
 {
   if (ctx == NULL) {
     return;
@@ -123,12 +123,20 @@ cloud_context_deinit(oc_cloud_context_t *ctx)
   cloud_rd_deinit(ctx);
   // In the case of a factory reset, the cloud data may remain on the device
   // when the device is shut down during de-registration.
-  reinitialize_cloud_storage(ctx);
+  if (reinitialize_storage) {
+    reinitialize_cloud_storage(ctx);
+  }
   oc_cloud_store_deinitialize(&ctx->store);
   oc_cloud_close_endpoint(ctx->cloud_ep);
   oc_free_endpoint(ctx->cloud_ep);
   oc_list_remove(g_cloud_context_list, ctx);
   oc_memb_free(&g_cloud_context_pool, ctx);
+}
+
+void
+cloud_context_deinit(oc_cloud_context_t *ctx)
+{
+  cloud_context_deinit_v1(ctx, true);
 }
 
 oc_cloud_context_t *

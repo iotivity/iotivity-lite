@@ -683,13 +683,19 @@ ri_delete_all_app_resources(void)
 #ifdef OC_HAS_FEATURE_DEVICE_ADD
 
 static void
-ri_delete_app_resources_in_list_per_device(oc_list_t list, size_t device)
+ri_delete_app_resources_in_list_per_device(oc_list_t list, size_t device,
+                                           bool invoke_on_delete)
 {
   oc_resource_t *res = oc_list_head(list);
   while (res != NULL) {
     if (res->device != device) {
       res = res->next;
       continue;
+    }
+    if (invoke_on_delete) {
+      // the delayed deletion of the resource is cancelled by the deletion, the
+      // hooks invoked by the delayed deletion are invoked here
+      oc_ri_on_delete_resource_invoke(res);
     }
     ri_delete_resource(res, false);
     // deleting a resource can delete other resources (e.g. resources created
@@ -710,9 +716,9 @@ oc_ri_delete_app_resources_per_device(size_t device)
 #ifdef OC_COLLECTIONS
   oc_collections_free_per_device(device);
 #endif /* OC_COLLECTIONS */
-  ri_delete_app_resources_in_list_per_device(g_app_resources, device);
+  ri_delete_app_resources_in_list_per_device(g_app_resources, device, false);
   ri_delete_app_resources_in_list_per_device(g_app_resources_to_be_deleted,
-                                             device);
+                                             device, true);
 }
 
 #endif /* OC_HAS_FEATURE_DEVICE_ADD */

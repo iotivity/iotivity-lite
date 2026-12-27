@@ -48,6 +48,10 @@
 #include "security/oc_tls_internal.h"
 #endif /* OC_SECURITY */
 
+/* The cloud data of the devices are initialized (a device added later is
+ * initialized when it is added). */
+static bool g_cloud_initialized = false;
+
 bool
 cloud_is_connection_error_code(oc_status_t code)
 {
@@ -585,7 +589,43 @@ oc_cloud_init(void)
     oc_ri_on_delete_resource_remove_callback(oc_cloud_delete_resource);
     return false;
   }
+  g_cloud_initialized = true;
   return true;
+}
+
+bool
+oc_cloud_init_device_at_index(size_t device)
+{
+  // the contexts of the devices added before the initialization are created
+  // by oc_cloud_init
+  if (!g_cloud_initialized || oc_cloud_get_context(device) != NULL) {
+    return true;
+  }
+  return cloud_init_device(device);
+}
+
+void
+oc_cloud_deinit_device_at_index(size_t device)
+{
+  oc_cloud_context_t *ctx = oc_cloud_get_context(device);
+  if (ctx == NULL) {
+    return;
+  }
+#ifdef OC_SESSION_EVENTS
+  oc_remove_session_event_callback_v1(cloud_ep_session_event_handler, ctx,
+                                      false);
+#endif /* OC_SESSION_EVENTS */
+  oc_remove_delayed_callback(ctx, restart_manager);
+  oc_remove_delayed_callback(ctx, start_manager);
+  cloud_manager_stop(ctx);
+  // the stored cloud data of the removed device are kept
+  cloud_context_deinit_v1(ctx, false);
+#ifdef OC_NETWORK_MONITOR
+  if (cloud_context_size() == 0) {
+    oc_remove_network_interface_event_callback(cloud_interface_event_handler);
+  }
+#endif /* OC_NETWORK_MONITOR */
+  OC_CLOUD_DBG("cloud context of device(%zu) removed", device);
 }
 
 void
@@ -606,6 +646,7 @@ oc_cloud_shutdown(void)
     OC_CLOUD_DBG("cloud_shutdown for %zu", device);
   }
   oc_ri_on_delete_resource_remove_callback(oc_cloud_delete_resource);
+  g_cloud_initialized = false;
 }
 
 #endif /* OC_CLOUD */

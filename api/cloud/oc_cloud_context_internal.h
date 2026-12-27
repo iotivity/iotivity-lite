@@ -120,6 +120,17 @@ oc_cloud_context_t *cloud_context_init(size_t device);
  */
 void cloud_context_deinit(oc_cloud_context_t *ctx);
 
+/**
+ * @brief Deinitialize and deallocate cloud context
+ *
+ * @param ctx context to deinitialize
+ * @param reinitialize_storage reinitialize the stored cloud data of a device in
+ * RFOTM or RESET or of a deregistering device (false for a removed device: its
+ * stored data are not changed)
+ */
+void cloud_context_deinit_v1(oc_cloud_context_t *ctx,
+                             bool reinitialize_storage);
+
 /// @brief Count number of allocated contexts
 size_t cloud_context_size(void);
 

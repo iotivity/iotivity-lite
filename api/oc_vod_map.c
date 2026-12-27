@@ -638,6 +638,29 @@ oc_vod_map_get_mapping_entry(size_t device_index)
 }
 
 oc_virtual_device_t *
+oc_vod_map_get_mapping_entry_by_sid(uint32_t sid)
+{
+  if (sid == 0) {
+    return NULL;
+  }
+  for (oc_virtual_device_t *v =
+         (oc_virtual_device_t *)oc_list_head(g_vod_mapping_list);
+       v != NULL; v = v->next) {
+    if (v->sid == sid) {
+      return v;
+    }
+  }
+  return NULL;
+}
+
+bool
+oc_vod_map_store_pending(void)
+{
+  // a failed storing of the list left the copy as the only complete list
+  return !g_journal_pending || vod_map_dump_journaled();
+}
+
+oc_virtual_device_t *
 oc_vod_map_get_mapping_list(void)
 {
   return (oc_virtual_device_t *)oc_list_head(g_vod_mapping_list);

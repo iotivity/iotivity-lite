@@ -233,6 +233,24 @@ void oc_vod_map_set_load_incomplete(void);
  */
 oc_virtual_device_t *oc_vod_map_get_mapping_entry(size_t device_index);
 
+/**
+ * @brief Get the VOD mapping entry with the storage id.
+ *
+ * @param sid storage id of the VOD (0 never matches)
+ * @return the entry (the VOD of the entry may not be added)
+ * @return NULL if not found
+ */
+oc_virtual_device_t *oc_vod_map_get_mapping_entry_by_sid(uint32_t sid);
+
+/**
+ * @brief Store the VOD mapping list if a previous storing of the list failed
+ * (the copy of the list is then the only complete stored list).
+ *
+ * @return true if the list is stored or no storing is pending
+ * @return false if the storing failed
+ */
+bool oc_vod_map_store_pending(void);
+
 /** @brief Get the head of the VOD mapping list */
 oc_virtual_device_t *oc_vod_map_get_mapping_list(void);
 

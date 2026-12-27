@@ -32,6 +32,9 @@
 #include "port/oc_storage.h"
 #include "port/oc_storage_internal.h"
 #include "tests/gtest/Device.h"
+#ifdef OC_CLOUD
+#include "oc_cloud.h"
+#endif /* OC_CLOUD */
 #ifdef OC_COLLECTIONS
 #include "oc_collection.h"
 #include "tests/gtest/Collection.h"
@@ -294,6 +297,23 @@ TEST_F(TestBridge, AddVirtualDevice)
   EXPECT_EQ(index2, GetVODIndex(kVOD2));
 }
 
+#if defined(OC_CLIENT) && defined(OC_CLOUD)
+TEST_F(TestBridge, AddVirtualDevice_CloudContext)
+{
+  size_t index = AddVOD(kVOD1);
+  ASSERT_NE(0, index);
+  // a VOD added after the start gets a cloud context
+  const oc_cloud_context_t *ctx = oc_cloud_get_context(index);
+  ASSERT_NE(nullptr, ctx);
+  EXPECT_EQ(index, oc_cloud_get_device(ctx));
+
+  // the context is freed with the deleted VOD
+  ASSERT_EQ(0, oc_bridge_delete_virtual_device(index));
+  EXPECT_EQ(nullptr, oc_cloud_get_context(index));
+  EXPECT_NE(nullptr, oc_cloud_get_context(kBridgeDeviceID));
+}
+#endif /* OC_CLIENT && OC_CLOUD */
+
 #ifdef OC_SECURITY
 
 TEST_F(TestBridge, UnownedBridge)
@@ -514,6 +534,28 @@ TEST_F(TestBridge, Restart_DeviceAtIndexOfVOD)
   EXPECT_TRUE(oc_uuid_is_equal(di, oc_core_get_device_info(index2)->di));
   EXPECT_FALSE(oc_is_owned_device(index));
   EXPECT_EQ(1, CountVods());
+}
+
+TEST_F(TestBridge, Restart_MappingInfoOfVODNotAdded)
+{
+  size_t index = AddVOD(kVOD1);
+  ASSERT_NE(0, index);
+  SetOwned(index, true);
+  oc_sec_dump_doxm(index);
+  oc_sec_dump_pstat(index);
+
+  oc::TestDevice::StopServer();
+  StartBridge();
+
+  // the owned VOD is listed, but it is not added after the restart
+  const oc_vods_t *item = oc_bridge_get_vod_list();
+  ASSERT_NE(nullptr, item);
+  ASSERT_NE(0, item->sid);
+  const oc_virtual_device_t *entry = oc_bridge_get_vod_mapping_info2(item);
+  ASSERT_NE(nullptr, entry);
+  EXPECT_EQ(item->sid, entry->sid);
+  EXPECT_EQ(index, entry->index);
+  EXPECT_FALSE(entry->is_vod_added);
 }
 
 TEST_F(TestBridge, AddVirtualDevice_StaleDataAtIndex)

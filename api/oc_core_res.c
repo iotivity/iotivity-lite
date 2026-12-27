@@ -56,6 +56,12 @@
 #include "api/cloud/oc_cloud_resource_internal.h"
 #endif /* OC_CLOUD */
 
+#if defined(OC_HAS_FEATURE_DEVICE_ADD) && defined(OC_CLIENT) &&                \
+  defined(OC_SERVER) && defined(OC_CLOUD)
+#include "api/cloud/oc_cloud_internal.h"
+#define OC_CORE_DEVICE_CLOUD
+#endif /* OC_HAS_FEATURE_DEVICE_ADD && OC_CLIENT && OC_SERVER && OC_CLOUD */
+
 #ifdef OC_MNT
 #include "api/oc_mnt_internal.h"
 #endif /* OC_MNT */
@@ -738,6 +744,16 @@ oc_core_add_new_device_at_index(oc_add_new_device_t cfg, size_t index)
   oc_main_load_device_resources(index);
   oc_core_get_platform_info()->pi = pi;
 
+#ifdef OC_CORE_DEVICE_CLOUD
+  // the cloud data of the device are initialized after the load of its pstat
+  // (like by oc_main_init)
+  if (!oc_cloud_init_device_at_index(index)) {
+    OC_ERR("cannot add device(%zu): cannot initialize its cloud data", index);
+    oc_core_remove_device_at_index(index);
+    return NULL;
+  }
+#endif /* OC_CORE_DEVICE_CLOUD */
+
   return core_device_info(index);
 }
 
@@ -775,6 +791,10 @@ oc_core_remove_device_at_index(size_t index)
     return false;
   }
 
+#ifdef OC_CORE_DEVICE_CLOUD
+  // the cloud manager of the device is stopped before its data are freed
+  oc_cloud_deinit_device_at_index(index);
+#endif /* OC_CORE_DEVICE_CLOUD */
 #ifdef OC_SERVER
   oc_ri_delete_app_resources_per_device(index);
 #endif /* OC_SERVER */

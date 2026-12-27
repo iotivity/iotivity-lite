@@ -101,7 +101,9 @@ svr_tls_peer_of_device(const oc_tls_peer_t *peer, void *user_data)
 void
 oc_sec_svr_deinit_device(size_t device_index)
 {
-  oc_tls_close_peers(svr_tls_peer_of_device, &device_index);
+  // the device is removed: closing its onboarding connection must not reset it
+  // (the reset would change the stored data of the device)
+  oc_tls_close_peers_v1(svr_tls_peer_of_device, &device_index, true);
 #ifdef OC_PKI
   oc_sec_free_roles_for_device(device_index);
 #endif /* OC_PKI */

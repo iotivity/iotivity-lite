@@ -80,6 +80,24 @@ bool oc_cloud_init(void);
 /** Deinitialize cloud data for devices */
 void oc_cloud_shutdown(void);
 
+/**
+ * @brief Initialize cloud data of a device added after the initialization of
+ * the cloud (nothing is done before the initialization or if the data exist).
+ *
+ * @param device index of the device
+ * @return true on success
+ * @return false on failure
+ */
+bool oc_cloud_init_device_at_index(size_t device);
+
+/**
+ * @brief Deinitialize cloud data of a removed device (the cloud manager of the
+ * device is stopped, the stored cloud data of the device are not changed).
+ *
+ * @param device index of the device
+ */
+void oc_cloud_deinit_device_at_index(size_t device);
+
 /** Check if the status code is one of the connection error codes */
 bool cloud_is_connection_error_code(oc_status_t code);
 

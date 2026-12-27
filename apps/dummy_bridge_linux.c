@@ -682,12 +682,14 @@ display_summary(void)
  * Read a line from stdin. A final line without a newline is returned at EOF.
  * Returns false on EOF with no buffered characters, on error or when SIGINT was
  * received. On Linux a byte is read only when stdin is readable, so the read
- * does not block with SIGINT blocked.
+ * does not block with SIGINT blocked. The characters of a line longer than the
+ * buffer are read and dropped, and *overflow is set to true.
  */
 static bool
-read_line(char *buf, size_t size)
+read_line(char *buf, size_t size, bool *overflow)
 {
   size_t len = 0;
+  *overflow = false;
   for (;;) {
     char ch;
 #if defined(__linux__)
@@ -723,6 +725,8 @@ read_line(char *buf, size_t size)
     }
     if (len + 1 < size) {
       buf[len++] = ch;
+    } else {
+      *overflow = true;
     }
   }
 }
@@ -735,8 +739,14 @@ static bool
 read_option(int *option)
 {
   char line[32];
-  if (!read_line(line, sizeof(line))) {
+  bool overflow;
+  if (!read_line(line, sizeof(line), &overflow)) {
     request_quit();
+    return false;
+  }
+  if (overflow) {
+    // a truncated line could be parsed as another option
+    OC_PRINTF("ERROR Invalid input\n");
     return false;
   }
   char *end = NULL;
@@ -766,10 +776,10 @@ reset_light(unsigned int index)
     (uint8_t *)virtual_lights[index].uuid, OC_UUID_LEN,
     virtual_lights[index].eco_system);
   if (device_index != 0) {
+    // the reset changes only the security state of the VOD, the VOD stays
+    // added to the bridge (and online)
     oc_reset_device(device_index);
     OC_PRINTF("device %zu is being reset!!\n", device_index);
-    virtual_lights[index].discovered = false;
-    virtual_lights[index].added_to_bridge = false;
   }
 }
 

@@ -289,6 +289,11 @@ oc_virtual_device_t *oc_bridge_get_vod_mapping_info(
  * find VOD mapping entry which is corresponding to an item of
  * "oic.r.vodlist:vods"
  *
+ * The entry is found by the storage id of the item (an item stored by a
+ * previous version without a storage id is found by the device id of an added
+ * VOD). The VOD of the returned entry may not be added (is_vod_added is false),
+ * e.g. an owned VOD that is not online after a restart.
+ *
  * @param vod an item of "oic.r.vodlist:vods"
  *
  * @return

@@ -803,6 +803,12 @@ oc_bridge_add_vod(size_t device_index)
     OC_ERR("oc_bridge: device(%zu) is not a VOD", device_index);
     return -1;
   }
+  // the mapping list of an interrupted change (e.g. a failed removal of the
+  // VOD) is stored first, so the stored list contains the entry of the VOD
+  if (!oc_vod_map_store_pending()) {
+    OC_ERR("oc_bridge: cannot store the VOD mapping list");
+    return -1;
+  }
   oc_virtual_device_t *vod = oc_vod_map_get_mapping_entry(device_index);
   vod->is_vod_online = true;
   vods_store_pending();
@@ -1213,8 +1219,16 @@ oc_bridge_get_vod_mapping_info(size_t virtual_device_index)
 oc_virtual_device_t *
 oc_bridge_get_vod_mapping_info2(const oc_vods_t *vod)
 {
+  if (vod == NULL) {
+    return NULL;
+  }
+  // the storage id identifies the entry also when the VOD is not added
+  oc_virtual_device_t *entry = oc_vod_map_get_mapping_entry_by_sid(vod->sid);
+  if (entry != NULL) {
+    return entry;
+  }
   size_t device_index;
-  if (vod == NULL || !oc_core_get_device_index(vod->di, &device_index)) {
+  if (!oc_core_get_device_index(vod->di, &device_index)) {
     return NULL;
   }
   return oc_vod_map_get_mapping_entry(device_index);
