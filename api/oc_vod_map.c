@@ -343,17 +343,17 @@ vod_map_store_has_data(const char *name)
 }
 
 /* The list before the migration is stored only if the stored list has legacy
- * entries, so the stored list is not empty if the list before the migration
- * was not stored completely. An empty stored list with a list before the
+ * entries, so the stored list exists if the list before the migration was not
+ * stored completely. A missing (or empty) stored list with a list before the
  * migration that was not loaded (e.g. a read error) can be the result of an
  * interrupted storing of the migrated list: the list before the migration is
  * the only complete list and it is kept. */
 static void
 vod_map_check_undecoded_migration(void)
 {
-  if (g_migration_undecoded && oc_list_length(g_vod_mapping_list) == 0) {
+  if (g_migration_undecoded) {
     OC_ERR("oc_vod_map: cannot load the VOD mapping list stored before the "
-           "migration");
+           "migration (" OC_VOD_MAP_MIGRATION_STORE_NAME ")");
     g_load_incomplete = true;
   }
 }
@@ -388,7 +388,6 @@ oc_vod_map_init(size_t bridge_device)
   if (oc_storage_data_load(OC_VOD_MAP_STORE_NAME, bridge_device, vod_map_decode,
                            &decoded) > 0 &&
       decoded) {
-    vod_map_check_undecoded_migration();
     return;
   }
   // a stored list that cannot be read or parsed is not an empty list: the

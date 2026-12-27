@@ -71,8 +71,8 @@ extern "C" {
  * the migration is repeated. If that list cannot be read or parsed (its
  * storing was interrupted), the stored list is loaded and the list before the
  * migration is erased by oc_vod_map_migrate_legacy_entries. If the stored list
- * is empty, the list before the migration is the only complete list: it is
- * kept and oc_vod_map_migrate_legacy_entries fails.
+ * is missing (or empty), the list before the migration is the only complete
+ * list: it is kept and oc_vod_map_migrate_legacy_entries fails.
  *
  * A stored list that exists but cannot be read or parsed is not handled as an
  * empty list: oc_vod_map_migrate_legacy_entries fails.
