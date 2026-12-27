@@ -30,6 +30,7 @@
 #include "api/cloud/oc_cloud_rd_internal.h"
 #include "api/cloud/oc_cloud_resource_internal.h"
 #include "api/cloud/oc_cloud_store_internal.h"
+#include "api/oc_core_res_internal.h"
 #include "api/oc_ri_internal.h"
 #include "api/oc_ri_server_internal.h"
 #include "api/oc_server_api_internal.h"
@@ -612,10 +613,6 @@ oc_cloud_deinit_device_at_index(size_t device)
   if (ctx == NULL) {
     return;
   }
-#ifdef OC_SESSION_EVENTS
-  oc_remove_session_event_callback_v1(cloud_ep_session_event_handler, ctx,
-                                      false);
-#endif /* OC_SESSION_EVENTS */
   // the handlers of the pending requests of the device (they can reference the
   // context) are invoked while the context is valid: the requests sent to any
   // endpoint (also to an endpoint replaced by a restart or an endpoint which is
@@ -630,6 +627,12 @@ oc_cloud_deinit_device_at_index(size_t device)
   cloud_rd_reset_context(ctx);
   cloud_manager_stop(ctx);
   oc_cloud_deregister_stop(ctx);
+#ifdef OC_SESSION_EVENTS
+  // removed after the handlers (a callback of the application invoked by a
+  // handler can start the cloud manager again, which adds the callback)
+  oc_remove_session_event_callback_v1(cloud_ep_session_event_handler, ctx,
+                                      false);
+#endif /* OC_SESSION_EVENTS */
   // the stored cloud data of the removed device are kept (the pending storing
   // of the data is removed with the context)
   cloud_context_deinit_v1(ctx, false);
@@ -647,7 +650,10 @@ oc_cloud_shutdown(void)
   for (size_t device = 0; device < oc_core_get_num_devices(); ++device) {
     oc_cloud_context_t *ctx = oc_cloud_get_context(device);
     if (ctx == NULL) {
-      OC_CLOUD_ERR("invalid cloud context for device=%zu", device);
+      // a removed device has no cloud context
+      if (!oc_core_device_is_removed(device)) {
+        OC_CLOUD_ERR("invalid cloud context for device=%zu", device);
+      }
       continue;
     }
     cloud_manager_stop(ctx);
