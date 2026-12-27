@@ -213,8 +213,9 @@ vod_map_dump_journaled(void)
     return false;
   }
   if (!vod_map_dump()) {
-    // the list is not changed, the copy is not loaded instead of it
-    oc_storage_data_clear(OC_VOD_MAP_MIGRATION_STORE_NAME, g_bridge_device);
+    // the list can be truncated by the failed storing, the copy is the only
+    // complete list (a change that the caller reverts is loaded at the next
+    // start, unless the list is stored again before)
     return false;
   }
   if (!oc_storage_data_clear(OC_VOD_MAP_MIGRATION_STORE_NAME,
