@@ -182,6 +182,24 @@ vods_find_by_sid(uint32_t sid)
   return NULL;
 }
 
+/* Encode an item of the list of VODs, with the storage id for the store. */
+static void
+vods_encode_item(CborEncoder *array, const oc_vods_t *vod, bool with_sid)
+{
+  oc_rep_begin_object(array, vods);
+  oc_rep_set_text_string_v1(vods, n, oc_string(vod->name),
+                            oc_string_len(vod->name));
+  char di[OC_UUID_LEN];
+  int di_len = oc_uuid_to_str_v1(&vod->di, di, sizeof(di));
+  oc_rep_set_text_string_v1(vods, di, di, di_len > 0 ? (size_t)di_len : 0);
+  oc_rep_set_text_string_v1(vods, econame, oc_string(vod->econame),
+                            oc_string_len(vod->econame));
+  if (with_sid && vod->sid != 0) {
+    oc_rep_set_int(vods, sid, vod->sid);
+  }
+  oc_rep_end_object(array, vods);
+}
+
 static int
 vods_encode(size_t device, const void *data)
 {
@@ -191,18 +209,7 @@ vods_encode(size_t device, const void *data)
   oc_rep_open_array(root, vods);
   for (const oc_vods_t *vod = (oc_vods_t *)oc_list_head(g_vods); vod != NULL;
        vod = vod->next) {
-    oc_rep_object_array_begin_item(vods);
-    oc_rep_set_text_string_v1(vods, n, oc_string(vod->name),
-                              oc_string_len(vod->name));
-    char di[OC_UUID_LEN];
-    int di_len = oc_uuid_to_str_v1(&vod->di, di, sizeof(di));
-    oc_rep_set_text_string_v1(vods, di, di, di_len > 0 ? (size_t)di_len : 0);
-    oc_rep_set_text_string_v1(vods, econame, oc_string(vod->econame),
-                              oc_string_len(vod->econame));
-    if (vod->sid != 0) {
-      oc_rep_set_int(vods, sid, vod->sid);
-    }
-    oc_rep_object_array_end_item(vods);
+    vods_encode_item(&vods_array, vod, true);
   }
   oc_rep_close_array(root, vods);
   oc_rep_end_root_object();
@@ -403,18 +410,9 @@ vodlist_get(oc_request_t *request, oc_interface_mask_t iface_mask,
     oc_rep_open_array(root, vods);
     for (const oc_vods_t *vod = (oc_vods_t *)oc_list_head(g_vods); vod != NULL;
          vod = vod->next) {
-      if (!oc_bridge_vods_is_listed(vod)) {
-        continue;
+      if (oc_bridge_vods_is_listed(vod)) {
+        vods_encode_item(&vods_array, vod, false);
       }
-      oc_rep_object_array_begin_item(vods);
-      oc_rep_set_text_string_v1(vods, n, oc_string(vod->name),
-                                oc_string_len(vod->name));
-      char di[OC_UUID_LEN];
-      int di_len = oc_uuid_to_str_v1(&vod->di, di, sizeof(di));
-      oc_rep_set_text_string_v1(vods, di, di, di_len > 0 ? (size_t)di_len : 0);
-      oc_rep_set_text_string_v1(vods, econame, oc_string(vod->econame),
-                                oc_string_len(vod->econame));
-      oc_rep_object_array_end_item(vods);
     }
     oc_rep_close_array(root, vods);
   } break;

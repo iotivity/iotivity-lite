@@ -159,6 +159,29 @@ vod_map_insert_entry(oc_virtual_device_t *vod)
   oc_list_insert(g_vod_mapping_list, prev, vod);
 }
 
+static void
+vod_map_encode_entry(CborEncoder *array, const oc_virtual_device_t *v)
+{
+  oc_rep_begin_object(array, vods);
+  oc_rep_set_byte_string(vods, vod_id, v->v_id, v->v_id_size);
+  oc_rep_set_text_string_v1(vods, econame, oc_string(v->econame),
+                            oc_string_len(v->econame));
+  oc_rep_set_int(vods, index, (int64_t)v->index);
+  // an entry without a storage id is migrated at the next start
+  if (v->sid != 0) {
+    oc_rep_set_int(vods, sid, (int64_t)v->sid);
+    if (v->erase_index_data) {
+      oc_rep_set_boolean(vods, eraseidx, true);
+    }
+    // the ecosystem name of an entry stored by a previous version is not
+    // checked, it stays accepted after the migration
+    if (!oc_bridge_is_valid_econame(oc_string(v->econame))) {
+      oc_rep_set_boolean(vods, ecolegacy, true);
+    }
+  }
+  oc_rep_end_object(array, vods);
+}
+
 static int
 vod_map_encode(size_t device, const void *data)
 {
@@ -169,24 +192,7 @@ vod_map_encode(size_t device, const void *data)
   for (const oc_virtual_device_t *v =
          (oc_virtual_device_t *)oc_list_head(g_vod_mapping_list);
        v != NULL; v = v->next) {
-    oc_rep_object_array_begin_item(vods);
-    oc_rep_set_byte_string(vods, vod_id, v->v_id, v->v_id_size);
-    oc_rep_set_text_string_v1(vods, econame, oc_string(v->econame),
-                              oc_string_len(v->econame));
-    oc_rep_set_int(vods, index, (int64_t)v->index);
-    // an entry without a storage id is migrated at the next start
-    if (v->sid != 0) {
-      oc_rep_set_int(vods, sid, (int64_t)v->sid);
-      if (v->erase_index_data) {
-        oc_rep_set_boolean(vods, eraseidx, true);
-      }
-      // the ecosystem name of an entry stored by a previous version is not
-      // checked, it stays accepted after the migration
-      if (!oc_bridge_is_valid_econame(oc_string(v->econame))) {
-        oc_rep_set_boolean(vods, ecolegacy, true);
-      }
-    }
-    oc_rep_object_array_end_item(vods);
+    vod_map_encode_entry(&vods_array, v);
   }
   oc_rep_close_array(root, vods);
   oc_rep_set_int(root, nextsid, (int64_t)g_next_sid);

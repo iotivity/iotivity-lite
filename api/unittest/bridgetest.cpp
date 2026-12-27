@@ -55,6 +55,7 @@
 #include <chrono>
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <vector>
 
 using namespace std::chrono_literals;
@@ -405,8 +406,7 @@ TEST_F(TestBridge, DeleteVirtualDevice)
     EXPECT_LT(0, oc_storage_gen_svr_tag(name, index, tag.data(), tag.size()));
     return std::string(tag.data());
   };
-  std::vector<std::string> tags{ vodTag("doxm"),
-                                 vodTag(OCF_SEC_PSTAT_STORE_NAME) };
+  std::vector tags{ vodTag("doxm"), vodTag(OCF_SEC_PSTAT_STORE_NAME) };
 #ifdef OC_PKI
   tags.push_back(vodTag("keypair"));
 #endif /* OC_PKI */
@@ -547,7 +547,7 @@ TEST_F(TestBridge, AddVirtualDevice_StaleDataAtIndex)
 // rename the stored files with the suffix to the other suffix (the files of a
 // device stored by a previous version are bound to its index)
 static void
-renameStored(const std::string &from_suffix, const std::string &to_suffix)
+renameStored(std::string_view from_suffix, std::string_view to_suffix)
 {
   for (const auto &entry :
        std::filesystem::directory_iterator(oc::TestStorage.Path())) {
@@ -557,8 +557,8 @@ renameStored(const std::string &from_suffix, const std::string &to_suffix)
                      from_suffix) != 0) {
       continue;
     }
-    std::string to =
-      name.substr(0, name.size() - from_suffix.size()) + to_suffix;
+    std::string to = name.substr(0, name.size() - from_suffix.size());
+    to.append(to_suffix);
     std::filesystem::rename(entry.path(), entry.path().parent_path() / to);
   }
 }
