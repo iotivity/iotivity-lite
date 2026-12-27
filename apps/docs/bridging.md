@@ -26,10 +26,13 @@ devices of other (non-OCF) ecosystems are exposed as Virtual OCF Devices.
   An empty stored list is handled as a missing list, so a failing start does
   not detect every lost list.
 - The VOD mapping list is stored as a copy (`vod_map_copy`) first, so an
-  interrupted storing of the list does not lose it: a copy that exists at the
-  next start is loaded and stored as the list. If storing the list fails, the
-  copy is not replaced until the list is stored (a retried change stores the
-  list first).
+  interrupted storing of the list does not lose it. A change is committed when
+  its copy is stored: a copy newer than the stored list is loaded at the next
+  start and stored as the list (both carry a generation, so an older copy is
+  ignored). If storing the list fails, the copy is not replaced until the list
+  is stored, and a change that is not stored is reverted (the call fails). A
+  stored list or copy that cannot be read makes adding the bridge fail; a copy
+  that is corrupt (an interrupted storing of the copy) is erased.
 - To start the bridge again, the stored lists (`vod_map` and `vod_map_copy` of
   the Bridge Device) must be repaired or deleted. If they are deleted, the VODs
   get new device indexes and the storage ids start again at 1: the stored data

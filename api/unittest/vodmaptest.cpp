@@ -344,27 +344,35 @@ storedPath(const char *name)
 TEST_F(TestVodMap, AddMappingEntry_CopyKeptUntilStored)
 {
   ASSERT_NE(0, Add("vod1", "BLE"));
-  // the list cannot be stored (e.g. a failed storing truncated it): the copy
-  // is the only complete list
+  // the list cannot be stored (e.g. a failed storing truncated it): the stored
+  // copy commits the change, it is the only complete list
   std::filesystem::path list = storedPath(OC_VOD_MAP_STORE_NAME);
   ASSERT_FALSE(list.empty());
   std::filesystem::remove(list);
   ASSERT_TRUE(std::filesystem::create_directory(list));
-  EXPECT_EQ(0, Add("vod2", "BLE"));
+  size_t index2 = Add("vod2", "BLE");
+  EXPECT_NE(0, index2);
   std::vector<uint8_t> copy = readStored(OC_VOD_MAP_COPY_STORE_NAME);
   ASSERT_FALSE(copy.empty());
-  // a retry does not replace the copy before the list is stored
+  // a change that is stored neither as the list nor as the copy is reverted,
+  // the copy is not replaced before the list is stored
   EXPECT_EQ(0, Add("vod3", "BLE"));
+  EXPECT_EQ(0, Get("vod3", "BLE"));
   EXPECT_EQ(copy, readStored(OC_VOD_MAP_COPY_STORE_NAME));
-  // the list is stored, the copy is erased
+  // the committed change is loaded from the copy at the next start
+  oc_vod_map_free();
   std::filesystem::remove_all(list);
+  ASSERT_TRUE(oc_vod_map_init(kBridgeDeviceID));
+  EXPECT_EQ(index2, Get("vod2", "BLE"));
+  EXPECT_FALSE(hasStored(OC_VOD_MAP_COPY_STORE_NAME));
+  // the list is stored, the copy is erased
   size_t index3 = Add("vod3", "BLE");
   ASSERT_NE(0, index3);
   EXPECT_FALSE(hasStored(OC_VOD_MAP_COPY_STORE_NAME));
   oc_vod_map_free();
-  oc_vod_map_init(kBridgeDeviceID);
+  ASSERT_TRUE(oc_vod_map_init(kBridgeDeviceID));
   EXPECT_NE(0, Get("vod1", "BLE"));
-  EXPECT_EQ(0, Get("vod2", "BLE"));
+  EXPECT_EQ(index2, Get("vod2", "BLE"));
   EXPECT_EQ(index3, Get("vod3", "BLE"));
 }
 #endif /* __linux__ */
