@@ -44,6 +44,9 @@ static bool g_bridge_device_set = false;
 /* The next storage id of a VOD; storage ids are never reused, so a new VOD
  * cannot load the stored data of a deleted VOD. */
 static uint32_t g_next_sid = 1;
+/* The generation of the stored list: it is increased by every storing, so a
+ * copy of an earlier list does not replace a newer stored list. */
+static int64_t g_generation = 0;
 // a valid stored entry or the stored list was not loaded (it cannot be
 // allocated, read or parsed)
 static bool g_load_incomplete = false;
@@ -184,6 +187,7 @@ vod_map_encode(size_t device, const void *data)
   }
   oc_rep_close_array(root, vods);
   oc_rep_set_int(root, nextsid, (int64_t)g_next_sid);
+  oc_rep_set_int(root, gen, g_generation);
   oc_rep_end_root_object();
   return oc_rep_get_cbor_errno();
 }
@@ -209,6 +213,11 @@ vod_map_dump(void)
 static bool
 vod_map_dump_journaled(void)
 {
+  // a newer list than the copy kept by a failed storing (the copy is not
+  // loaded instead of it)
+  if (g_generation < INT64_MAX) {
+    ++g_generation;
+  }
   // the copy stored by a failed call is the only complete list, it is not
   // replaced until the list is stored
   if (!g_journal_pending && !vod_map_dump_to(OC_VOD_MAP_COPY_STORE_NAME)) {
@@ -399,6 +408,7 @@ vod_map_load_reset(void)
 {
   oc_vod_map_free();
   g_next_sid = 1;
+  g_generation = 0;
   g_load_incomplete = false;
 }
 
@@ -412,6 +422,39 @@ vod_map_load(const char *name)
          decoded;
 }
 
+typedef enum {
+  VOD_MAP_STORE_ABSENT,  // no data (also an empty store)
+  VOD_MAP_STORE_VALID,   // the data are parsed
+  VOD_MAP_STORE_CORRUPT, // the data are read, but they cannot be parsed
+  VOD_MAP_STORE_ERROR,   // the data cannot be read (e.g. an allocation failure)
+} vod_map_store_state_t;
+
+static int
+vod_map_decode_generation(const oc_rep_t *rep, size_t device, void *data)
+{
+  (void)device;
+  int64_t *generation = (int64_t *)data;
+  // a list without a generation is older than any list with one
+  *generation = 0;
+  oc_rep_get_int(rep, "gen", generation);
+  return 0;
+}
+
+/* Check the stored data and read the generation of the stored list. */
+static vod_map_store_state_t
+vod_map_probe(const char *name, int64_t *generation)
+{
+  *generation = -1;
+  long ret = oc_storage_data_load(name, g_bridge_device,
+                                  vod_map_decode_generation, generation);
+  if (ret > 0) {
+    // the decode callback is not invoked for data that cannot be parsed
+    return *generation >= 0 ? VOD_MAP_STORE_VALID : VOD_MAP_STORE_CORRUPT;
+  }
+  return vod_map_store_has_data(name) ? VOD_MAP_STORE_ERROR
+                                      : VOD_MAP_STORE_ABSENT;
+}
+
 bool
 oc_vod_map_init(size_t bridge_device)
 {
@@ -420,37 +463,50 @@ oc_vod_map_init(size_t bridge_device)
   g_bridge_device = bridge_device;
   g_bridge_device_set = true;
   vod_map_load_reset();
-  // the copy is stored before the list: an existing copy is the complete list
-  // (the storing of the list was interrupted or it failed)
-  if (vod_map_load(OC_VOD_MAP_COPY_STORE_NAME)) {
-    if (g_load_incomplete) {
+  int64_t copy_generation = -1;
+  vod_map_store_state_t copy =
+    vod_map_probe(OC_VOD_MAP_COPY_STORE_NAME, &copy_generation);
+  int64_t list_generation = -1;
+  vod_map_store_state_t list =
+    vod_map_probe(OC_VOD_MAP_STORE_NAME, &list_generation);
+  // data that cannot be read now can be the only complete list
+  if (copy == VOD_MAP_STORE_ERROR || list == VOD_MAP_STORE_ERROR) {
+    OC_ERR("oc_vod_map: cannot read the stored VOD mapping list");
+    g_load_incomplete = true;
+    return false;
+  }
+  // the copy is stored before the list: a copy newer than the stored list is
+  // the complete list (the storing of the list was interrupted or it failed)
+  if (copy == VOD_MAP_STORE_VALID &&
+      (list != VOD_MAP_STORE_VALID || copy_generation > list_generation)) {
+    if (!vod_map_load(OC_VOD_MAP_COPY_STORE_NAME) || g_load_incomplete) {
+      g_load_incomplete = true;
       return false;
     }
     OC_DBG("oc_vod_map: the copy of the VOD mapping list is loaded");
+    g_generation = copy_generation;
     // the copy is kept until the list is stored
     g_journal_pending = true;
     return vod_map_dump_journaled() && vod_map_move_from_bridge_index();
   }
-  // the copy was not stored completely, the stored list is not changed
-  bool copy_undecoded = vod_map_store_has_data(OC_VOD_MAP_COPY_STORE_NAME);
-  vod_map_load_reset();
-  if (!vod_map_load(OC_VOD_MAP_STORE_NAME)) {
-    // a stored list that cannot be read or parsed is not an empty list: the
-    // stored identities of the VODs would be lost
-    if (vod_map_store_has_data(OC_VOD_MAP_STORE_NAME)) {
-      OC_ERR("oc_vod_map: cannot load the stored VOD mapping list");
-      g_load_incomplete = true;
-      return false;
-    }
-    OC_DBG("oc_vod_map: no stored VOD mapping list");
-  }
-  if (g_load_incomplete) {
+  // a stored list that cannot be parsed is not an empty list: the stored
+  // identities of the VODs would be lost
+  if (list == VOD_MAP_STORE_CORRUPT ||
+      (list == VOD_MAP_STORE_VALID &&
+       (!vod_map_load(OC_VOD_MAP_STORE_NAME) || g_load_incomplete))) {
+    OC_ERR("oc_vod_map: cannot load the stored VOD mapping list");
+    g_load_incomplete = true;
     return false;
   }
-  if (copy_undecoded &&
+  if (list == VOD_MAP_STORE_VALID) {
+    g_generation = list_generation;
+  }
+  // a copy that was not stored completely or a copy of an earlier list (the
+  // storing of a newer list was interrupted before the copy was erased)
+  if (copy != VOD_MAP_STORE_ABSENT &&
       !oc_storage_data_clear(OC_VOD_MAP_COPY_STORE_NAME, bridge_device)) {
+    // it is not loaded instead of the stored list at the next start
     OC_ERR("oc_vod_map: cannot erase the copy of the VOD mapping list");
-    return false;
   }
   return vod_map_move_from_bridge_index();
 }
@@ -645,6 +701,7 @@ oc_vod_map_shutdown(void)
   g_journal_pending = false;
   g_load_incomplete = false;
   g_next_sid = 1;
+  g_generation = 0;
 }
 
 int
@@ -657,7 +714,7 @@ oc_vod_map_storage_suffix(size_t device, char *buffer, size_t buffer_size)
     return snprintf(buffer, buffer_size, "_b");
   }
   const oc_virtual_device_t *v = oc_vod_map_get_mapping_entry(device);
-  if (v == NULL || !v->is_vod_added || v->sid == 0) {
+  if (v == NULL || !v->is_vod_added) {
     return 0;
   }
   return snprintf(buffer, buffer_size, "_v%u", (unsigned)v->sid);

@@ -451,8 +451,9 @@ TEST_F(TestVodMap, Init_CopyLoaded)
   oc_vod_map_free();
   ASSERT_TRUE(oc_vod_map_init(kBridgeDeviceID));
   EXPECT_EQ(index1, Get("vod1", "BLE"));
-  // the copy is stored as the list and erased
-  EXPECT_EQ(copy, readStored(OC_VOD_MAP_STORE_NAME));
+  // the copy is stored as the list (with a newer generation) and erased
+  EXPECT_TRUE(hasStored(OC_VOD_MAP_STORE_NAME));
+  EXPECT_NE(copy, readStored(OC_VOD_MAP_STORE_NAME));
   EXPECT_FALSE(hasStored(OC_VOD_MAP_COPY_STORE_NAME));
   oc_vod_map_free();
   ASSERT_TRUE(oc_vod_map_init(kBridgeDeviceID));
@@ -473,6 +474,43 @@ TEST_F(TestVodMap, Init_CopyUndecodedErased)
   EXPECT_TRUE(readStored(OC_VOD_MAP_COPY_STORE_NAME).empty());
   EXPECT_TRUE(hasStored(OC_VOD_MAP_STORE_NAME));
 }
+
+TEST_F(TestVodMap, Init_StaleCopyIgnored)
+{
+  size_t index1 = Add("vod1", "BLE");
+  ASSERT_NE(0, index1);
+  std::vector<uint8_t> stale = readStored(OC_VOD_MAP_STORE_NAME);
+  ASSERT_FALSE(stale.empty());
+  size_t index2 = Add("vod2", "BLE");
+  ASSERT_NE(0, index2);
+  // the storing of a newer list was interrupted before the copy of an earlier
+  // list was erased (e.g. the copy was kept by a failed storing)
+  writeStored(OC_VOD_MAP_COPY_STORE_NAME, stale);
+  oc_vod_map_free();
+  ASSERT_TRUE(oc_vod_map_init(kBridgeDeviceID));
+  EXPECT_EQ(index1, Get("vod1", "BLE"));
+  EXPECT_EQ(index2, Get("vod2", "BLE"));
+  EXPECT_TRUE(readStored(OC_VOD_MAP_COPY_STORE_NAME).empty());
+}
+
+#ifdef __linux__
+TEST_F(TestVodMap, Init_CopyReadError)
+{
+  size_t index1 = Add("vod1", "BLE");
+  ASSERT_NE(0, index1);
+  // the copy cannot be read now: it can be the only complete list, it is kept
+  std::filesystem::path copy = storedPath(OC_VOD_MAP_COPY_STORE_NAME);
+  ASSERT_FALSE(copy.empty());
+  std::filesystem::remove(copy);
+  ASSERT_TRUE(std::filesystem::create_directory(copy));
+  oc_vod_map_free();
+  EXPECT_FALSE(oc_vod_map_init(kBridgeDeviceID));
+  EXPECT_TRUE(std::filesystem::is_directory(copy));
+  std::filesystem::remove_all(copy);
+  ASSERT_TRUE(oc_vod_map_init(kBridgeDeviceID));
+  EXPECT_EQ(index1, Get("vod1", "BLE"));
+}
+#endif /* __linux__ */
 
 TEST_F(TestVodMap, StorageIdsAreNotReused)
 {

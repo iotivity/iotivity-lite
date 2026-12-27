@@ -703,6 +703,28 @@ renameStored(std::string_view from_suffix, std::string_view to_suffix)
   }
 }
 
+TEST_F(TestBridge, AddBridgeDevice_UnreadableVODMap)
+{
+  ASSERT_NE(0, AddVOD(kVOD1));
+  oc::TestDevice::StopServer();
+  // the stored VOD mapping list cannot be parsed: the bridge is not added, the
+  // stored identities of the VODs would be lost
+  const std::array<uint8_t, 1> corrupt{ 0xbf };
+  const std::string map = std::string(OC_VOD_MAP_STORE_NAME) + "_b";
+  ASSERT_EQ(static_cast<long>(corrupt.size()),
+            oc_storage_write(map.c_str(), corrupt.data(), corrupt.size()));
+  oc::TestDevice::SetAddDevices([] {
+    EXPECT_EQ(-1, AddBridge());
+    return -1;
+  });
+  EXPECT_FALSE(oc::TestDevice::StartServer());
+  oc::TestDevice::StopServer();
+  // the stored list is kept
+  EXPECT_EQ(static_cast<long>(corrupt.size()), storedSize(map));
+  std::filesystem::remove(oc::TestStorage.Path() + "/" + map);
+  StartBridge();
+}
+
 TEST_F(TestBridge, Shutdown_ResetInRFOTMUsesOwnStorage)
 {
   size_t index = AddVOD(kVOD1);

@@ -273,7 +273,7 @@ vods_decode_item(const oc_rep_t *rep)
     return false;
   }
   int64_t sid = 0;
-  if (!oc_rep_get_int(rep, "sid", &sid) || sid <= 0 || sid > UINT32_MAX ||
+  if (!oc_rep_get_int(rep, "sid", &sid) || sid <= 0 || sid >= UINT32_MAX ||
       vods_find_by_sid((uint32_t)sid) != NULL) {
     OC_ERR("oc_bridge: invalid stored VOD list item");
     return false;

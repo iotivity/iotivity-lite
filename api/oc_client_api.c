@@ -160,7 +160,8 @@ oc_client_api_on_client_cb_free(const oc_client_cb_t *cb)
   // the payload is not encoded to the freed buffers of the request
   oc_rep_new_v1(no_payload, 0);
   if (g_dispatch.transaction != NULL &&
-      coap_get_transaction_by_mid(cb->mid) == g_dispatch.transaction) {
+      coap_get_transaction_by_mid(cb->mid, &cb->endpoint) ==
+        g_dispatch.transaction) {
     coap_clear_transaction(g_dispatch.transaction);
   }
 #ifdef OC_BLOCK_WISE
