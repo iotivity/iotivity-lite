@@ -509,6 +509,46 @@ TEST_F(TestVodMap, MigrateLegacyEntries_StoreBeforeMigrationInterrupted)
   EXPECT_FALSE(hasStored(OC_VOD_MAP_MIGRATION_STORE_NAME));
 }
 
+static int
+encodeSkippedLegacyEntry(size_t, const void *)
+{
+  // a legacy entry that is skipped when it is loaded (at the index 0)
+  oc_rep_start_root_object();
+  oc_rep_open_array(root, vods);
+  oc_rep_object_array_begin_item(vods);
+  oc_rep_set_byte_string(vods, vod_id, reinterpret_cast<const uint8_t *>("v"),
+                         1);
+  oc_rep_set_text_string(vods, econame, "BLE");
+  oc_rep_set_int(vods, index, 0);
+  oc_rep_object_array_end_item(vods);
+  oc_rep_close_array(root, vods);
+  oc_rep_end_root_object();
+  return oc_rep_get_cbor_errno();
+}
+
+TEST_F(TestVodMap, MigrateLegacyEntries_InterruptedWithoutLegacyEntries)
+{
+  oc_vod_map_free();
+  ASSERT_LT(0, oc_storage_data_save(OC_VOD_MAP_MIGRATION_STORE_NAME,
+                                    kBridgeDeviceID, encodeSkippedLegacyEntry,
+                                    nullptr));
+  std::string id = "vod1";
+  ASSERT_LT(0, oc_storage_data_save(OC_VOD_MAP_STORE_NAME, kBridgeDeviceID,
+                                    encodeLegacyEntry, &id));
+  // the list before the migration is loaded, no legacy entry is left
+  oc_vod_map_init(kBridgeDeviceID);
+  EXPECT_EQ(nullptr, oc_vod_map_get_mapping_entry(1));
+  EXPECT_TRUE(oc_vod_map_migrate_legacy_entries(
+    [](const oc_virtual_device_t *, oc_vod_map_migrate_step_t) {
+      return true;
+    }));
+  // the list before the migration is erased and it is not loaded again
+  EXPECT_FALSE(hasStored(OC_VOD_MAP_MIGRATION_STORE_NAME));
+  oc_vod_map_free();
+  oc_vod_map_init(kBridgeDeviceID);
+  EXPECT_EQ(nullptr, oc_vod_map_get_mapping_entry(1));
+}
+
 TEST_F(TestVodMap, ReassignIndex_NotMigrated)
 {
   oc_vod_map_free();

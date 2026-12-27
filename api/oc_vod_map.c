@@ -41,6 +41,8 @@ static bool g_bridge_device_set = false;
 /* The next storage id of a VOD; storage ids are never reused, so a new VOD
  * cannot load the stored data of a deleted VOD. */
 static uint32_t g_next_sid = 1;
+// the list stored before an unfinished migration was loaded
+static bool g_migration_loaded = false;
 
 /* Indexes that are not assigned to a new VOD until the stack is restarted. */
 typedef struct vod_map_retired_t
@@ -307,9 +309,11 @@ oc_vod_map_init(size_t bridge_device)
   g_next_sid = 1;
   // the list stored before an unfinished migration
   bool decoded = false;
-  if (oc_storage_data_load(OC_VOD_MAP_MIGRATION_STORE_NAME, bridge_device,
-                           vod_map_decode, &decoded) > 0 &&
-      decoded) {
+  g_migration_loaded =
+    oc_storage_data_load(OC_VOD_MAP_MIGRATION_STORE_NAME, bridge_device,
+                         vod_map_decode, &decoded) > 0 &&
+    decoded;
+  if (g_migration_loaded) {
     OC_DBG("oc_vod_map: the migration of the VOD mapping list is repeated");
     return;
   }
@@ -491,6 +495,7 @@ oc_vod_map_shutdown(void)
   oc_vod_map_free();
   g_bridge_device = 0;
   g_bridge_device_set = false;
+  g_migration_loaded = false;
   g_next_sid = 1;
 }
 
@@ -619,19 +624,23 @@ oc_vod_map_migrate_legacy_entries(oc_vod_map_migrate_fn_t migrate)
     ++g_next_sid;
     changed = true;
   }
-  if (changed && !vod_map_dump()) {
+  // the list loaded from the list before the migration replaces the stored
+  // list (also if no entry was migrated, e.g. an invalid entry was skipped)
+  if ((changed || g_migration_loaded) && !vod_map_dump()) {
     vod_map_migrate_rollback(migrate, first_sid);
     g_next_sid = first_sid;
     return false;
   }
   // the data at the indexes are erased only if the list before the migration
   // is erased, otherwise it would be loaded at the next start
-  if (legacy && !oc_storage_data_clear(OC_VOD_MAP_MIGRATION_STORE_NAME,
-                                       g_bridge_device)) {
+  if ((legacy || g_migration_loaded) &&
+      !oc_storage_data_clear(OC_VOD_MAP_MIGRATION_STORE_NAME,
+                             g_bridge_device)) {
     OC_ERR("oc_vod_map: cannot erase the VOD mapping list before the "
            "migration");
     return false;
   }
+  g_migration_loaded = false;
   if (!vod_map_migrate_commit(migrate)) {
     return false;
   }
