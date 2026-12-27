@@ -396,6 +396,18 @@ oc_bridge_vods_is_listed(const oc_vods_t *vod)
   return vod->sid != 0;
 }
 
+/* Encode the items of the list of VODs listed by oic.r.vodlist. */
+static void
+vods_encode_listed(CborEncoder *array)
+{
+  for (const oc_vods_t *vod = (oc_vods_t *)oc_list_head(g_vods); vod != NULL;
+       vod = vod->next) {
+    if (oc_bridge_vods_is_listed(vod)) {
+      vods_encode_item(array, vod, false);
+    }
+  }
+}
+
 static void
 vodlist_get(oc_request_t *request, oc_interface_mask_t iface_mask,
             void *user_data)
@@ -408,12 +420,7 @@ vodlist_get(oc_request_t *request, oc_interface_mask_t iface_mask,
     OC_FALLTHROUGH;
   case OC_IF_R: {
     oc_rep_open_array(root, vods);
-    for (const oc_vods_t *vod = (oc_vods_t *)oc_list_head(g_vods); vod != NULL;
-         vod = vod->next) {
-      if (oc_bridge_vods_is_listed(vod)) {
-        vods_encode_item(&vods_array, vod, false);
-      }
-    }
+    vods_encode_listed(&vods_array);
     oc_rep_close_array(root, vods);
   } break;
   default:
