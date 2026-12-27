@@ -55,8 +55,11 @@ devices of other (non-OCF) ecosystems are exposed as Virtual OCF Devices.
   `u_ids`, `pstat`, `cred`, `acl`, `sp`, `ael`, `sdi`, `keypair`, `sw`,
   `etag`, `cloud` and `IDD` with the suffix `_<index>` (e.g. `doxm_2`) of the
   index of the Bridge Device and of each VOD of the previous version, and
-  `vodlist` of the Bridge Device. The stores of other devices and the platform
-  data (stored with the index 0) must be kept.
+  `vod_map` and `vodlist` with the suffix `_<index>` of the Bridge Device (the
+  lists of the previous version, a stored `vod_map_<index>` restarts the move).
+  The stores of other devices and the platform data must be kept. A migrated
+  VOD with an ecosystem name that is not accepted by this version cannot be
+  added again after it is deleted.
 - The data of a previous version are moved to storage ids: a previous version
   cannot read the moved data, so going back to it needs a backup of the
   storage made before the upgrade.
