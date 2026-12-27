@@ -702,6 +702,7 @@ TEST_F(TestVodMap, MigrateLegacyEntries_UndecodedListBeforeMigrationKept)
   // empty (its storing could have been interrupted): the list before the
   // migration is the only complete list, it is kept
   writeStored(OC_VOD_MAP_MIGRATION_STORE_NAME, { 0xbf });
+  writeStored(OC_VOD_MAP_STORE_NAME, {});
   oc_vod_map_init(kBridgeDeviceID);
   g_migrate_steps.clear();
   EXPECT_FALSE(oc_vod_map_migrate_legacy_entries(
@@ -741,15 +742,18 @@ TEST_F(TestVodMap, MigrateLegacyEntries_UndecodedListBeforeMigrationErased)
 static int
 encodeInvalidLegacyEntry(size_t, const void *)
 {
-  // an entry of a previous version that is not loaded (invalid econame)
+  // entries of a previous version, the second one is not loaded (its index is
+  // used); an econame unknown to this version is loaded
   oc_rep_start_root_object();
   oc_rep_open_array(root, vods);
-  oc_rep_object_array_begin_item(vods);
-  oc_rep_set_byte_string(vods, vod_id, reinterpret_cast<const uint8_t *>("v"),
-                         1);
-  oc_rep_set_text_string(vods, econame, "invalid");
-  oc_rep_set_int(vods, index, 2);
-  oc_rep_object_array_end_item(vods);
+  for (const char *id : { "v1", "v2" }) {
+    oc_rep_object_array_begin_item(vods);
+    oc_rep_set_byte_string(vods, vod_id, reinterpret_cast<const uint8_t *>(id),
+                           strlen(id));
+    oc_rep_set_text_string(vods, econame, "Matter");
+    oc_rep_set_int(vods, index, 2);
+    oc_rep_object_array_end_item(vods);
+  }
   oc_rep_close_array(root, vods);
   oc_rep_end_root_object();
   return oc_rep_get_cbor_errno();
@@ -761,6 +765,7 @@ TEST_F(TestVodMap, MigrateLegacyEntries_InvalidLegacyEntry)
   ASSERT_LT(0, oc_storage_data_save(OC_VOD_MAP_STORE_NAME, kBridgeDeviceID,
                                     encodeInvalidLegacyEntry, nullptr));
   oc_vod_map_init(kBridgeDeviceID);
+  ASSERT_NE(nullptr, oc_vod_map_get_mapping_entry(2));
   // the data of the entry stay at its index: the migration fails without
   // changes, so another device does not get them
   g_migrate_steps.clear();
@@ -797,6 +802,30 @@ TEST_F(TestVodMap, MigrateLegacyEntries_StoreAfterMigrationInterrupted)
   vod = oc_vod_map_get_mapping_entry(3);
   ASSERT_NE(nullptr, vod);
   EXPECT_EQ(5, vod->sid);
+}
+
+TEST_F(TestVodMap, MigrateLegacyEntries_FirstStoreInterrupted)
+{
+  oc_vod_map_free();
+  // the first storing of the list was interrupted (the copy of the list is not
+  // complete, the list was not stored): nothing is lost
+  writeStored(OC_VOD_MAP_MIGRATION_STORE_NAME, { 0xbf });
+  oc_vod_map_init(kBridgeDeviceID);
+  EXPECT_TRUE(oc_vod_map_migrate_legacy_entries(
+    [](const oc_virtual_device_t *, oc_vod_map_migrate_step_t) {
+      return true;
+    }));
+  EXPECT_FALSE(hasStored(OC_VOD_MAP_MIGRATION_STORE_NAME));
+}
+
+TEST_F(TestVodMap, AddMappingEntry_CopyErased)
+{
+  // the copy of the list stored before the list is erased after the list is
+  // stored
+  std::string id = "vod1";
+  EXPECT_NE(0, Add(id, "BLE"));
+  EXPECT_FALSE(hasStored(OC_VOD_MAP_MIGRATION_STORE_NAME));
+  EXPECT_TRUE(hasStored(OC_VOD_MAP_STORE_NAME));
 }
 
 TEST_F(TestVodMap, ReassignIndex_NotMigrated)

@@ -202,14 +202,19 @@ vod_map_dump(void)
   return vod_map_dump_to(OC_VOD_MAP_STORE_NAME);
 }
 
-/* Store the list after the migration: the list is stored as the list before
- * the migration first, so if the storing of the list is interrupted, the list
- * before the migration is loaded at the next start (the data at the indexes
- * are erased, the list cannot be migrated again). */
+/* Store the list as the list before the migration first, so if the storing of
+ * the list is interrupted, the complete list is loaded at the next start (e.g.
+ * the data at the indexes are erased, the list cannot be migrated again). Not
+ * used while the list before the migration is needed by the migration. */
 static bool
-vod_map_dump_after_migration(void)
+vod_map_dump_journaled(void)
 {
-  if (!vod_map_dump_to(OC_VOD_MAP_MIGRATION_STORE_NAME) || !vod_map_dump()) {
+  if (!vod_map_dump_to(OC_VOD_MAP_MIGRATION_STORE_NAME)) {
+    return false;
+  }
+  if (!vod_map_dump()) {
+    // the list is not changed, the copy is not loaded instead of it
+    oc_storage_data_clear(OC_VOD_MAP_MIGRATION_STORE_NAME, g_bridge_device);
     return false;
   }
   if (!oc_storage_data_clear(OC_VOD_MAP_MIGRATION_STORE_NAME,
@@ -248,7 +253,7 @@ vod_map_sid_is_used(uint32_t sid)
 }
 
 static bool
-vod_map_decode_entry_fields(const oc_rep_t *rep)
+vod_map_decode_entry_fields(const oc_rep_t *rep, bool legacy)
 {
   int64_t bridge_index = 0;
   int64_t stored_sid = 0;
@@ -271,7 +276,9 @@ vod_map_decode_entry_fields(const oc_rep_t *rep)
   char *econame = NULL;
   size_t econame_len = 0;
   if (!oc_rep_get_string(rep, "econame", &econame, &econame_len) ||
-      econame_len != strlen(econame) || !oc_bridge_is_valid_econame(econame)) {
+      econame_len == 0 || econame_len != strlen(econame) ||
+      // a previous version did not check the econame
+      (!legacy && !oc_bridge_is_valid_econame(econame))) {
     OC_ERR("oc_vod_map: decode 'econame' failed");
     return false;
   }
@@ -328,7 +335,7 @@ vod_map_decode_entry(const oc_rep_t *rep)
   // another device at the index
   int64_t stored_sid = 0;
   bool legacy = !oc_rep_get_int(rep, "sid", &stored_sid);
-  if (!vod_map_decode_entry_fields(rep) && legacy) {
+  if (!vod_map_decode_entry_fields(rep, legacy) && legacy) {
     g_load_incomplete = true;
     return false;
   }
@@ -382,16 +389,38 @@ vod_map_store_has_data(const char *name)
   return ret != 0 && ret != -ENOENT;
 }
 
-/* The list before the migration is stored only if the stored list has legacy
- * entries, so the stored list exists if the list before the migration was not
- * stored completely. A missing (or empty) stored list with a list before the
- * migration that was not loaded (e.g. a read error) can be the result of an
- * interrupted storing of the migrated list: the list before the migration is
- * the only complete list and it is kept. */
+/* Returns true if the store exists (also if it is empty) or if it cannot be
+ * determined. */
+static bool
+vod_map_store_exists(const char *name)
+{
+  char tag[OC_STORAGE_SVR_TAG_MAX];
+  if (oc_storage_gen_svr_tag(name, g_bridge_device, tag, sizeof(tag)) < 0) {
+    return true;
+  }
+  long size = oc_storage_size(tag);
+  if (size >= 0) {
+    return true;
+  }
+  if (size == -ENOENT) {
+    return false;
+  }
+  uint8_t byte;
+  return oc_storage_read(tag, &byte, sizeof(byte)) != -ENOENT;
+}
+
+/* The list before the migration (or the copy of the list) is stored only if
+ * the stored list exists, the stored list is emptied (truncated) by an
+ * interrupted storing. An empty stored list with a list before the migration
+ * that was not loaded (e.g. a read error) can be the result of an interrupted
+ * storing of the list: the list before the migration is the only complete list
+ * and it is kept. A missing stored list with a list before the migration that
+ * was not stored completely is the result of an interrupted first storing of
+ * the list (nothing is lost). */
 static void
 vod_map_check_undecoded_migration(void)
 {
-  if (g_migration_undecoded) {
+  if (g_migration_undecoded && vod_map_store_exists(OC_VOD_MAP_STORE_NAME)) {
     OC_ERR("oc_vod_map: cannot load the VOD mapping list stored before the "
            "migration (" OC_VOD_MAP_MIGRATION_STORE_NAME ")");
     g_load_incomplete = true;
@@ -457,7 +486,7 @@ void
 oc_vod_map_reset(void)
 {
   oc_vod_map_free();
-  vod_map_dump();
+  vod_map_dump_journaled();
 }
 
 size_t
@@ -530,7 +559,7 @@ oc_vod_map_add_mapping_entry(const uint8_t *vod_id, size_t vod_id_size,
   }
   ++g_next_sid;
   vod_map_insert_entry(vod);
-  if (!vod_map_dump()) {
+  if (!vod_map_dump_journaled()) {
     // an index that is not stored could be assigned to another VOD after a
     // restart
     oc_list_remove(g_vod_mapping_list, vod);
@@ -548,7 +577,7 @@ oc_vod_map_remove_mapping_entry(size_t device_index)
     return true;
   }
   oc_list_remove(g_vod_mapping_list, v);
-  if (!vod_map_dump()) {
+  if (!vod_map_dump_journaled()) {
     // the stored list still contains the entry, keep it so the removal can be
     // retried
     vod_map_insert_entry(v);
@@ -594,7 +623,7 @@ oc_vod_map_reassign_index(size_t device_index)
   size_t new_index = vod_map_find_free_index();
   v->index = new_index;
   vod_map_insert_entry(v);
-  if (!vod_map_dump()) {
+  if (!vod_map_dump_journaled()) {
     oc_list_remove(g_vod_mapping_list, v);
     v->index = device_index;
     vod_map_insert_entry(v);
@@ -671,7 +700,7 @@ vod_map_migrate_commit(oc_vod_map_migrate_fn_t migrate)
     changed = true;
   }
   // the data are erased again at the next start if the list is not stored
-  if (changed && !vod_map_dump_after_migration()) {
+  if (changed && !vod_map_dump_journaled()) {
     ok = false;
   }
   return ok;
@@ -679,12 +708,12 @@ vod_map_migrate_commit(oc_vod_map_migrate_fn_t migrate)
 
 /* Assign new indexes to the entries at the index of the bridge device whose
  * data stored with the index are erased. */
-static void
+static bool
 vod_map_move_from_bridge_index(void)
 {
   oc_virtual_device_t *v = oc_vod_map_get_mapping_entry(g_bridge_device);
   if (v == NULL || v->erase_index_data) {
-    return;
+    return true;
   }
   oc_list_remove(g_vod_mapping_list, v);
   v->index = vod_map_find_free_index();
@@ -694,7 +723,7 @@ vod_map_move_from_bridge_index(void)
          v->index);
   // if the list is not stored, the index is assigned again at the next start,
   // the VOD keeps its storage id
-  vod_map_dump_after_migration();
+  return vod_map_dump_journaled();
 }
 
 bool
@@ -769,8 +798,7 @@ oc_vod_map_migrate_legacy_entries(oc_vod_map_migrate_fn_t migrate)
   if (!vod_map_migrate_commit(migrate)) {
     return false;
   }
-  vod_map_move_from_bridge_index();
-  return ok;
+  return vod_map_move_from_bridge_index() && ok;
 }
 
 #ifdef OC_TEST

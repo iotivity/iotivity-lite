@@ -207,9 +207,10 @@ typedef bool (*oc_vod_map_migrate_fn_t)(const oc_virtual_device_t *vod,
  * cannot be allocated, read or parsed): the data would stay at the indexes
  * and the stored list would be replaced.
  *
- * The list stored after the data at the indexes are erased is stored as the
- * list before the migration first, so an interrupted storing does not lose the
- * list (the data at the indexes cannot be migrated again).
+ * The list stored after the data at the indexes are erased (and every later
+ * change of the list) is stored as the list before the migration first, so an
+ * interrupted storing does not lose the list (the data at the indexes cannot be
+ * migrated again). The migration fails if the list is not stored.
  *
  * @param migrate moves the stored data of a VOD (can be NULL)
  * @return true on success

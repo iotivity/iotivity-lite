@@ -51,8 +51,13 @@ devices of other (non-OCF) ecosystems are exposed as Virtual OCF Devices.
   id) is listed by `oic.r.vodlist` when its owned VOD is added; the entry of a
   VOD that became unowned (its device id changed) is not listed.
 - An entry of the VOD mapping list stored by a previous version that cannot be
-  loaded (e.g. an unknown ecosystem name) makes adding the bridge fail: its data
-  stored with its index would be loaded by another device at the index.
+  loaded (e.g. its index is used by another entry) makes adding the bridge
+  fail: its data stored with its index would be loaded by another device at the
+  index. The ecosystem name of such an entry is not checked (a previous version
+  did not check it).
+- The VOD mapping list is stored as a copy (`vod_map_mig`) first, so an
+  interrupted storing of the list does not lose it (the copy is loaded at the
+  next start).
 
 ## Bridge Device
 
