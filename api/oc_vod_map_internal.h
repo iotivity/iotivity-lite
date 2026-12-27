@@ -55,17 +55,23 @@ extern "C" {
  *     { "vod_id": <byte string>, "econame": "Zigbee", "index": 1, "sid": 1 },
  *     ...
  *   ],
- *   "nextsid": 2
+ *   "nextsid": 2,
+ *   "gen": 3
  * }
+ *
+ * "gen" is the generation of the stored list, it is increased by every storing
+ * (the copy of the list carries it too).
  */
 
 /**
  * @brief Initialize the VOD mapping list and load it from the storage.
  *
- * If the copy of the list exists, the storing of the list was interrupted (or
- * it failed): the copy is the complete list, it is loaded and stored as the
- * list. A copy that cannot be read or parsed was not stored completely (the
- * list is stored only after its copy), it is erased.
+ * A copy of the list newer than the stored list (or a copy with a stored list
+ * that cannot be parsed) commits a change whose storing of the list was
+ * interrupted or failed: it is loaded and stored as the list. A copy that is
+ * corrupt (its storing was interrupted) or older than the stored list is
+ * erased. A copy or list that cannot be read now (a read error or an
+ * allocation failure) makes the initialization fail, nothing is erased.
  *
  * An entry stored with the index of the bridge device (the bridge device moved
  * to the index) keeps its storage id and so its stored data, it gets a new
