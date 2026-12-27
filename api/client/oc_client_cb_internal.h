@@ -83,6 +83,19 @@ oc_client_cb_t *oc_client_cb_find_by_filter(oc_client_cb_filter_t filter,
  */
 void oc_client_cb_free(oc_client_cb_t *cb) OC_NONNULL();
 
+/**
+ * @brief Notify and free the unicast callbacks of the requests sent by the
+ * device (e.g. the device is removed).
+ *
+ * Only the callbacks which exist when the function is called are notified (a
+ * request sent again by a handler is not notified). A callback which is being
+ * invoked is skipped.
+ *
+ * @param device index of the device
+ * @param code the status code passed to the handlers
+ */
+void oc_client_cbs_free_by_device(size_t device, oc_status_t code);
+
 #ifdef OC_BLOCK_WISE
 /**
  * @brief invoke the Client callback when a response is received

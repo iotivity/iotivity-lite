@@ -290,6 +290,70 @@ TEST_F(TestClientCB, RemoveByEndpoint)
   EXPECT_NE(nullptr, oc_ri_find_client_cb_by_mid(mid3));
 }
 
+static uint16_t g_resentMid{ 0 };
+
+static void
+resendResponseHandler(oc_client_response_t *response)
+{
+  // the request is sent again by the handler
+  oc_client_handler_t handler = {
+    /*response=*/resendResponseHandler,
+    /*discovery=*/nullptr,
+    /*discovery_all=*/nullptr,
+  };
+  const oc_client_cb_t *cb = oc_ri_alloc_client_cb(
+    "/resend", response->endpoint, OC_GET, nullptr, handler, LOW_QOS, nullptr);
+  ASSERT_NE(nullptr, cb);
+  g_resentMid = cb->mid;
+}
+
+TEST_F(TestClientCB, FreeByDevice)
+{
+  oc_endpoint_t ep1 = oc::endpoint::FromString("coap://[ff02::151]");
+  ep1.device = 1;
+  oc_endpoint_t ep2 = oc::endpoint::FromString("coap://[ff02::152]");
+  ep2.device = 1;
+  oc_endpoint_t ep3 = oc::endpoint::FromString("coap://[ff02::151]");
+  ep3.device = 0;
+  oc_client_cb_t *cb1 = allocDummyClientCB("/mid-1", &ep1);
+  ASSERT_NE(nullptr, cb1);
+  uint16_t mid1 = cb1->mid;
+  oc_client_cb_t *cb2 = allocDummyClientCB("/mid-2", &ep2);
+  ASSERT_NE(nullptr, cb2);
+  uint16_t mid2 = cb2->mid;
+  oc_client_cb_t *cb3 = allocDummyClientCB("/mid-3", &ep3);
+  ASSERT_NE(nullptr, cb3);
+  uint16_t mid3 = cb3->mid;
+
+  // the requests of the device are finished regardless of the endpoint
+  oc_client_cbs_free_by_device(1, OC_CONNECTION_CLOSED);
+  EXPECT_TRUE(TestClientCB::responseHandlerInvoked);
+  EXPECT_EQ(nullptr, oc_ri_find_client_cb_by_mid(mid1));
+  EXPECT_EQ(nullptr, oc_ri_find_client_cb_by_mid(mid2));
+  EXPECT_NE(nullptr, oc_ri_find_client_cb_by_mid(mid3));
+}
+
+TEST_F(TestClientCB, FreeByDevice_ResentRequest)
+{
+  oc_endpoint_t ep = oc::endpoint::FromString("coap://[ff02::151]");
+  ep.device = 1;
+  oc_client_handler_t handler = {
+    /*response=*/resendResponseHandler,
+    /*discovery=*/nullptr,
+    /*discovery_all=*/nullptr,
+  };
+  oc_client_cb_t *cb = oc_ri_alloc_client_cb("/resend", &ep, OC_GET, nullptr,
+                                             handler, LOW_QOS, nullptr);
+  ASSERT_NE(nullptr, cb);
+  uint16_t mid = cb->mid;
+
+  // the request sent again by the handler is not notified (the function
+  // returns)
+  oc_client_cbs_free_by_device(1, OC_CONNECTION_CLOSED);
+  EXPECT_EQ(nullptr, oc_ri_find_client_cb_by_mid(mid));
+  EXPECT_NE(nullptr, oc_ri_find_client_cb_by_mid(g_resentMid));
+}
+
 class TestClientCBWithServer : public testing::Test {
 public:
   static void SetUpTestCase() { ASSERT_TRUE(oc::TestDevice::StartServer()); }

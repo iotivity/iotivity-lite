@@ -16,6 +16,7 @@
  *
  ****************************************************************************/
 
+#include "api/client/oc_client_cb_internal.h"
 #include "api/oc_con_resource_internal.h"
 #include "api/oc_event_callback_internal.h"
 #include "api/oc_platform_internal.h"
@@ -795,6 +796,10 @@ oc_core_remove_device_at_index(size_t index)
   // the cloud manager of the device is stopped before its data are freed
   oc_cloud_deinit_device_at_index(index);
 #endif /* OC_CORE_DEVICE_CLOUD */
+#ifdef OC_CLIENT
+  // the pending requests sent by the removed device are finished
+  oc_client_cbs_free_by_device(index, OC_CONNECTION_CLOSED);
+#endif /* OC_CLIENT */
 #ifdef OC_SERVER
   oc_ri_delete_app_resources_per_device(index);
 #endif /* OC_SERVER */

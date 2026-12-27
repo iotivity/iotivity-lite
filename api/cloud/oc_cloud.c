@@ -21,6 +21,7 @@
 
 #ifdef OC_CLOUD
 
+#include "api/client/oc_client_cb_internal.h"
 #include "api/cloud/oc_cloud_context_internal.h"
 #include "api/cloud/oc_cloud_deregister_internal.h"
 #include "api/cloud/oc_cloud_internal.h"
@@ -615,13 +616,14 @@ oc_cloud_deinit_device_at_index(size_t device)
   oc_remove_session_event_callback_v1(cloud_ep_session_event_handler, ctx,
                                       false);
 #endif /* OC_SESSION_EVENTS */
-  // the handlers of the pending requests (they reference the context) are
-  // invoked while the context is valid, also for an endpoint which is not
-  // closed by oc_cloud_reset_endpoint (e.g. UDP); the callbacks scheduled by
-  // the handlers are removed below
-  if (!oc_endpoint_is_empty(ctx->cloud_ep)) {
-    oc_ri_free_client_cbs_by_endpoint_v1(ctx->cloud_ep, OC_CONNECTION_CLOSED);
-  }
+  // the handlers of the pending requests of the device (they can reference the
+  // context) are invoked while the context is valid: the requests sent to any
+  // endpoint (also to an endpoint replaced by a restart or an endpoint which is
+  // not closed by oc_cloud_reset_endpoint, e.g. UDP); the callbacks scheduled
+  // by the handlers are removed below. The device must not be removed from a
+  // handler of its cloud request (the handler uses the context after it
+  // returns).
+  oc_client_cbs_free_by_device(device, OC_CONNECTION_CLOSED);
   oc_cloud_reset_endpoint(ctx);
   oc_remove_delayed_callback(ctx, restart_manager);
   oc_remove_delayed_callback(ctx, start_manager);

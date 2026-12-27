@@ -375,6 +375,41 @@ oc_ri_free_client_cbs_by_endpoint_v1(const oc_endpoint_t *endpoint,
   }
 }
 
+static bool
+client_cb_is_of_device(const oc_client_cb_t *cb, size_t device)
+{
+  return !cb->multicast && !cb->discovery && cb->ref_count == 0 &&
+         cb->endpoint.device == device;
+}
+
+void
+oc_client_cbs_free_by_device(size_t device, oc_status_t code)
+{
+  // a handler can send a request again (a new callback of the device), so the
+  // number of notified callbacks is limited by the callbacks existing now
+  size_t count = 0;
+  for (const oc_client_cb_t *cb =
+         (const oc_client_cb_t *)oc_list_head(g_client_cbs);
+       cb != NULL; cb = cb->next) {
+    if (client_cb_is_of_device(cb, device)) {
+      ++count;
+    }
+  }
+  while (count > 0) {
+    oc_client_cb_t *cb = (oc_client_cb_t *)oc_list_head(g_client_cbs);
+    while (cb != NULL && !client_cb_is_of_device(cb, device)) {
+      cb = cb->next;
+    }
+    if (cb == NULL) {
+      return;
+    }
+    --count;
+    cb->ref_count = 1;
+    // the handler can free other callbacks, the list is searched again
+    client_cb_notify_with_code(cb, code);
+  }
+}
+
 void
 oc_ri_free_client_cbs_by_endpoint(const oc_endpoint_t *endpoint)
 {
