@@ -222,6 +222,16 @@ vods_dump(void)
   return true;
 }
 
+/* A change of the list of VODs that was not stored (e.g. a removed entry) is
+ * stored when a VOD is added, so it is not lost at a restart. */
+static void
+vods_store_pending(void)
+{
+  if (g_vods_store_pending) {
+    vods_dump();
+  }
+}
+
 static oc_vods_t *
 vods_add(const char *name, size_t name_len, const oc_uuid_t *di,
          const char *econame, size_t econame_len, uint32_t sid)
@@ -764,10 +774,7 @@ oc_bridge_add_virtual_device(const uint8_t *virtual_device_id,
 #else  /* !OC_SECURITY */
   vods_set_owned_vod(index, &device->di);
 #endif /* OC_SECURITY */
-  if (g_vods_store_pending) {
-    // a change of the list (e.g. a removed entry) is not lost at a restart
-    vods_dump();
-  }
+  vods_store_pending();
   if (!bridge_vod_update_connectivity(vod)) {
     // the VOD is added, but it is not reachable: the caller can retry by
     // oc_bridge_add_virtual_device or oc_bridge_add_vod
@@ -785,6 +792,7 @@ oc_bridge_add_vod(size_t device_index)
   }
   oc_virtual_device_t *vod = oc_vod_map_get_mapping_entry(device_index);
   vod->is_vod_online = true;
+  vods_store_pending();
   return bridge_vod_update_connectivity(vod) ? 0 : -1;
 }
 
