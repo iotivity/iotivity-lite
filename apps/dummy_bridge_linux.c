@@ -679,7 +679,8 @@ display_summary(void)
 }
 
 /*
- * Read a line from stdin. Returns false on EOF, on error or when SIGINT was
+ * Read a line from stdin. A final line without a newline is returned at EOF.
+ * Returns false on EOF with no buffered characters, on error or when SIGINT was
  * received. On Linux a byte is read only when stdin is readable, so the read
  * does not block with SIGINT blocked.
  */
@@ -697,16 +698,25 @@ read_line(char *buf, size_t size)
     if (ret < 0 && errno == EINTR) {
       continue;
     }
-    if (ret <= 0) {
+    if (ret < 0) {
       return false;
     }
+    bool eof = ret == 0;
 #else  /* !__linux__ */
     int c = getchar();
-    if (c == EOF) {
+    if (c == EOF && ferror(stdin)) {
       return false;
     }
+    bool eof = c == EOF;
     ch = (char)c;
 #endif /* __linux__ */
+    if (eof) {
+      if (len == 0) {
+        return false;
+      }
+      buf[len] = '\0';
+      return true;
+    }
     if (ch == '\n') {
       buf[len] = '\0';
       return true;
