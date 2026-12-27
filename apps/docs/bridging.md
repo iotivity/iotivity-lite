@@ -21,60 +21,23 @@ devices of other (non-OCF) ecosystems are exposed as Virtual OCF Devices.
   is restarted, so work of the application for the deleted VOD (e.g. a software
   update notification) cannot reach another device. A bridge that deletes and
   adds VODs often uses new indexes (and memory for them) until the restart.
-- The stored data of a previous version keyed by the device indexes are moved
-  when the bridge is added. The first start of the upgraded application must
-  add the devices in the same order as the previous version, so the Bridge
-  Device gets its previous index (the move looks for the data of the previous
-  version only at the index of the Bridge Device): otherwise another device at
-  that index loads the data of the previous Bridge Device. The order can be
-  changed after the first start. The data at the index of the Bridge Device are
-  moved only if the VOD mapping list of the previous version is stored there,
-  so a Bridge Device of a previous version without VODs must be onboarded
-  again. If the data cannot be moved, adding the bridge fails and the move is
-  repeated at the next start. The VOD mapping list of the previous version is
-  kept until the moved list is stored, so the move is repeated also if storing
-  the list is interrupted.
-- If the stored VOD mapping list exists but it cannot be read or parsed, or
-  it is missing and the list kept for an unfinished move cannot be read,
+- If the stored VOD mapping list exists but it cannot be read or parsed,
   adding the bridge fails (the stored identities of the VODs would be lost).
-  An empty stored list is handled as a missing list, and a readable list kept
-  for an unfinished move is used instead of an unreadable stored list (the
-  move is finished). So a failing start does not detect every lost list (e.g.
-  an interrupted storing can leave an empty list).
-- To start the bridge again, the stored lists (`vod_map` and `vod_map_mig` of
+  An empty stored list is handled as a missing list, so a failing start does
+  not detect every lost list.
+- The VOD mapping list is stored as a copy (`vod_map_copy`) first, so an
+  interrupted storing of the list does not lose it: a copy that exists at the
+  next start is loaded and stored as the list. If storing the list fails, the
+  copy is not replaced until the list is stored (a retried change stores the
+  list first).
+- To start the bridge again, the stored lists (`vod_map` and `vod_map_copy` of
   the Bridge Device) must be repaired or deleted. If they are deleted, the VODs
   get new device indexes and the storage ids start again at 1: the stored data
   of a reused storage id (e.g. the ownership, credentials and ACLs of an
   earlier VOD) are erased when a new VOD gets it, so the VODs must be onboarded
   again. The stored list of VODs (`vodlist`, the `oic.r.vodlist` resource) is
   not deleted with them: an entry of an earlier VOD is removed when a new VOD
-  gets its storage id, until then it stays listed. If the move of the data of
-  a previous version is not finished, the device stores of the previous
-  version must be deleted too (or the storage restored from a backup),
-  otherwise a device that gets such an index loads them: the stores `doxm`,
-  `u_ids`, `pstat`, `cred`, `acl`, `sp`, `ael`, `sdi`, `keypair`, `sw`,
-  `etag`, `cloud` and `IDD` with the suffix `_<index>` (e.g. `doxm_2`) of the
-  index of the Bridge Device and of each VOD of the previous version, and
-  `vod_map` and `vodlist` with the suffix `_<index>` of the Bridge Device (the
-  lists of the previous version, a stored `vod_map_<index>` restarts the move).
-  The stores of other devices and the platform data must be kept. A migrated
-  VOD with an ecosystem name that is not accepted by this version cannot be
-  added again after it is deleted.
-- The data of a previous version are moved to storage ids: a previous version
-  cannot read the moved data, so going back to it needs a backup of the
-  storage made before the upgrade.
-- An entry of the list of VODs stored by a previous version (without a storage
-  id) is listed by `oic.r.vodlist` when its owned VOD is added; the entry of a
-  VOD that became unowned (its device id changed) is not listed.
-- An entry of the VOD mapping list stored by a previous version that cannot be
-  loaded (e.g. its index is used by another entry) makes adding the bridge
-  fail: its data stored with its index would be loaded by another device at the
-  index. The ecosystem name of such an entry is not checked (a previous version
-  did not check it), also after the entry is moved to a storage id.
-- The VOD mapping list is stored as a copy (`vod_map_mig`) first, so an
-  interrupted storing of the list does not lose it (the copy is loaded at the
-  next start). If storing the list fails, the copy is not replaced until the
-  list is stored (a retried change stores the list first).
+  gets its storage id, until then it stays listed.
 
 ## Bridge Device
 
