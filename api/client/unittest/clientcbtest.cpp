@@ -94,9 +94,11 @@ public:
   static bool responseHandlerInvoked;
   static bool discoveryHandlerInvoked;
   static bool discoveryAllHandlerInvoked;
+  static uint16_t resentMid;
 };
 
 bool TestClientCB::responseHandlerInvoked = false;
+uint16_t TestClientCB::resentMid = 0;
 bool TestClientCB::discoveryHandlerInvoked = false;
 bool TestClientCB::discoveryAllHandlerInvoked = false;
 
@@ -290,10 +292,8 @@ TEST_F(TestClientCB, RemoveByEndpoint)
   EXPECT_NE(nullptr, oc_ri_find_client_cb_by_mid(mid3));
 }
 
-static uint16_t g_resentMid{ 0 };
-
 static void
-resendResponseHandler(oc_client_response_t *response)
+resendResponseHandler(oc_client_response_t *response) // NOSONAR
 {
   // the request is sent again by the handler
   oc_client_handler_t handler = {
@@ -305,17 +305,17 @@ resendResponseHandler(oc_client_response_t *response)
     "/resend", response->endpoint, OC_GET, nullptr, handler, LOW_QOS, nullptr);
   // NULL if the device is blocked
   if (cb != nullptr) {
-    g_resentMid = cb->mid;
+    TestClientCB::resentMid = cb->mid;
   }
 }
 
 TEST_F(TestClientCB, FreeByDevice)
 {
-  oc_endpoint_t ep1 = oc::endpoint::FromString("coap://[ff02::151]");
+  oc_endpoint_t ep1 = oc::endpoint::FromString("coap://[ff02::151]"); // NOSONAR
   ep1.device = 1;
-  oc_endpoint_t ep2 = oc::endpoint::FromString("coap://[ff02::152]");
+  oc_endpoint_t ep2 = oc::endpoint::FromString("coap://[ff02::152]"); // NOSONAR
   ep2.device = 1;
-  oc_endpoint_t ep3 = oc::endpoint::FromString("coap://[ff02::151]");
+  oc_endpoint_t ep3 = oc::endpoint::FromString("coap://[ff02::151]"); // NOSONAR
   ep3.device = 0;
   oc_client_cb_t *cb1 = allocDummyClientCB("/mid-1", &ep1);
   ASSERT_NE(nullptr, cb1);
@@ -337,7 +337,7 @@ TEST_F(TestClientCB, FreeByDevice)
 
 TEST_F(TestClientCB, FreeByDevice_ResentRequest)
 {
-  oc_endpoint_t ep = oc::endpoint::FromString("coap://[ff02::151]");
+  oc_endpoint_t ep = oc::endpoint::FromString("coap://[ff02::151]"); // NOSONAR
   ep.device = 1;
   oc_client_handler_t handler = {
     /*response=*/resendResponseHandler,
@@ -353,7 +353,7 @@ TEST_F(TestClientCB, FreeByDevice_ResentRequest)
   // returns)
   oc_client_cbs_free_by_device(1, OC_CONNECTION_CLOSED);
   EXPECT_EQ(nullptr, oc_ri_find_client_cb_by_mid(mid));
-  EXPECT_NE(nullptr, oc_ri_find_client_cb_by_mid(g_resentMid));
+  EXPECT_NE(nullptr, oc_ri_find_client_cb_by_mid(TestClientCB::resentMid));
 }
 
 TEST_F(TestClientCB, BlockedDevice)
@@ -398,12 +398,12 @@ TEST_F(TestClientCB, FreeByDevice_BlockedDevice)
   uint16_t mid = cb->mid;
   oc_client_cbs_block_t block;
   oc_client_cbs_block_device(&block, 1);
-  g_resentMid = 0;
+  TestClientCB::resentMid = 0;
   // the handler cannot send the request again
   oc_client_cbs_free_by_device(1, OC_CONNECTION_CLOSED);
   oc_client_cbs_unblock_device(&block);
   EXPECT_EQ(nullptr, oc_ri_find_client_cb_by_mid(mid));
-  EXPECT_EQ(0, g_resentMid);
+  EXPECT_EQ(0, TestClientCB::resentMid);
 }
 
 TEST_F(TestClientCB, FreeByMidAndDevice)

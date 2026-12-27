@@ -118,6 +118,9 @@ public:
 
   void SetUp() override { StartBridge(); }
 
+  static bool nestedRemoveResult;
+  static size_t nestedRemoveIndex;
+
   void TearDown() override
   {
     oc::TestDevice::StopServer();
@@ -180,6 +183,9 @@ public:
   }
 #endif /* OC_SECURITY */
 };
+
+bool TestBridge::nestedRemoveResult = true;
+size_t TestBridge::nestedRemoveIndex = 0;
 
 TEST_F(TestBridge, AddBridgeDevice)
 {
@@ -317,14 +323,12 @@ TEST_F(TestBridge, AddVirtualDevice_CloudContext)
   oc::TestDevice::PoolEventsMsV1(10ms);
 }
 
-static bool g_nestedRemoveResult = true;
-static size_t g_nestedRemoveIndex = 0;
-
 static void
 removeDeviceResponseHandler(oc_client_response_t *)
 {
   // the device of the callback is being removed
-  g_nestedRemoveResult = oc_core_remove_device_at_index(g_nestedRemoveIndex);
+  TestBridge::nestedRemoveResult =
+    oc_core_remove_device_at_index(TestBridge::nestedRemoveIndex);
 }
 
 TEST_F(TestBridge, DeleteVirtualDevice_RemovedByHandler)
@@ -338,11 +342,11 @@ TEST_F(TestBridge, DeleteVirtualDevice_RemovedByHandler)
   handler.response = removeDeviceResponseHandler;
   ASSERT_NE(nullptr, oc_ri_alloc_client_cb("/remove", &ep, OC_GET, nullptr,
                                            handler, LOW_QOS, nullptr));
-  g_nestedRemoveIndex = index;
-  g_nestedRemoveResult = true;
+  TestBridge::nestedRemoveIndex = index;
+  TestBridge::nestedRemoveResult = true;
   ASSERT_EQ(0, oc_bridge_delete_virtual_device(index));
   // the removal in progress is not started again
-  EXPECT_FALSE(g_nestedRemoveResult);
+  EXPECT_FALSE(TestBridge::nestedRemoveResult);
   EXPECT_TRUE(oc_core_device_is_removed(index));
   EXPECT_EQ(nullptr, oc_cloud_get_context(index));
   // no request of the removed device
