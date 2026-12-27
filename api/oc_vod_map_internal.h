@@ -39,10 +39,9 @@ extern "C" {
 /** Name of the store with the VOD mapping list */
 #define OC_VOD_MAP_STORE_NAME "vod_map"
 
-/** Name of the store with the VOD mapping list before a migration of the
- * entries stored by a previous version (it exists only while the migration is
- * not finished) */
-#define OC_VOD_MAP_MIGRATION_STORE_NAME "vod_map_mig"
+/** Name of the store with the copy of the VOD mapping list (it is stored
+ * before the list, so an interrupted storing of the list does not lose it) */
+#define OC_VOD_MAP_COPY_STORE_NAME "vod_map_copy"
 
 /**
  * The VOD mapping list maps the identifiers of the bridged (non-OCF) devices
@@ -53,33 +52,35 @@ extern "C" {
  * The list is stored (keyed by the index of the bridge device):
  * {
  *   "vods": [
- *     { "vod_id": <byte string>, "econame": "Zigbee", "index": 1 },
+ *     { "vod_id": <byte string>, "econame": "Zigbee", "index": 1, "sid": 1 },
  *     ...
- *   ]
+ *   ],
+ *   "nextsid": 2
  * }
  */
 
 /**
  * @brief Initialize the VOD mapping list and load it from the storage.
  *
+ * If the copy of the list exists, the storing of the list was interrupted (or
+ * it failed): the copy is the complete list, it is loaded and stored as the
+ * list. A copy that cannot be read or parsed was not stored completely (the
+ * list is stored only after its copy), it is erased.
+ *
  * An entry stored with the index of the bridge device (the bridge device moved
- * to the index) keeps its storage id, it gets a new index by
- * oc_vod_map_migrate_legacy_entries.
+ * to the index) keeps its storage id and so its stored data, it gets a new
+ * index.
  *
- * If the list stored before an unfinished migration exists (the storing of the
- * migrated list was interrupted), it is loaded instead of the stored list, so
- * the migration is repeated. If that list cannot be read or parsed (its
- * storing was interrupted), the stored list is loaded and the list before the
- * migration is erased by oc_vod_map_migrate_legacy_entries. If the stored list
- * is missing (or empty), the list before the migration is the only complete
- * list: it is kept and oc_vod_map_migrate_legacy_entries fails.
- *
- * A stored list that exists but cannot be read or parsed is not handled as an
- * empty list: oc_vod_map_migrate_legacy_entries fails.
+ * A stored list that exists but cannot be read or parsed (or an entry that
+ * cannot be allocated) is not handled as an empty list: the stored identities
+ * of the VODs would be lost.
  *
  * @param bridge_device index of the bridge device
+ * @return true on success
+ * @return false the stored list was not loaded completely or it cannot be
+ * stored
  */
-void oc_vod_map_init(size_t bridge_device);
+bool oc_vod_map_init(size_t bridge_device);
 
 /** @brief Free the VOD mapping list (the storage is not changed) */
 void oc_vod_map_free(void);
@@ -151,8 +152,7 @@ bool oc_vod_map_retire_index(size_t index);
  *
  * @param device_index current index of the VOD
  * @return the new index of the VOD
- * @return 0 on failure (no entry for the index, the stored data of the VOD are
- * not migrated from the index yet or the list cannot be stored)
+ * @return 0 on failure (no entry for the index or the list cannot be stored)
  */
 size_t oc_vod_map_reassign_index(size_t device_index);
 
@@ -175,54 +175,6 @@ void oc_vod_map_shutdown(void);
  * @return < 0 on error
  */
 int oc_vod_map_storage_suffix(size_t device, char *buffer, size_t buffer_size);
-
-typedef enum {
-  OC_VOD_MAP_MIGRATE_COPY,     ///< copy the stored data to the storage id
-  OC_VOD_MAP_MIGRATE_COMMIT,   ///< the list is stored, erase the data at index
-  OC_VOD_MAP_MIGRATE_ROLLBACK, ///< the list is not stored, erase the copies
-} oc_vod_map_migrate_step_t;
-
-typedef bool (*oc_vod_map_migrate_fn_t)(const oc_virtual_device_t *vod,
-                                        oc_vod_map_migrate_step_t step);
-
-/**
- * @brief Assign storage ids to the entries stored by a previous version
- * (without a storage id) and store the list.
- *
- * The list is stored before the migration (OC_VOD_MAP_MIGRATION_STORE_NAME),
- * it is erased after the migrated list is stored and before the data at the
- * indexes are erased.
- *
- * For each such entry the stored data are copied to its storage id first
- * (OC_VOD_MAP_MIGRATE_COPY). An entry whose data cannot be copied keeps no
- * storage id (its data stay at its index) and it is migrated at the next
- * start. Then the list is stored: on success the data at the indexes are
- * erased (OC_VOD_MAP_MIGRATE_COMMIT, repeated at the next start until it
- * succeeds), otherwise the copies are erased (OC_VOD_MAP_MIGRATE_ROLLBACK) and
- * the entries keep no storage id. At last an entry at the index of the bridge
- * device gets a new index.
- *
- * The migration fails without any change if a valid stored entry, an entry
- * stored by a previous version or the stored list was not loaded (e.g. it
- * cannot be allocated, read or parsed): the data would stay at the indexes
- * and the stored list would be replaced.
- *
- * The list stored after the data at the indexes are erased (and every later
- * change of the list) is stored as the list before the migration first, so an
- * interrupted storing does not lose the list (the data at the indexes cannot be
- * migrated again). The migration fails if the list is not stored.
- *
- * @param migrate moves the stored data of a VOD (can be NULL)
- * @return true on success
- * @return false the data of some entries are still stored at their indexes
- * (the migration is repeated at the next start)
- */
-bool oc_vod_map_migrate_legacy_entries(oc_vod_map_migrate_fn_t migrate);
-
-#ifdef OC_TEST
-/** @brief Simulate a stored entry that cannot be allocated at the load. */
-void oc_vod_map_set_load_incomplete(void);
-#endif /* OC_TEST */
 
 /**
  * @brief Get the VOD mapping entry of the VOD.

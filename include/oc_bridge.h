@@ -49,11 +49,9 @@ typedef struct oc_vods_s
   oc_string_t name;
   oc_uuid_t di;
   oc_string_t econame;
-  uint32_t sid; ///< storage id of the VOD (0 if it is not known: an entry
-                ///< stored by a previous version, it is not listed by
-                ///< oic.r.vodlist until its owned VOD is added), the entry of
-                ///< a VOD that becomes unowned while the bridge is stopped is
-                ///< removed when the VOD is added again
+  uint32_t sid; ///< storage id of the VOD, the entry of a VOD that becomes
+                ///< unowned while the bridge is stopped is removed when the
+                ///< VOD is added again
 } oc_vods_t;
 
 /**
@@ -76,9 +74,6 @@ typedef struct oc_virtual_device_s
   bool is_vod_online; ///< the bridged device is online (the VOD was not
                       ///< removed by oc_bridge_remove_virtual_device)
   bool is_vod_connected; ///< the connectivity of the VOD is initialized
-  bool erase_index_data; ///< internal: the data stored with the index by a
-                         ///< previous version are moved to the storage id but
-                         ///< not erased yet
 } oc_virtual_device_t;
 
 /**
@@ -107,15 +102,8 @@ typedef struct oc_virtual_device_s
  *       not bound to their device indexes (the virtual devices use a storage
  *       id from the VOD mapping list), so they are not mixed with the stored
  *       data of other devices when the indexes change between restarts.
- *       The data of the stack stored by a previous version with the device
- *       indexes are moved when the bridge device is added (the data stored by
- *       the application with oc_storage_data_save are not moved). The data at
- *       the index of the bridge device are moved only if the VOD mapping list
- *       of a previous version is stored there (otherwise they can belong to
- *       another device; a bridge device of a previous version without virtual
- *       devices must be onboarded again). The function fails if the data of the
- * bridge device or of the VODs cannot be moved: the application should not
- * continue (the migration is repeated at the next start).
+ *       The function fails if the stored VOD mapping list cannot be loaded
+ *       (the stored identities of the virtual devices would be lost).
  */
 OC_API
 int oc_bridge_add_bridge_device(const char *name, const char *spec_version,
@@ -157,9 +145,7 @@ bool oc_bridge_is_valid_econame(const char *econame);
  *                          means of uniquely identifying the device
  * @param virtual_device_id_size size in bytes of the virtual_device_id param
  * @param econame ecosystem name of the bridged device which is exposed by this
- *                virtual device (see oc_bridge_is_valid_econame; a virtual
- *                device stored by a previous version keeps its ecosystem
- *                name, it is not checked)
+ *                virtual device (see oc_bridge_is_valid_econame)
  * @param cfg configuration of the virtual device (URI, resource type, name,
  *            spec and data model versions, the add device callback and its
  *            data), the same as for oc_add_device_v1(); `ports` is ignored,
@@ -289,10 +275,9 @@ oc_virtual_device_t *oc_bridge_get_vod_mapping_info(
  * find VOD mapping entry which is corresponding to an item of
  * "oic.r.vodlist:vods"
  *
- * The entry is found by the storage id of the item (an item stored by a
- * previous version without a storage id is found by the device id of an added
- * VOD). The VOD of the returned entry may not be added (is_vod_added is false),
- * e.g. an owned VOD that is not online after a restart.
+ * The entry is found by the storage id of the item. The VOD of the returned
+ * entry may not be added (is_vod_added is false), e.g. an owned VOD that is
+ * not online after a restart.
  *
  * @param vod an item of "oic.r.vodlist:vods"
  *

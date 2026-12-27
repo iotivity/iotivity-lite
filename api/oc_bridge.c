@@ -66,10 +66,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-static bool bridge_storage_migrate_bridge_device(size_t bridge_device);
-static bool bridge_storage_migrate_vod(const oc_virtual_device_t *vod,
-                                       oc_vod_map_migrate_step_t step);
-
 #define OC_BRIDGE_VODLIST_URI "/bridge/vodlist"
 #define OC_BRIDGE_VODLIST_RT "oic.r.vodlist"
 #define OC_BRIDGE_VIRTUAL_DEVICE_RT "oic.d.virtual"
@@ -194,7 +190,7 @@ vods_encode_item(CborEncoder *array, const oc_vods_t *vod, bool with_sid)
   oc_rep_set_text_string_v1(vods, di, di, di_len > 0 ? (size_t)di_len : 0);
   oc_rep_set_text_string_v1(vods, econame, oc_string(vod->econame),
                             oc_string_len(vod->econame));
-  if (with_sid && vod->sid != 0) {
+  if (with_sid) {
     oc_rep_set_int(vods, sid, vod->sid);
   }
   oc_rep_end_object(array, vods);
@@ -276,12 +272,11 @@ vods_decode_item(const oc_rep_t *rep)
     OC_ERR("oc_bridge: invalid stored VOD list item");
     return false;
   }
-  // the storage id is not stored by a previous version
   int64_t sid = 0;
-  if (oc_rep_get_int(rep, "sid", &sid) &&
-      (sid <= 0 || sid > UINT32_MAX ||
-       vods_find_by_sid((uint32_t)sid) != NULL)) {
-    sid = 0;
+  if (!oc_rep_get_int(rep, "sid", &sid) || sid <= 0 || sid > UINT32_MAX ||
+      vods_find_by_sid((uint32_t)sid) != NULL) {
+    OC_ERR("oc_bridge: invalid stored VOD list item");
+    return false;
   }
   return vods_add(name, name_len, &di, econame, econame_len, (uint32_t)sid) !=
          NULL;
@@ -387,24 +382,13 @@ vods_remove_unowned_vod(const oc_virtual_device_t *vod_map)
 }
 #endif /* OC_SECURITY */
 
-bool
-oc_bridge_vods_is_listed(const oc_vods_t *vod)
-{
-  // an entry stored by a previous version (without a storage id) is listed
-  // when its owned VOD is added; the entry of a VOD that became unowned (its
-  // device id changed) cannot be matched, it is not listed
-  return vod->sid != 0;
-}
-
 /* Encode the items of the list of VODs listed by oic.r.vodlist. */
 static void
 vods_encode_listed(CborEncoder *array)
 {
   for (const oc_vods_t *vod = (oc_vods_t *)oc_list_head(g_vods); vod != NULL;
        vod = vod->next) {
-    if (oc_bridge_vods_is_listed(vod)) {
-      vods_encode_item(array, vod, false);
-    }
+    vods_encode_item(array, vod, false);
   }
 }
 
@@ -584,22 +568,13 @@ oc_bridge_add_bridge_device(const char *name, const char *spec_version,
     OC_ERR("oc_bridge: bridge device already added");
     return -1;
   }
-  // data stored by a previous version with the index are moved to the tags of
-  // the bridge device (added as the next device), the bridge cannot work with
-  // partially moved data
+  // the bridge device is added as the next device
   size_t bridge_device = oc_core_get_num_devices();
-  if (!bridge_storage_migrate_bridge_device(bridge_device)) {
-    OC_ERR("oc_bridge: cannot move stored data of the bridge device(%zu)",
-           bridge_device);
-    return -1;
-  }
   // the VOD map identifies the bridge device and the VODs for the storage
-  // tags, so it is loaded first; the data of the VODs stored by a previous
-  // version with the indexes are moved, the stack cannot start while they are
-  // still at the indexes (another device at the index would load them)
-  oc_vod_map_init(bridge_device);
-  if (!oc_vod_map_migrate_legacy_entries(bridge_storage_migrate_vod)) {
-    OC_ERR("oc_bridge: cannot move stored data of the VODs");
+  // tags, so it is loaded first; the bridge cannot work without the stored
+  // identities of the VODs (a new VOD could get the index of a stored one)
+  if (!oc_vod_map_init(bridge_device)) {
+    OC_ERR("oc_bridge: cannot load the VOD mapping list");
     oc_vod_map_shutdown();
     return -1;
   }
@@ -689,7 +664,6 @@ oc_bridge_free_storage_map(void)
 }
 
 static bool bridge_vod_clear_storage(size_t device_index);
-static bool bridge_storage_erase_index_data(size_t device_index);
 static bool bridge_storage_clear_sid(uint32_t sid);
 
 static size_t
@@ -715,11 +689,7 @@ oc_bridge_add_virtual_device(const uint8_t *virtual_device_id,
     OC_ERR("oc_bridge: invalid virtual device id or econame");
     return 0;
   }
-  // a VOD migrated from a previous version keeps its ecosystem name (a previous
-  // version did not check it), a new VOD needs a valid one
-  if (!oc_bridge_is_valid_econame(econame) &&
-      oc_vod_map_get_vod_index(virtual_device_id, virtual_device_id_size,
-                               econame) == 0) {
+  if (!oc_bridge_is_valid_econame(econame)) {
     OC_ERR("oc_bridge: invalid econame");
     return 0;
   }
@@ -781,9 +751,8 @@ oc_bridge_add_virtual_device(const uint8_t *virtual_device_id,
   if (!oc_is_owned_device(index)) {
     vods_remove_unowned_vod(vod);
   }
-  // the entry of an owned VOD (also an entry stored by a previous version
-  // without a storage id) is updated by the ownership callback invoked when
-  // the stored data of the VOD are loaded
+  // the entry of an owned VOD is updated by the ownership callback invoked
+  // when the stored data of the VOD are loaded
 #else  /* !OC_SECURITY */
   vods_set_owned_vod(index, &device->di);
 #endif /* OC_SECURITY */
@@ -940,138 +909,6 @@ bridge_storage_erase_tag(const char *tag)
   return oc_storage_write(tag, (const uint8_t *)"", 0) >= 0;
 }
 
-/* Copy the stored data from the index-based tag to the target tag. Data at the
- * target tag are written by an interrupted migration (the data at the index
- * are erased only after the migration is stored), they are overwritten. If
- * there are no data at the index, the data at the target tag are erased if
- * clear_target is set (a copy of another device made by an interrupted
- * migration), otherwise they are kept (moved before). */
-static bool
-bridge_storage_copy(const char *from, const char *to, bool clear_target)
-{
-  uint8_t *data = NULL;
-  long size = bridge_storage_load(from, &data);
-  if (size == 0) {
-    return !clear_target || !bridge_storage_has_data(to) ||
-           bridge_storage_erase_tag(to);
-  }
-  bool ok = size > 0 && oc_storage_write(to, data, (size_t)size) == size;
-  free(data);
-  if (!ok) {
-    OC_ERR("oc_bridge: cannot copy stored data %s to %s", from, to);
-  }
-  return ok;
-}
-
-typedef enum {
-  BRIDGE_STORAGE_ERASE_SOURCES, // the data are moved, erase them at the index
-  BRIDGE_STORAGE_ERASE_COPIES,  // the move failed, erase the copies
-} bridge_storage_erase_t;
-
-/* Erase the data at the index or the copies of the data that are still stored
- * at the index. Returns false if some data cannot be erased. */
-static bool
-bridge_storage_erase(size_t device, const char *suffix,
-                     const char *const *names, size_t names_count,
-                     bridge_storage_erase_t what)
-{
-  char index_suffix[32];
-  snprintf(index_suffix, sizeof(index_suffix), "_%zu", device);
-  bool ok = true;
-  for (size_t i = 0; i < names_count; ++i) {
-    char from[OC_STORAGE_SVR_TAG_MAX];
-    char to[OC_STORAGE_SVR_TAG_MAX];
-    if (!bridge_storage_tag(names[i], index_suffix, from, sizeof(from)) ||
-        !bridge_storage_tag(names[i], suffix, to, sizeof(to))) {
-      ok = false;
-      continue;
-    }
-    if (!bridge_storage_has_data(from)) {
-      continue;
-    }
-    if (what == BRIDGE_STORAGE_ERASE_SOURCES && !bridge_storage_has_data(to)) {
-      // not copied (the data at the index could not be read), they are kept
-      OC_ERR("oc_bridge: stored data %s are not copied to %s", from, to);
-      ok = false;
-      continue;
-    }
-    if (!bridge_storage_erase_tag(what == BRIDGE_STORAGE_ERASE_SOURCES ? from
-                                                                       : to)) {
-      OC_ERR("oc_bridge: cannot erase stored data");
-      ok = false;
-    }
-  }
-  return ok;
-}
-
-/* Copy the stored data from the index-based tags of a device stored by a
- * previous version to the given suffix. The data at the index are kept, so the
- * migration can be repeated; on failure the copies are erased. */
-static bool
-bridge_storage_copy_all(size_t device, const char *suffix,
-                        const char *const *names, size_t names_count,
-                        bool clear_target)
-{
-  char index_suffix[32];
-  snprintf(index_suffix, sizeof(index_suffix), "_%zu", device);
-  for (size_t i = 0; i < names_count; ++i) {
-    char from[OC_STORAGE_SVR_TAG_MAX];
-    char to[OC_STORAGE_SVR_TAG_MAX];
-    if (!bridge_storage_tag(names[i], index_suffix, from, sizeof(from)) ||
-        !bridge_storage_tag(names[i], suffix, to, sizeof(to)) ||
-        !bridge_storage_copy(from, to, clear_target)) {
-      bridge_storage_erase(device, suffix, names, names_count,
-                           BRIDGE_STORAGE_ERASE_COPIES);
-      return false;
-    }
-  }
-  return true;
-}
-
-/* The bridge device stored its data with its index in a previous version. They
- * are moved only if the VOD mapping list is stored at the index: without it the
- * data at the index can belong to another device (e.g. the bridging was enabled
- * for an existing device), they are not taken by the bridge device. The VOD
- * mapping list at the index also marks an unfinished migration: it is copied
- * and erased last, so an interrupted migration is repeated at the next start.
- * Returns false if the data cannot be moved. */
-static bool
-bridge_storage_migrate_bridge_device(size_t bridge_device)
-{
-  // the platform data are always stored with the index 0, they are not moved
-  const char *stores[OC_ARRAY_SIZE(g_bridge_device_stores) + 2];
-  size_t count = 0;
-  for (size_t i = 0; i < OC_ARRAY_SIZE(g_bridge_device_stores); ++i) {
-    stores[count++] = g_bridge_device_stores[i];
-  }
-  stores[count++] = OC_BRIDGE_VODLIST_STORE_NAME;
-  stores[count++] = OC_VOD_MAP_STORE_NAME;
-
-  char index_suffix[32];
-  snprintf(index_suffix, sizeof(index_suffix), "_%zu", bridge_device);
-  char old_map[OC_STORAGE_SVR_TAG_MAX];
-  if (!bridge_storage_tag(OC_VOD_MAP_STORE_NAME, index_suffix, old_map,
-                          sizeof(old_map))) {
-    return false;
-  }
-  if (!bridge_storage_has_data(old_map)) {
-    return true;
-  }
-  OC_DBG("oc_bridge: moving stored data of the bridge device(%zu)",
-         bridge_device);
-  // the data at the index are erased by an interrupted migration, the copies
-  // are kept
-  if (!bridge_storage_copy_all(bridge_device, "_b", stores, count, false)) {
-    return false;
-  }
-  // the VOD mapping list (the last one) is erased only if the other data are
-  // erased, otherwise the migration is repeated at the next start
-  return bridge_storage_erase(bridge_device, "_b", stores, count - 1,
-                              BRIDGE_STORAGE_ERASE_SOURCES) &&
-         bridge_storage_erase(bridge_device, "_b", &stores[count - 1], 1,
-                              BRIDGE_STORAGE_ERASE_SOURCES);
-}
-
 /* Clear the stored data of the storage id of a VOD. */
 static bool
 bridge_storage_clear_sid(uint32_t sid)
@@ -1092,51 +929,6 @@ bridge_storage_clear_sid(uint32_t sid)
     }
   }
   return ok;
-}
-
-/* Erase the data stored with the index of the VOD by a previous version. */
-static bool
-bridge_storage_erase_index_data(size_t device_index)
-{
-  char index_suffix[32];
-  snprintf(index_suffix, sizeof(index_suffix), "_%zu", device_index);
-  bool ok = true;
-  for (size_t i = 0; i < OC_ARRAY_SIZE(g_bridge_device_stores); ++i) {
-    char tag[OC_STORAGE_SVR_TAG_MAX];
-    if (!bridge_storage_tag(g_bridge_device_stores[i], index_suffix, tag,
-                            sizeof(tag)) ||
-        (bridge_storage_has_data(tag) && !bridge_storage_erase_tag(tag))) {
-      ok = false;
-    }
-  }
-  return ok;
-}
-
-static bool
-bridge_storage_migrate_vod(const oc_virtual_device_t *vod,
-                           oc_vod_map_migrate_step_t step)
-{
-  char suffix[32];
-  snprintf(suffix, sizeof(suffix), "_v%u", (unsigned)vod->sid);
-  switch (step) {
-  case OC_VOD_MAP_MIGRATE_COPY:
-    OC_DBG("oc_bridge: moving stored data of VOD(%zu)", vod->index);
-    // the data at the index are erased only after the storage id is stored,
-    // a copy without the data at the index belongs to another VOD (made by an
-    // interrupted migration with other storage ids)
-    return bridge_storage_copy_all(vod->index, suffix, g_bridge_device_stores,
-                                   OC_ARRAY_SIZE(g_bridge_device_stores), true);
-  case OC_VOD_MAP_MIGRATE_COMMIT:
-    return bridge_storage_erase(vod->index, suffix, g_bridge_device_stores,
-                                OC_ARRAY_SIZE(g_bridge_device_stores),
-                                BRIDGE_STORAGE_ERASE_SOURCES);
-  case OC_VOD_MAP_MIGRATE_ROLLBACK:
-    bridge_storage_erase(vod->index, suffix, g_bridge_device_stores,
-                         OC_ARRAY_SIZE(g_bridge_device_stores),
-                         BRIDGE_STORAGE_ERASE_COPIES);
-    return true;
-  }
-  return false;
 }
 
 int
@@ -1180,10 +972,6 @@ oc_bridge_delete_virtual_device(size_t device_index)
   if (!bridge_vod_clear_storage(device_index)) {
     return -1;
   }
-  // the data stored with the index by a previous version are not erased yet
-  if (vod->erase_index_data && !bridge_storage_erase_index_data(device_index)) {
-    return -1;
-  }
   // the stored mapping is removed before the device, so a failure keeps the
   // VOD and the deletion can be retried
   if (!oc_vod_map_remove_mapping_entry(device_index)) {
@@ -1223,15 +1011,7 @@ oc_bridge_get_vod_mapping_info2(const oc_vods_t *vod)
     return NULL;
   }
   // the storage id identifies the entry also when the VOD is not added
-  oc_virtual_device_t *entry = oc_vod_map_get_mapping_entry_by_sid(vod->sid);
-  if (entry != NULL) {
-    return entry;
-  }
-  size_t device_index;
-  if (!oc_core_get_device_index(vod->di, &device_index)) {
-    return NULL;
-  }
-  return oc_vod_map_get_mapping_entry(device_index);
+  return oc_vod_map_get_mapping_entry_by_sid(vod->sid);
 }
 
 oc_vods_t *
