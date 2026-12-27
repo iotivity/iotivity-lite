@@ -108,7 +108,13 @@ oc_ri_alloc_client_cb(const char *uri, const oc_endpoint_t *endpoint,
                       oc_client_handler_t handler, oc_qos_t qos,
                       void *user_data)
 {
-  if (endpoint != NULL && client_cbs_is_device_blocked(endpoint->device)) {
+  if (endpoint != NULL && (client_cbs_is_device_blocked(endpoint->device)
+#ifdef OC_HAS_FEATURE_DEVICE_ADD
+                           // e.g. a callback continues after its device was
+                           // removed
+                           || oc_core_device_is_removed(endpoint->device)
+#endif /* OC_HAS_FEATURE_DEVICE_ADD */
+                             )) {
     OC_ERR("cannot add client callback: device(%zu) is being removed",
            endpoint->device);
     return NULL;

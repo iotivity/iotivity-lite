@@ -249,12 +249,11 @@ vod_map_dump_journaled(void)
            "migration");
     // the copy of an earlier list would be loaded at the next start instead
     // of the stored list
-    if (pending) {
-      vod_map_dump_to(OC_VOD_MAP_MIGRATION_STORE_NAME);
-    }
     // the copy is loaded at the next start: the list (e.g. restored by the
-    // caller) is stored again by oc_vod_map_store_pending
-    g_journal_pending = true;
+    // caller) is stored again by oc_vod_map_store_pending (the copy is kept
+    // only if it is complete)
+    g_journal_pending =
+      !pending || vod_map_dump_to(OC_VOD_MAP_MIGRATION_STORE_NAME);
     return false;
   }
   return true;

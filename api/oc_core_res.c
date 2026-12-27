@@ -785,6 +785,29 @@ core_device_resources_free(size_t device)
   }
 }
 
+/* The devices which are being removed (a handler invoked by a removal can
+ * remove another device). */
+typedef struct core_removal_t
+{
+  struct core_removal_t *next;
+  size_t device;
+} core_removal_t;
+
+static core_removal_t *g_core_removals = NULL;
+
+static bool
+core_device_is_being_removed(size_t device)
+{
+  for (const core_removal_t *r = g_core_removals; r != NULL; r = r->next) {
+    if (r->device == device) {
+      return true;
+    }
+  }
+  return false;
+}
+
+static bool core_remove_device_at_index(size_t index);
+
 bool
 oc_core_remove_device_at_index(size_t index)
 {
@@ -792,6 +815,24 @@ oc_core_remove_device_at_index(size_t index)
     OC_ERR("cannot remove device(%zu): no such device", index);
     return false;
   }
+  if (core_device_is_being_removed(index)) {
+    OC_ERR("cannot remove device(%zu): the device is being removed", index);
+    return false;
+  }
+  core_removal_t removal = { .next = g_core_removals, .device = index };
+  g_core_removals = &removal;
+  bool removed = core_remove_device_at_index(index);
+  core_removal_t **r = &g_core_removals;
+  while (*r != &removal) {
+    r = &(*r)->next;
+  }
+  *r = removal.next;
+  return removed;
+}
+
+static bool
+core_remove_device_at_index(size_t index)
+{
 
 #ifdef OC_CLIENT
   // the handlers invoked by the removal cannot send a request of the device

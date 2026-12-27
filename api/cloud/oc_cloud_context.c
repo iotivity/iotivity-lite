@@ -40,7 +40,14 @@
 #include <assert.h>
 
 OC_LIST(g_cloud_context_list);
-OC_MEMB(g_cloud_context_pool, oc_cloud_context_t, OC_MAX_NUM_DEVICES);
+#ifdef OC_HAS_FEATURE_DEVICE_ADD
+// the context of a removed device is deallocated asynchronously, a device added
+// at its index meanwhile needs another context
+#define OC_CLOUD_CONTEXT_POOL_SIZE (2 * (OC_MAX_NUM_DEVICES))
+#else /* !OC_HAS_FEATURE_DEVICE_ADD */
+#define OC_CLOUD_CONTEXT_POOL_SIZE (OC_MAX_NUM_DEVICES)
+#endif /* OC_HAS_FEATURE_DEVICE_ADD */
+OC_MEMB(g_cloud_context_pool, oc_cloud_context_t, OC_CLOUD_CONTEXT_POOL_SIZE);
 
 void
 cloud_retry_reset(oc_cloud_retry_t *retry)
@@ -162,6 +169,9 @@ cloud_context_free_removed_async(void *data)
 void
 cloud_context_remove(oc_cloud_context_t *ctx)
 {
+  if (oc_list_has_item(g_cloud_removed_context_list, ctx)) {
+    return;
+  }
   oc_cloud_registration_context_deinit(&ctx->registration_ctx);
   cloud_rd_deinit(ctx);
   // the stored cloud data of the removed device are kept (the pending storing

@@ -33,6 +33,7 @@
 #include "port/oc_storage_internal.h"
 #include "tests/gtest/Device.h"
 #ifdef OC_CLOUD
+#include "oc_client_state.h"
 #include "oc_cloud.h"
 #endif /* OC_CLOUD */
 #ifdef OC_COLLECTIONS
@@ -312,6 +313,40 @@ TEST_F(TestBridge, AddVirtualDevice_CloudContext)
   ASSERT_EQ(0, oc_bridge_delete_virtual_device(index));
   EXPECT_EQ(nullptr, oc_cloud_get_context(index));
   EXPECT_NE(nullptr, oc_cloud_get_context(kBridgeDeviceID));
+  oc::TestDevice::PoolEventsMsV1(10ms);
+}
+
+static bool g_nestedRemoveResult = true;
+static size_t g_nestedRemoveIndex = 0;
+
+static void
+removeDeviceResponseHandler(oc_client_response_t *)
+{
+  // the device of the callback is being removed
+  g_nestedRemoveResult = oc_core_remove_device_at_index(g_nestedRemoveIndex);
+}
+
+TEST_F(TestBridge, DeleteVirtualDevice_RemovedByHandler)
+{
+  size_t index = AddVOD(kVOD1);
+  ASSERT_NE(0, index);
+  oc_endpoint_t ep{};
+  ep.device = index;
+  ep.flags = IPV6;
+  oc_client_handler_t handler{};
+  handler.response = removeDeviceResponseHandler;
+  ASSERT_NE(nullptr, oc_ri_alloc_client_cb("/remove", &ep, OC_GET, nullptr,
+                                           handler, LOW_QOS, nullptr));
+  g_nestedRemoveIndex = index;
+  g_nestedRemoveResult = true;
+  ASSERT_EQ(0, oc_bridge_delete_virtual_device(index));
+  // the removal in progress is not started again
+  EXPECT_FALSE(g_nestedRemoveResult);
+  EXPECT_TRUE(oc_core_device_is_removed(index));
+  EXPECT_EQ(nullptr, oc_cloud_get_context(index));
+  // no request of the removed device
+  EXPECT_EQ(nullptr, oc_ri_alloc_client_cb("/removed", &ep, OC_GET, nullptr,
+                                           handler, LOW_QOS, nullptr));
   oc::TestDevice::PoolEventsMsV1(10ms);
 }
 

@@ -285,10 +285,11 @@ coap_free_transactions_by_device(size_t device, oc_status_t code)
     coap_transaction_t *next = t->next;
     if (t->message->endpoint.device == device) {
 #ifdef OC_CLIENT
-      int count = oc_list_length(transactions_list);
-      /* Remove the client callback tied to this transaction */
-      oc_ri_free_client_cbs_by_mid_v1(t->mid, code);
-      if ((count - oc_list_length(transactions_list)) > 0) {
+      /* Remove the client callback tied to this transaction; the handler can
+       * change the list, so it is searched again (the transaction is cleared
+       * when it has no callback) */
+      if (oc_ri_find_client_cb_by_mid(t->mid) != NULL) {
+        oc_ri_free_client_cbs_by_mid_v1(t->mid, code);
         t = (coap_transaction_t *)oc_list_head(transactions_list);
         continue;
       }
