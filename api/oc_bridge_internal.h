@@ -23,6 +23,7 @@
 
 #ifdef OC_HAS_FEATURE_BRIDGE
 
+#include "oc_bridge.h"
 #include "oc_uuid.h"
 
 #include <stdbool.h>
@@ -34,6 +35,13 @@ extern "C" {
 
 /** Name of the store with the vods list of the bridge */
 #define OC_BRIDGE_VODLIST_STORE_NAME "vodlist"
+
+/**
+ * @brief Check if an entry of the list of VODs is listed by oic.r.vodlist: an
+ * entry stored by a previous version (without a storage id) is listed after
+ * its owned VOD is added.
+ */
+bool oc_bridge_vods_is_listed(const oc_vods_t *vod);
 
 /**
  * @brief Free the runtime data of the bridge (the vods list). The stored data

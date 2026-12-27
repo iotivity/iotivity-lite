@@ -42,8 +42,8 @@ devices of other (non-OCF) ecosystems are exposed as Virtual OCF Devices.
   of a reused storage id (e.g. the ownership, credentials and ACLs of an
   earlier VOD) are erased when a new VOD gets it, so the VODs must be onboarded
   again. The stored list of VODs (`vodlist`, the `oic.r.vodlist` resource) is
-  not deleted with them: its entries are updated or removed when the VODs are
-  added, become owned or unowned or are deleted.
+  not deleted with them: an entry of an earlier VOD is removed when a new VOD
+  gets its storage id, until then it stays listed.
 - The data of a previous version are moved to storage ids: a previous version
   cannot read the moved data, so going back to it needs a backup of the
   storage made before the upgrade.

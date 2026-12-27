@@ -365,6 +365,15 @@ vods_remove_unowned_vod(const oc_virtual_device_t *vod_map)
 }
 #endif /* OC_SECURITY */
 
+bool
+oc_bridge_vods_is_listed(const oc_vods_t *vod)
+{
+  // an entry stored by a previous version (without a storage id) is listed
+  // when its owned VOD is added; the entry of a VOD that became unowned (its
+  // device id changed) cannot be matched, it is not listed
+  return vod->sid != 0;
+}
+
 static void
 vodlist_get(oc_request_t *request, oc_interface_mask_t iface_mask,
             void *user_data)
@@ -379,10 +388,7 @@ vodlist_get(oc_request_t *request, oc_interface_mask_t iface_mask,
     oc_rep_open_array(root, vods);
     for (const oc_vods_t *vod = (oc_vods_t *)oc_list_head(g_vods); vod != NULL;
          vod = vod->next) {
-      if (vod->sid == 0) {
-        // an entry stored by a previous version is listed when its owned VOD
-        // is added (the entry of a VOD that became unowned is not removed,
-        // its device id is not known)
+      if (!oc_bridge_vods_is_listed(vod)) {
         continue;
       }
       oc_rep_object_array_begin_item(vods);
@@ -745,14 +751,10 @@ oc_bridge_add_virtual_device(const uint8_t *virtual_device_id,
 #ifdef OC_SECURITY
   if (!oc_is_owned_device(index)) {
     vods_remove_unowned_vod(vod);
-  } else {
-    // the entry of an owned VOD gets its storage id (e.g. an entry stored by
-    // a previous version)
-    const oc_uuid_t *di = oc_core_get_device_id(index);
-    if (di != NULL) {
-      vods_set_owned_vod(index, di);
-    }
   }
+  // the entry of an owned VOD (also an entry stored by a previous version
+  // without a storage id) is updated by the ownership callback invoked when
+  // the stored data of the VOD are loaded
 #else  /* !OC_SECURITY */
   vods_set_owned_vod(index, &device->di);
 #endif /* OC_SECURITY */

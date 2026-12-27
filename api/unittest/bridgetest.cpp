@@ -584,17 +584,20 @@ encodeLegacyVODMap(size_t, const void *)
 static int
 encodeLegacyVODList(size_t, const void *data)
 {
-  // the format of a previous version: no storage ids
-  const auto *di = static_cast<const oc_uuid_t *>(data);
-  std::array<char, OC_UUID_LEN> di_str{};
-  oc_uuid_to_str(di, di_str.data(), di_str.size());
+  // the format of a previous version: no storage ids; the entry of the VOD
+  // and the entry of a VOD that became unowned (its device id changed)
+  const auto *dis = static_cast<const std::array<oc_uuid_t, 2> *>(data);
   oc_rep_start_root_object();
   oc_rep_open_array(root, vods);
-  oc_rep_object_array_begin_item(vods);
-  oc_rep_set_text_string(vods, n, kVOD1.name.c_str());
-  oc_rep_set_text_string(vods, di, di_str.data());
-  oc_rep_set_text_string(vods, econame, kVOD1.econame.c_str());
-  oc_rep_object_array_end_item(vods);
+  for (const auto &di : *dis) {
+    std::array<char, OC_UUID_LEN> di_str{};
+    oc_uuid_to_str(&di, di_str.data(), di_str.size());
+    oc_rep_object_array_begin_item(vods);
+    oc_rep_set_text_string(vods, n, kVOD1.name.c_str());
+    oc_rep_set_text_string(vods, di, di_str.data());
+    oc_rep_set_text_string(vods, econame, kVOD1.econame.c_str());
+    oc_rep_object_array_end_item(vods);
+  }
   oc_rep_close_array(root, vods);
   oc_rep_end_root_object();
   return oc_rep_get_cbor_errno();
@@ -644,8 +647,14 @@ TEST_F(TestBridge, Restart_LegacyStorage)
   renameStored("_b", bridge);
   ASSERT_LT(0, oc_storage_data_save(OC_VOD_MAP_STORE_NAME, kBridgeDeviceID,
                                     encodeLegacyVODMap, nullptr));
-  ASSERT_LT(0, oc_storage_data_save(OC_BRIDGE_VODLIST_STORE_NAME,
-                                    kBridgeDeviceID, encodeLegacyVODList, &di));
+  std::array<oc_uuid_t, 2> dis{ di, {} };
+  // the stack is stopped, so the device id is not generated
+  const std::string unowned_di = "12345678-1234-1234-1234-123456789012";
+  ASSERT_LT(
+    0, oc_str_to_uuid_v1(unowned_di.c_str(), unowned_di.length(), &dis[1]));
+  ASSERT_LT(0,
+            oc_storage_data_save(OC_BRIDGE_VODLIST_STORE_NAME, kBridgeDeviceID,
+                                 encodeLegacyVODList, &dis));
 
   StartBridge();
 
@@ -653,13 +662,23 @@ TEST_F(TestBridge, Restart_LegacyStorage)
   EXPECT_TRUE(oc_is_owned_device(kBridgeDeviceID));
   EXPECT_TRUE(
     oc_uuid_is_equal(bridge_di, oc_core_get_device_info(kBridgeDeviceID)->di));
-  EXPECT_EQ(1, CountVods());
-  // the entry stored by the previous version has no storage id until its owned
-  // VOD is added
-  EXPECT_EQ(0, oc_bridge_get_vod_list()->sid);
+  // the entries stored by the previous version have no storage id, they are
+  // not listed until their owned VOD is added
+  ASSERT_EQ(2, CountVods());
+  for (const oc_vods_t *vod = oc_bridge_get_vod_list(); vod != nullptr;
+       vod = vod->next) {
+    EXPECT_EQ(0, vod->sid);
+    EXPECT_FALSE(oc_bridge_vods_is_listed(vod));
+  }
   EXPECT_EQ(index, AddVOD(kVOD1));
-  EXPECT_EQ(oc_bridge_get_vod_mapping_info(index)->sid,
-            oc_bridge_get_vod_list()->sid);
+  const oc_vods_t *vod = oc_bridge_get_vod(di);
+  ASSERT_NE(nullptr, vod);
+  EXPECT_EQ(oc_bridge_get_vod_mapping_info(index)->sid, vod->sid);
+  EXPECT_TRUE(oc_bridge_vods_is_listed(vod));
+  // the entry of the VOD that became unowned is not listed
+  vod = oc_bridge_get_vod(dis[1]);
+  ASSERT_NE(nullptr, vod);
+  EXPECT_FALSE(oc_bridge_vods_is_listed(vod));
   EXPECT_TRUE(oc_is_owned_device(index));
   EXPECT_TRUE(oc_uuid_is_equal(di, oc_core_get_device_info(index)->di));
   EXPECT_NE(0, oc_bridge_get_vod_mapping_info(index)->sid);
