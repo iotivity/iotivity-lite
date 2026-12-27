@@ -446,6 +446,20 @@ writeStored(const char *name, const std::vector<uint8_t> &data)
             oc_storage_write(tag.data(), data.data(), data.size()));
 }
 
+static std::vector<uint8_t>
+readStored(const char *name)
+{
+  std::array<char, OC_STORAGE_SVR_TAG_MAX> tag{};
+  if (oc_storage_gen_svr_tag(name, kBridgeDeviceID, tag.data(), tag.size()) <
+      0) {
+    return {};
+  }
+  std::vector<uint8_t> data(64);
+  long ret = oc_storage_read(tag.data(), data.data(), data.size());
+  data.resize(ret > 0 ? static_cast<size_t>(ret) : 0);
+  return data;
+}
+
 static bool
 hasStored(const char *name)
 {
@@ -662,8 +676,8 @@ TEST_F(TestVodMap, MigrateLegacyEntries_UnreadableList)
       return true;
     }));
   EXPECT_TRUE(g_migrate_steps.empty());
-  // the stored list is kept
-  EXPECT_TRUE(hasStored(OC_VOD_MAP_STORE_NAME));
+  // the stored list is kept unchanged
+  EXPECT_EQ(std::vector<uint8_t>{ 0xbf }, readStored(OC_VOD_MAP_STORE_NAME));
   EXPECT_FALSE(hasStored(OC_VOD_MAP_MIGRATION_STORE_NAME));
 }
 
@@ -700,6 +714,8 @@ TEST_F(TestVodMap, MigrateLegacyEntries_UndecodedListBeforeMigrationKept)
   ASSERT_LT(0, oc_storage_gen_svr_tag(OC_VOD_MAP_MIGRATION_STORE_NAME,
                                       kBridgeDeviceID, tag.data(), tag.size()));
   EXPECT_EQ(1, oc_storage_size(tag.data()));
+  EXPECT_EQ(std::vector<uint8_t>{ 0xbf },
+            readStored(OC_VOD_MAP_MIGRATION_STORE_NAME));
 }
 
 TEST_F(TestVodMap, MigrateLegacyEntries_UndecodedListBeforeMigrationErased)

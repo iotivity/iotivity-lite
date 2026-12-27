@@ -379,6 +379,12 @@ vodlist_get(oc_request_t *request, oc_interface_mask_t iface_mask,
     oc_rep_open_array(root, vods);
     for (const oc_vods_t *vod = (oc_vods_t *)oc_list_head(g_vods); vod != NULL;
          vod = vod->next) {
+      if (vod->sid == 0) {
+        // an entry stored by a previous version is listed when its owned VOD
+        // is added (the entry of a VOD that became unowned is not removed,
+        // its device id is not known)
+        continue;
+      }
       oc_rep_object_array_begin_item(vods);
       oc_rep_set_text_string_v1(vods, n, oc_string(vod->name),
                                 oc_string_len(vod->name));
@@ -739,6 +745,13 @@ oc_bridge_add_virtual_device(const uint8_t *virtual_device_id,
 #ifdef OC_SECURITY
   if (!oc_is_owned_device(index)) {
     vods_remove_unowned_vod(vod);
+  } else {
+    // the entry of an owned VOD gets its storage id (e.g. an entry stored by
+    // a previous version)
+    const oc_uuid_t *di = oc_core_get_device_id(index);
+    if (di != NULL) {
+      vods_set_owned_vod(index, di);
+    }
   }
 #else  /* !OC_SECURITY */
   vods_set_owned_vod(index, &device->di);

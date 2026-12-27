@@ -49,7 +49,9 @@ typedef struct oc_vods_s
   oc_string_t name;
   oc_uuid_t di;
   oc_string_t econame;
-  uint32_t sid; ///< storage id of the VOD (0 if it is not known), the entry of
+  uint32_t sid; ///< storage id of the VOD (0 if it is not known: an entry
+                ///< stored by a previous version, it is not listed by
+                ///< oic.r.vodlist until its owned VOD is added), the entry of
                 ///< a VOD that becomes unowned while the bridge is stopped is
                 ///< removed when the VOD is added again
 } oc_vods_t;

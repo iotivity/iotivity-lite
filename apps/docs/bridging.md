@@ -14,9 +14,9 @@ devices of other (non-OCF) ecosystems are exposed as Virtual OCF Devices.
   data of a VOD are keyed by its storage id (stored data suffix `_v<id>`) and
   the stored data of the Bridge Device by the suffix `_b`, so they are not
   mixed with the stored data of other devices when the device indexes change.
-  Storage ids are never reused. The platform data (e.g. the plgd time and the
-  ETags of the platform resources) are always keyed by the device index 0,
-  whichever device has the index.
+  Storage ids are not reused while the VOD mapping list is kept. The platform
+  data (e.g. the plgd time and the ETags of the platform resources) are always
+  keyed by the device index 0, whichever device has the index.
 - When a VOD is deleted, its index is not assigned to a new VOD until the stack
   is restarted, so work of the application for the deleted VOD (e.g. a software
   update notification) cannot reach another device. A bridge that deletes and
@@ -32,9 +32,24 @@ devices of other (non-OCF) ecosystems are exposed as Virtual OCF Devices.
 - If the stored VOD mapping list exists but it cannot be read or parsed, or
   it is missing and the list kept for an unfinished move cannot be read,
   adding the bridge fails (the stored identities of the VODs would be lost).
-  The stored lists (`vod_map` and `vod_map_mig` of the Bridge Device) must be
-  repaired or deleted to start the bridge again; deleting them gives new
-  device indexes and storage ids to the VODs.
+  An empty stored list is handled as a missing list, and a readable list kept
+  for an unfinished move is used instead of an unreadable stored list (the
+  move is finished). So a failing start does not detect every lost list (e.g.
+  an interrupted storing can leave an empty list).
+- To start the bridge again, the stored lists (`vod_map` and `vod_map_mig` of
+  the Bridge Device) must be repaired or deleted. If they are deleted, the VODs
+  get new device indexes and the storage ids start again at 1: the stored data
+  of a reused storage id (e.g. the ownership, credentials and ACLs of an
+  earlier VOD) are erased when a new VOD gets it, so the VODs must be onboarded
+  again. The stored list of VODs (`vodlist`, the `oic.r.vodlist` resource) is
+  not deleted with them: its entries are updated or removed when the VODs are
+  added, become owned or unowned or are deleted.
+- The data of a previous version are moved to storage ids: a previous version
+  cannot read the moved data, so going back to it needs a backup of the
+  storage made before the upgrade.
+- An entry of the list of VODs stored by a previous version (without a storage
+  id) is listed by `oic.r.vodlist` when its owned VOD is added; the entry of a
+  VOD that became unowned (its device id changed) is not listed.
 
 ## Bridge Device
 
