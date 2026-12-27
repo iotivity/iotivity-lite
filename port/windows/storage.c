@@ -109,7 +109,8 @@ storage_open(const char *store, FILE **fp)
 
   FILE *file = fopen(g_store_path, "rb");
   if (file == NULL) {
-    return -EINVAL;
+    // -ENOENT for a missing store, as on the other ports
+    return errno != 0 ? -errno : -EINVAL;
   }
   *fp = file;
   return 0;

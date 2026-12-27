@@ -666,6 +666,20 @@ TEST_F(TestVodMap, MigrateLegacyEntries_UnreadableList)
   EXPECT_FALSE(hasStored(OC_VOD_MAP_MIGRATION_STORE_NAME));
 }
 
+TEST_F(TestVodMap, MigrateLegacyEntries_EmptyList)
+{
+  oc_vod_map_free();
+  // an empty store (e.g. erased) is an empty list
+  writeStored(OC_VOD_MAP_STORE_NAME, {});
+  writeStored(OC_VOD_MAP_MIGRATION_STORE_NAME, {});
+  oc_vod_map_init(kBridgeDeviceID);
+  EXPECT_TRUE(oc_vod_map_migrate_legacy_entries(
+    [](const oc_virtual_device_t *, oc_vod_map_migrate_step_t) {
+      return true;
+    }));
+  EXPECT_EQ(nullptr, oc_vod_map_get_mapping_entry(1));
+}
+
 TEST_F(TestVodMap, MigrateLegacyEntries_UndecodedListBeforeMigrationErased)
 {
   oc_vod_map_free();
