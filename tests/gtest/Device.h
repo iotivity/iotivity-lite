@@ -35,6 +35,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -162,6 +163,12 @@ public:
   }
 
   static void SetServerDevices(std::vector<DeviceToAdd> devices);
+  // add the devices by a custom function (invoked after the platform is
+  // initialized) instead of the server devices
+  static void SetAddDevices(std::function<int()> addDevices)
+  {
+    add_devices = std::move(addDevices);
+  }
   static void ResetServerDevices();
   static bool StartServer();
   static void StopServer();
@@ -241,6 +248,7 @@ private:
   static size_t index;
   static bool is_started;
   static std::vector<DeviceToAdd> server_devices;
+  static std::function<int()> add_devices;
 #ifdef OC_SERVER
   static std::unordered_map<size_t, std::vector<oc_resource_t *>>
     dynamic_resources;

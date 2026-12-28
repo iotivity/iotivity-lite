@@ -606,11 +606,13 @@ TEST_F(TestCoreResourceAddDevice, AddDevice_F)
 {
   size_t device_count = oc_core_get_num_devices();
   ASSERT_LT(0, device_count);
-  // only appending is supported
-  EXPECT_EQ(nullptr, oc_core_add_new_device_at_index(MakeDeviceConfig(),
-                                                     device_count + 1));
+  // the index is used by a device
   EXPECT_EQ(nullptr, oc_core_add_new_device_at_index(MakeDeviceConfig(),
                                                      device_count - 1));
+#ifndef OC_DYNAMIC_ALLOCATION
+  EXPECT_EQ(nullptr, oc_core_add_new_device_at_index(MakeDeviceConfig(),
+                                                     OC_MAX_NUM_DEVICES));
+#endif /* !OC_DYNAMIC_ALLOCATION */
   // all required fields of the configuration must be set
   oc_add_new_device_t cfg = MakeDeviceConfig();
   cfg.name = nullptr;
@@ -798,6 +800,143 @@ TEST_F(TestCoreResourceAddDevice, AddDevice)
   oc::TestDevice::PoolEventsMsV1(timeout, true);
   EXPECT_EQ(kDeviceName, name);
 #endif /* !_WIN32 */
+}
+
+TEST_F(TestCoreResourceAddDevice, RemoveDevice_F)
+{
+  size_t device_count = oc_core_get_num_devices();
+  EXPECT_FALSE(oc_core_remove_device_at_index(device_count));
+
+  size_t device = device_count;
+  ASSERT_NE(nullptr,
+            oc_core_add_new_device_at_index(MakeDeviceConfig(), device));
+  ASSERT_TRUE(oc_core_remove_device_at_index(device));
+  // already removed
+  EXPECT_FALSE(oc_core_remove_device_at_index(device));
+}
+
+static void
+dummyHandler(oc_request_t *request, oc_interface_mask_t, void *)
+{
+  oc_send_response(request, OC_STATUS_OK);
+}
+
+TEST_F(TestCoreResourceAddDevice, RemoveDevice)
+{
+  size_t device = oc_core_get_num_devices();
+  oc_add_new_device_t cfg = MakeDeviceConfig();
+  const oc_device_info_t *info = oc_core_add_new_device_at_index(cfg, device);
+  ASSERT_NE(nullptr, info);
+  oc_uuid_t di = info->di;
+  EXPECT_FALSE(oc_core_device_is_removed(device));
+
+  // application resource and collection of the device
+  oc_resource_t *res = oc_new_resource("res", "/res", 1, device);
+  ASSERT_NE(nullptr, res);
+  oc_resource_bind_resource_type(res, "oic.r.test");
+  oc_resource_set_request_handler(res, OC_GET, dummyHandler, nullptr);
+  ASSERT_TRUE(oc_add_resource(res));
+  // resource of another device is kept
+  oc_resource_t *res1 = oc_new_resource("res", "/res", 1, kDevice1ID);
+  ASSERT_NE(nullptr, res1);
+  oc_resource_bind_resource_type(res1, "oic.r.test");
+  oc_resource_set_request_handler(res1, OC_GET, dummyHandler, nullptr);
+  ASSERT_TRUE(oc_add_resource(res1));
+#ifdef OC_COLLECTIONS
+  oc_resource_t *col = oc_new_collection("col", "/col", 1, device);
+  ASSERT_NE(nullptr, col);
+  oc_resource_bind_resource_type(col, "oic.wk.col");
+  ASSERT_TRUE(oc_add_collection_v1(col));
+  oc_link_t *link = oc_new_link(res);
+  ASSERT_NE(nullptr, link);
+  oc_collection_add_link(col, link);
+#endif /* OC_COLLECTIONS */
+#ifdef OC_SOFTWARE_UPDATE
+  oc_swupdate_action_schedule(device, oc_clock_time() + 3600 * OC_CLOCK_SECOND);
+  ASSERT_TRUE(oc_swupdate_action_is_scheduled(device));
+#endif /* OC_SOFTWARE_UPDATE */
+
+  ASSERT_TRUE(oc_core_remove_device_at_index(device));
+  // the slot is kept
+  EXPECT_EQ(device + 1, oc_core_get_num_devices());
+  EXPECT_TRUE(oc_core_device_is_removed(device));
+  EXPECT_FALSE(oc_core_get_device_index(di, nullptr));
+  EXPECT_EQ(nullptr, oc_ri_get_app_resource_by_uri("/res", 4, device));
+  EXPECT_EQ(res1, oc_ri_get_app_resource_by_uri("/res", 4, kDevice1ID));
+#ifdef OC_COLLECTIONS
+  EXPECT_EQ(nullptr, oc_get_collection_by_uri("/col", 4, device));
+#endif /* OC_COLLECTIONS */
+#ifdef OC_SOFTWARE_UPDATE
+  EXPECT_FALSE(oc_swupdate_action_is_scheduled(device));
+#endif /* OC_SOFTWARE_UPDATE */
+  // the core resources of the removed device are not initialized
+  EXPECT_EQ(nullptr, oc_core_get_resource_by_index(OCF_D, device));
+#ifdef OC_SECURITY
+  EXPECT_EQ(0, oc_list_length(oc_sec_get_acl(device)->subjects));
+  EXPECT_EQ(0, oc_list_length(oc_sec_get_creds(device)->creds));
+#endif /* OC_SECURITY */
+  EXPECT_TRUE(oc_delete_resource(res1));
+}
+
+TEST_F(TestCoreResourceAddDevice, ReuseRemovedDevice)
+{
+  size_t device = oc_core_get_num_devices();
+  oc_add_new_device_t cfg = MakeDeviceConfig();
+  ASSERT_NE(nullptr, oc_core_add_new_device_at_index(cfg, device));
+  ASSERT_NE(nullptr, oc_core_add_new_device_at_index(cfg, device + 1));
+  ASSERT_TRUE(oc_core_remove_device_at_index(device));
+
+  // the removed slot in the middle is reused, the next device is not changed
+  oc_device_info_t *last = oc_core_get_device_info(device + 1);
+  oc_uuid_t last_di = last->di;
+  std::string name = "Reused";
+  cfg.name = name.c_str();
+  const oc_device_info_t *info = oc_core_add_new_device_at_index(cfg, device);
+  ASSERT_NE(nullptr, info);
+  EXPECT_EQ(device + 2, oc_core_get_num_devices());
+  EXPECT_FALSE(oc_core_device_is_removed(device));
+  EXPECT_STREQ(name.c_str(), oc_string(info->name));
+  size_t index = SIZE_MAX;
+  ASSERT_TRUE(oc_core_get_device_index(info->di, &index));
+  EXPECT_EQ(device, index);
+  EXPECT_EQ(last, oc_core_get_device_info(device + 1));
+  EXPECT_TRUE(oc_uuid_is_equal(last_di, last->di));
+  EXPECT_NE(nullptr, oc_core_get_resource_by_index(OCF_D, device));
+#ifdef OC_SECURITY
+  EXPECT_EQ(OC_DOS_RFOTM, oc_sec_get_pstat(device)->s);
+  const oc_sec_acl_t *acl = oc_sec_get_acl(device);
+  EXPECT_EQ(&acl->subjects_list, acl->subjects);
+#endif /* OC_SECURITY */
+
+  // the last slot is reused
+  ASSERT_TRUE(oc_core_remove_device_at_index(device + 1));
+  ASSERT_NE(nullptr, oc_core_add_new_device_at_index(cfg, device + 1));
+  EXPECT_EQ(device + 2, oc_core_get_num_devices());
+  EXPECT_FALSE(oc_core_device_is_removed(device + 1));
+}
+
+TEST_F(TestCoreResourceAddDevice, AddDeviceAfterPlaceholders)
+{
+  size_t device_count = oc_core_get_num_devices();
+  size_t device = device_count + 3;
+  oc_add_new_device_t cfg = MakeDeviceConfig();
+  const oc_device_info_t *info = oc_core_add_new_device_at_index(cfg, device);
+  ASSERT_NE(nullptr, info);
+  EXPECT_EQ(device + 1, oc_core_get_num_devices());
+  for (size_t i = device_count; i < device; ++i) {
+    EXPECT_TRUE(oc_core_device_is_removed(i));
+    // a placeholder cannot be removed
+    EXPECT_FALSE(oc_core_remove_device_at_index(i));
+  }
+  EXPECT_FALSE(oc_core_device_is_removed(device));
+  size_t index = SIZE_MAX;
+  ASSERT_TRUE(oc_core_get_device_index(info->di, &index));
+  EXPECT_EQ(device, index);
+
+  // a placeholder can be used by a new device
+  ASSERT_NE(nullptr, oc_core_add_new_device_at_index(cfg, device_count + 1));
+  EXPECT_FALSE(oc_core_device_is_removed(device_count + 1));
+  EXPECT_EQ(device + 1, oc_core_get_num_devices());
 }
 
 #endif /* OC_DYNAMIC_ALLOCATION */

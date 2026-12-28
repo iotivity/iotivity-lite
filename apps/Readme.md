@@ -154,6 +154,10 @@ naming convention:
   It plays the role of PUSH configurator at the same time.
   - for more detail see [OCF Push Notification](./docs/push.md)
 
+- ### dummy_bridge_linux.c:
+  Bridge sample that exposes virtual OCF devices (VODs) of a dummy ecosystem.
+  - for more detail see [Bridging](./docs/bridging.md)
+
 - ### Other files:
   The JSON files are the introspection files in JSON.
   The CBOR files are the introspection files in CBOR.

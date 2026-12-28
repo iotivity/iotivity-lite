@@ -22,9 +22,18 @@
 #include "api/cloud/oc_cloud_store_internal.h"
 #include "oc_cloud.h"
 #include "util/oc_compiler.h"
+#include "util/oc_features.h"
 
 #include <stddef.h>
 #include <stdint.h>
+
+#ifdef OC_HAS_FEATURE_DEVICE_ADD
+// the context of a removed device is deallocated asynchronously, a device added
+// at its index meanwhile needs another context
+#define OC_CLOUD_CONTEXT_POOL_SIZE (2 * (OC_MAX_NUM_DEVICES))
+#else /* !OC_HAS_FEATURE_DEVICE_ADD */
+#define OC_CLOUD_CONTEXT_POOL_SIZE (OC_MAX_NUM_DEVICES)
+#endif /* OC_HAS_FEATURE_DEVICE_ADD */
 
 #ifdef __cplusplus
 extern "C" {
@@ -119,6 +128,19 @@ oc_cloud_context_t *cloud_context_init(size_t device);
  * @param ctx context to deinitialize
  */
 void cloud_context_deinit(oc_cloud_context_t *ctx);
+
+/**
+ * @brief Deinitialize the cloud context of a removed device: the context is no
+ * longer returned by oc_cloud_get_context and it is deallocated
+ * asynchronously (a callback which removed the device can use the context
+ * after it returns). The stored cloud data of the device are not changed.
+ *
+ * @param ctx context to remove (cannot be NULL)
+ */
+void cloud_context_remove(oc_cloud_context_t *ctx) OC_NONNULL();
+
+/** @brief Deallocate the removed contexts which are not deallocated yet. */
+void cloud_context_free_removed(void);
 
 /// @brief Count number of allocated contexts
 size_t cloud_context_size(void);

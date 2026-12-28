@@ -128,6 +128,32 @@ long oc_storage_data_save(const char *name, size_t device,
 /** @brief Truncate store with given name. */
 bool oc_storage_data_clear(const char *name, size_t device) OC_NONNULL();
 
+/**
+ * @brief Load platform data from storage.
+ *
+ * The platform data are stored with the device index 0, independently of the
+ * role of the device 0 (e.g. the bridge device). The decode callback is invoked
+ * with the device index 0.
+ *
+ * @see oc_storage_data_load
+ */
+long oc_storage_platform_data_load(const char *name,
+                                   oc_decode_from_storage_fn_t decode,
+                                   void *decode_data) OC_NONNULL(1, 2);
+
+/**
+ * @brief Save platform data to storage.
+ *
+ * @see oc_storage_platform_data_load
+ * @see oc_storage_data_save
+ */
+long oc_storage_platform_data_save(const char *name,
+                                   oc_encode_to_storage_fn_t encode,
+                                   const void *encode_data) OC_NONNULL(1, 2);
+
+/** @brief Truncate store of platform data with given name. */
+bool oc_storage_platform_data_clear(const char *name) OC_NONNULL();
+
 #ifdef __cplusplus
 }
 #endif

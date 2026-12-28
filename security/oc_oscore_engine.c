@@ -49,6 +49,12 @@ dump_cred(void *data)
   return OC_EVENT_DONE;
 }
 
+void
+oc_oscore_cancel_dump_cred(size_t device)
+{
+  oc_remove_delayed_callback((void *)device, dump_cred);
+}
+
 static bool
 oscore_parse_and_process_inner_message(const oc_message_t *message,
                                        const coap_packet_t *oscore_pkt,

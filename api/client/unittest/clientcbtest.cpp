@@ -94,9 +94,11 @@ public:
   static bool responseHandlerInvoked;
   static bool discoveryHandlerInvoked;
   static bool discoveryAllHandlerInvoked;
+  static uint16_t resentMid;
 };
 
 bool TestClientCB::responseHandlerInvoked = false;
+uint16_t TestClientCB::resentMid = 0;
 bool TestClientCB::discoveryHandlerInvoked = false;
 bool TestClientCB::discoveryAllHandlerInvoked = false;
 
@@ -288,6 +290,145 @@ TEST_F(TestClientCB, RemoveByEndpoint)
   EXPECT_EQ(nullptr, oc_ri_find_client_cb_by_mid(mid1));
   EXPECT_EQ(nullptr, oc_ri_find_client_cb_by_mid(mid2));
   EXPECT_NE(nullptr, oc_ri_find_client_cb_by_mid(mid3));
+}
+
+static void
+resendResponseHandler(oc_client_response_t *response) // NOSONAR
+{
+  // the request is sent again by the handler
+  oc_client_handler_t handler = {
+    /*response=*/resendResponseHandler,
+    /*discovery=*/nullptr,
+    /*discovery_all=*/nullptr,
+  };
+  const oc_client_cb_t *cb = oc_ri_alloc_client_cb(
+    "/resend", response->endpoint, OC_GET, nullptr, handler, LOW_QOS, nullptr);
+  // NULL if the device is blocked
+  if (cb != nullptr) {
+    TestClientCB::resentMid = cb->mid;
+  }
+}
+
+TEST_F(TestClientCB, FreeByDevice)
+{
+  oc_endpoint_t ep1 = oc::endpoint::FromString("coap://[ff02::151]"); // NOSONAR
+  ep1.device = 1;
+  oc_endpoint_t ep2 = oc::endpoint::FromString("coap://[ff02::152]"); // NOSONAR
+  ep2.device = 1;
+  oc_endpoint_t ep3 = oc::endpoint::FromString("coap://[ff02::151]"); // NOSONAR
+  ep3.device = 0;
+  oc_client_cb_t *cb1 = allocDummyClientCB("/mid-1", &ep1);
+  ASSERT_NE(nullptr, cb1);
+  uint16_t mid1 = cb1->mid;
+  oc_client_cb_t *cb2 = allocDummyClientCB("/mid-2", &ep2);
+  ASSERT_NE(nullptr, cb2);
+  uint16_t mid2 = cb2->mid;
+  oc_client_cb_t *cb3 = allocDummyClientCB("/mid-3", &ep3);
+  ASSERT_NE(nullptr, cb3);
+  uint16_t mid3 = cb3->mid;
+
+  // the requests of the device are finished regardless of the endpoint
+  oc_client_cbs_free_by_device(1, OC_CONNECTION_CLOSED);
+  EXPECT_TRUE(TestClientCB::responseHandlerInvoked);
+  EXPECT_EQ(nullptr, oc_ri_find_client_cb_by_mid(mid1));
+  EXPECT_EQ(nullptr, oc_ri_find_client_cb_by_mid(mid2));
+  EXPECT_NE(nullptr, oc_ri_find_client_cb_by_mid(mid3));
+}
+
+TEST_F(TestClientCB, FreeByDevice_ResentRequest)
+{
+  oc_endpoint_t ep = oc::endpoint::FromString("coap://[ff02::151]"); // NOSONAR
+  ep.device = 1;
+  oc_client_handler_t handler = {
+    /*response=*/resendResponseHandler,
+    /*discovery=*/nullptr,
+    /*discovery_all=*/nullptr,
+  };
+  oc_client_cb_t *cb = oc_ri_alloc_client_cb("/resend", &ep, OC_GET, nullptr,
+                                             handler, LOW_QOS, nullptr);
+  ASSERT_NE(nullptr, cb);
+  uint16_t mid = cb->mid;
+
+  // the request sent again by the handler is not notified (the function
+  // returns)
+  oc_client_cbs_free_by_device(1, OC_CONNECTION_CLOSED);
+  EXPECT_EQ(nullptr, oc_ri_find_client_cb_by_mid(mid));
+  EXPECT_NE(nullptr, oc_ri_find_client_cb_by_mid(TestClientCB::resentMid));
+}
+
+TEST_F(TestClientCB, BlockedDevice)
+{
+  oc_endpoint_t ep1 = oc::endpoint::FromString("coap://[::1]:5683");
+  ep1.device = 1;
+  oc_endpoint_t ep2 = oc::endpoint::FromString("coap://[::1]:5683");
+  ep2.device = 2;
+  oc_endpoint_t ep0 = oc::endpoint::FromString("coap://[::1]:5683");
+  ep0.device = 0;
+  oc_client_cbs_block_t block1;
+  oc_client_cbs_block_device(&block1, 1);
+  // no request of the blocked device
+  EXPECT_EQ(nullptr, allocDummyClientCB("/blocked", &ep1));
+  EXPECT_NE(nullptr, allocDummyClientCB("/allowed", &ep0));
+
+  // a nested block keeps the outer device blocked
+  oc_client_cbs_block_t block2;
+  oc_client_cbs_block_device(&block2, 2);
+  EXPECT_EQ(nullptr, allocDummyClientCB("/blocked", &ep1));
+  EXPECT_EQ(nullptr, allocDummyClientCB("/blocked", &ep2));
+  oc_client_cbs_unblock_device(&block2);
+  EXPECT_EQ(nullptr, allocDummyClientCB("/blocked", &ep1));
+  EXPECT_NE(nullptr, allocDummyClientCB("/unblocked", &ep2));
+
+  oc_client_cbs_unblock_device(&block1);
+  EXPECT_NE(nullptr, allocDummyClientCB("/unblocked", &ep1));
+}
+
+TEST_F(TestClientCB, FreeByDevice_BlockedDevice)
+{
+  oc_endpoint_t ep = oc::endpoint::FromString("coap://[::1]:5683");
+  ep.device = 1;
+  oc_client_handler_t handler = {
+    /*response=*/resendResponseHandler,
+    /*discovery=*/nullptr,
+    /*discovery_all=*/nullptr,
+  };
+  oc_client_cb_t *cb = oc_ri_alloc_client_cb("/resend", &ep, OC_GET, nullptr,
+                                             handler, LOW_QOS, nullptr);
+  ASSERT_NE(nullptr, cb);
+  uint16_t mid = cb->mid;
+  oc_client_cbs_block_t block;
+  oc_client_cbs_block_device(&block, 1);
+  TestClientCB::resentMid = 0;
+  // the handler cannot send the request again
+  oc_client_cbs_free_by_device(1, OC_CONNECTION_CLOSED);
+  oc_client_cbs_unblock_device(&block);
+  EXPECT_EQ(nullptr, oc_ri_find_client_cb_by_mid(mid));
+  EXPECT_EQ(0, TestClientCB::resentMid);
+}
+
+TEST_F(TestClientCB, FreeByMidAndDevice)
+{
+  oc_endpoint_t ep1 = oc::endpoint::FromString("coap://[::1]:5683");
+  ep1.device = 1;
+  oc_endpoint_t ep2 = oc::endpoint::FromString("coap://[::1]:5683");
+  ep2.device = 2;
+  oc_client_cb_t *cb1 = allocDummyClientCB("/mid-1", &ep1);
+  ASSERT_NE(nullptr, cb1);
+  oc_client_cb_t *cb2 = allocDummyClientCB("/mid-2", &ep2);
+  ASSERT_NE(nullptr, cb2);
+  // the same message id (e.g. after the message id counter wrapped)
+  cb2->mid = cb1->mid;
+  uint16_t mid = cb1->mid;
+  const uint8_t *token2 = cb2->token;
+  std::array<uint8_t, sizeof(cb2->token)> t2{};
+  std::copy(token2, token2 + sizeof(cb2->token), t2.begin());
+
+  EXPECT_TRUE(
+    oc_client_cbs_free_by_mid_and_device(mid, 1, OC_CONNECTION_CLOSED));
+  // only the callback of the device is freed
+  EXPECT_NE(nullptr, oc_ri_find_client_cb_by_token(t2.data(), t2.size()));
+  EXPECT_FALSE(
+    oc_client_cbs_free_by_mid_and_device(mid, 1, OC_CONNECTION_CLOSED));
 }
 
 class TestClientCBWithServer : public testing::Test {

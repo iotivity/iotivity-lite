@@ -23,6 +23,7 @@
 #include "messaging/coap/transactions_internal.h"
 #include "oc_api.h"
 #include "oc_store.h"
+#include "port/oc_connectivity.h"
 #include "port/oc_log_internal.h"
 #include "security/oc_cred_internal.h"
 #include "security/oc_doxm_internal.h"
@@ -971,6 +972,50 @@ TEST_F(TestDoxmWithServer, GetRequestByMulticastRepeated)
   oc::TestDevice::PoolEventsMsV1(delay + 200ms);
   EXPECT_EQ(1, invoked);
 }
+
+#ifdef OC_HAS_FEATURE_DEVICE_ADD
+
+// the pending separate response of a removed device is dropped
+TEST_F(TestDoxmWithServer, GetRequestByMulticastRemovedDevice)
+{
+  oc_add_new_device_t cfg{};
+  cfg.name = "Removed";
+  cfg.uri = "/oic/d";
+  cfg.rt = "oic.d.light";
+  cfg.spec_version = "ocf.2.2.7";
+  cfg.data_model_version = "ocf.res.1.3.0";
+  size_t index = oc_core_get_num_devices();
+  ASSERT_NE(nullptr, oc_core_add_new_device_at_index(cfg, index));
+  oc_connectivity_ports_t ports{};
+  ASSERT_EQ(0, oc_connectivity_init(index, ports));
+
+  auto delay = 300ms;
+  oc_test_set_doxm_separate_response_delay_ms(delay.count());
+  auto get_handler = [](oc_client_response_t *data) {
+    EXPECT_EQ(OC_STATUS_OK, data->code);
+    (*static_cast<int *>(data->user_data))++;
+  };
+  int invoked = 0;
+  ASSERT_TRUE(
+    oc_do_ip_multicast(OCF_SEC_DOXM_URI, nullptr, get_handler, &invoked));
+  // both devices receive the request and schedule the separate responses
+  oc::TestDevice::PoolEventsMsV1(delay / 3);
+
+  oc_connectivity_shutdown(index);
+  ASSERT_TRUE(oc_core_remove_device_at_index(index));
+  // the slot is reused by another device
+  ASSERT_NE(nullptr, oc_core_add_new_device_at_index(cfg, index));
+  ASSERT_EQ(0, oc_connectivity_init(index, ports));
+
+  oc::TestDevice::PoolEventsMsV1(delay + 200ms);
+  // the new device does not respond to the request of the removed device
+  EXPECT_EQ(1, invoked);
+
+  oc_connectivity_shutdown(index);
+  EXPECT_TRUE(oc_core_remove_device_at_index(index));
+}
+
+#endif /* OC_HAS_FEATURE_DEVICE_ADD */
 
 #endif /* OC_TEST && OC_DYNAMIC_ALLOCATION && !OC_INOUT_BUFFER_POOL */
 

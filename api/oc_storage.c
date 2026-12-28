@@ -17,6 +17,7 @@
  ****************************************************************************/
 
 #include "oc_config.h"
+#include "util/oc_features.h"
 
 #ifdef OC_STORAGE
 
@@ -28,6 +29,10 @@
 #include "port/oc_storage.h"
 #include "util/oc_macros_internal.h"
 
+#ifdef OC_HAS_FEATURE_BRIDGE
+#include "api/oc_vod_map_internal.h"
+#endif /* OC_HAS_FEATURE_BRIDGE */
+
 #include <stdio.h>
 
 #ifdef OC_DYNAMIC_ALLOCATION
@@ -38,9 +43,9 @@
 static uint8_t g_oc_storage_buf[OC_APP_DATA_BUFFER_SIZE] = { 0 };
 #endif /* OC_APP_DATA_STORAGE_BUFFER */
 
-int
-oc_storage_gen_svr_tag(const char *name, size_t device_index, char *svr_tag,
-                       size_t svr_tag_size)
+static int
+storage_gen_svr_tag(const char *name, size_t device_index, bool platform,
+                    char *svr_tag, size_t svr_tag_size)
 {
   assert(name != NULL);
   size_t max_buffer_size = svr_tag_size > OC_STORAGE_SVR_TAG_MAX
@@ -48,7 +53,19 @@ oc_storage_gen_svr_tag(const char *name, size_t device_index, char *svr_tag,
                              : svr_tag_size;
 
   char subscript[32] = { '\0' };
-  int ret = snprintf(subscript, sizeof(subscript), "_%zu", device_index);
+  int ret = 0;
+#ifdef OC_HAS_FEATURE_BRIDGE
+  // the stored data of the bridge device and the VODs are not bound to their
+  // indexes, the platform data are always stored with the index
+  if (!platform) {
+    ret = oc_vod_map_storage_suffix(device_index, subscript, sizeof(subscript));
+  }
+#else  /* !OC_HAS_FEATURE_BRIDGE */
+  (void)platform;
+#endif /* OC_HAS_FEATURE_BRIDGE */
+  if (ret == 0) {
+    ret = snprintf(subscript, sizeof(subscript), "_%zu", device_index);
+  }
   if (ret < 0 || (size_t)ret >= sizeof(subscript)) {
     return -1;
   }
@@ -71,6 +88,13 @@ oc_storage_gen_svr_tag(const char *name, size_t device_index, char *svr_tag,
   size_t svr_tag_len = name_len + subscript_len;
   svr_tag[svr_tag_len] = '\0';
   return (int)svr_tag_len;
+}
+
+int
+oc_storage_gen_svr_tag(const char *name, size_t device_index, char *svr_tag,
+                       size_t svr_tag_size)
+{
+  return storage_gen_svr_tag(name, device_index, false, svr_tag, svr_tag_size);
 }
 
 oc_storage_buffer_t
@@ -101,13 +125,14 @@ oc_storage_free_buffer(oc_storage_buffer_t sb)
 #endif /* OC_APP_DATA_STORAGE_BUFFER */
 }
 
-long
-oc_storage_data_load(const char *name, size_t device,
-                     oc_decode_from_storage_fn_t decode, void *decode_data)
+static long
+storage_data_load(const char *name, size_t device, bool platform,
+                  oc_decode_from_storage_fn_t decode, void *decode_data)
 {
   assert(decode != NULL);
   char svr_tag[OC_STORAGE_SVR_TAG_MAX];
-  if (oc_storage_gen_svr_tag(name, device, svr_tag, sizeof(svr_tag)) < 0) {
+  if (storage_gen_svr_tag(name, device, platform, svr_tag, sizeof(svr_tag)) <
+      0) {
     OC_ERR("cannot load from \"%s\" from store: cannot generate svr tag", name);
     return -1;
   }
@@ -143,6 +168,21 @@ oc_storage_data_load(const char *name, size_t device,
   oc_rep_set_pool(prev_rep_objects);
   oc_storage_free_buffer(buf);
   return ret;
+}
+
+long
+oc_storage_data_load(const char *name, size_t device,
+                     oc_decode_from_storage_fn_t decode, void *decode_data)
+{
+  return storage_data_load(name, device, false, decode, decode_data);
+}
+
+long
+oc_storage_platform_data_load(const char *name,
+                              oc_decode_from_storage_fn_t decode,
+                              void *decode_data)
+{
+  return storage_data_load(name, 0, true, decode, decode_data);
 }
 
 #if OC_DBG_IS_ENABLED
@@ -181,9 +221,9 @@ storage_print_data(const uint8_t *buf, size_t size)
 
 #endif /* OC_DBG_IS_ENABLED */
 
-long
-oc_storage_data_save(const char *name, size_t device,
-                     oc_encode_to_storage_fn_t encode, const void *encode_data)
+static long
+storage_data_save(const char *name, size_t device, bool platform,
+                  oc_encode_to_storage_fn_t encode, const void *encode_data)
 {
   assert(encode != NULL);
 
@@ -220,7 +260,8 @@ oc_storage_data_save(const char *name, size_t device,
 #endif /* OC_DBG_IS_ENABLED */
 
   char svr_tag[OC_STORAGE_SVR_TAG_MAX];
-  if (oc_storage_gen_svr_tag(name, device, svr_tag, sizeof(svr_tag)) < 0) {
+  if (storage_gen_svr_tag(name, device, platform, svr_tag, sizeof(svr_tag)) <
+      0) {
     OC_ERR("cannot dump \"%s\" to storage: cannot generate svr tag", name);
     goto error;
   }
@@ -233,15 +274,43 @@ error:
   return -1;
 }
 
-bool
-oc_storage_data_clear(const char *name, size_t device)
+long
+oc_storage_data_save(const char *name, size_t device,
+                     oc_encode_to_storage_fn_t encode, const void *encode_data)
+{
+  return storage_data_save(name, device, false, encode, encode_data);
+}
+
+long
+oc_storage_platform_data_save(const char *name,
+                              oc_encode_to_storage_fn_t encode,
+                              const void *encode_data)
+{
+  return storage_data_save(name, 0, true, encode, encode_data);
+}
+
+static bool
+storage_data_clear(const char *name, size_t device, bool platform)
 {
   char svr_tag[OC_STORAGE_SVR_TAG_MAX];
-  if (oc_storage_gen_svr_tag(name, device, svr_tag, sizeof(svr_tag)) < 0) {
+  if (storage_gen_svr_tag(name, device, platform, svr_tag, sizeof(svr_tag)) <
+      0) {
     OC_ERR("cannot clear \"%s\" from store: cannot generate svr tag", name);
     return false;
   }
   return oc_storage_write(svr_tag, (const uint8_t *)"", 0) == 0;
+}
+
+bool
+oc_storage_data_clear(const char *name, size_t device)
+{
+  return storage_data_clear(name, device, false);
+}
+
+bool
+oc_storage_platform_data_clear(const char *name)
+{
+  return storage_data_clear(name, 0, true);
 }
 
 #endif /* OC_STORAGE */

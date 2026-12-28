@@ -22,6 +22,8 @@
 #ifdef OC_CLIENT
 
 #include "api/client/oc_client_cb_internal.h"
+#include "api/oc_client_api_internal.h"
+#include "api/oc_core_res_internal.h"
 #include "api/oc_discovery_internal.h"
 #include "api/oc_event_callback_internal.h"
 #include "api/oc_helpers_internal.h"
@@ -30,6 +32,8 @@
 #include "api/oc_ri_internal.h"
 #include "messaging/coap/options_internal.h"
 #include "oc_client_state.h"
+
+#include <stdint.h>
 #include "util/oc_list.h"
 #include "util/oc_memb.h"
 #include "util/oc_macros_internal.h"
@@ -63,12 +67,59 @@ typedef struct client_cb_match_address_t
   oc_method_t method;
 } client_cb_match_address_t;
 
+/* The devices which send no request (they are being removed, a nested removal
+ * adds its device). */
+static oc_client_cbs_block_t *g_blocked_devices = NULL;
+
+void
+oc_client_cbs_block_device(oc_client_cbs_block_t *block, size_t device)
+{
+  block->device = device;
+  block->next = g_blocked_devices;
+  g_blocked_devices = block;
+}
+
+void
+oc_client_cbs_unblock_device(const oc_client_cbs_block_t *block)
+{
+  oc_client_cbs_block_t **b = &g_blocked_devices;
+  while (*b != NULL && *b != block) {
+    b = &(*b)->next;
+  }
+  if (*b != NULL) {
+    *b = block->next;
+  }
+}
+
+static bool
+client_cbs_is_device_blocked(size_t device)
+{
+  for (const oc_client_cbs_block_t *b = g_blocked_devices; b != NULL;
+       b = b->next) {
+    if (b->device == device) {
+      return true;
+    }
+  }
+  return false;
+}
+
 oc_client_cb_t *
 oc_ri_alloc_client_cb(const char *uri, const oc_endpoint_t *endpoint,
                       oc_method_t method, const char *query,
                       oc_client_handler_t handler, oc_qos_t qos,
                       void *user_data)
 {
+  if (endpoint != NULL && (client_cbs_is_device_blocked(endpoint->device)
+#ifdef OC_HAS_FEATURE_DEVICE_ADD
+                           // e.g. a callback continues after its device was
+                           // removed
+                           || oc_core_device_is_removed(endpoint->device)
+#endif /* OC_HAS_FEATURE_DEVICE_ADD */
+                             )) {
+    OC_ERR("cannot add client callback: device(%zu) is being removed",
+           endpoint->device);
+    return NULL;
+  }
   oc_client_cb_t *cb = oc_memb_alloc(&g_client_cbs_s);
   if (cb == NULL) {
     OC_ERR("insufficient memory to add client callback");
@@ -273,6 +324,8 @@ oc_client_cb_dealloc(oc_client_cb_t *cb)
       cb, oc_remove_ping_handler_async) ||
     !oc_ri_has_timed_event_callback(cb, oc_remove_ping_handler_async, false));
 #endif /* OC_TCP */
+  // the request prepared with the callback is not sent
+  oc_client_api_on_client_cb_free(cb);
 #ifdef OC_BLOCK_WISE
   oc_blockwise_scrub_buffers_for_client_cb(cb);
 #endif /* OC_BLOCK_WISE */
@@ -351,6 +404,28 @@ oc_ri_free_client_cbs_by_mid_v1(uint16_t mid, oc_status_t code)
   }
 }
 
+static bool
+client_cb_is_of_device(const oc_client_cb_t *cb, size_t device)
+{
+  return !cb->multicast && !cb->discovery && cb->ref_count == 0 &&
+         cb->endpoint.device == device;
+}
+
+bool
+oc_client_cbs_free_by_mid_and_device(uint16_t mid, size_t device,
+                                     oc_status_t code)
+{
+  for (oc_client_cb_t *cb = (oc_client_cb_t *)oc_list_head(g_client_cbs);
+       cb != NULL; cb = cb->next) {
+    if (cb->mid == mid && client_cb_is_of_device(cb, device)) {
+      cb->ref_count = 1;
+      client_cb_notify_with_code(cb, code);
+      return true;
+    }
+  }
+  return false;
+}
+
 void
 oc_ri_free_client_cbs_by_mid(uint16_t mid)
 {
@@ -372,6 +447,35 @@ oc_ri_free_client_cbs_by_endpoint_v1(const oc_endpoint_t *endpoint,
       continue;
     }
     cb = next;
+  }
+}
+
+void
+oc_client_cbs_free_by_device(size_t device, oc_status_t code)
+{
+  // a handler can send a request again (a new callback of the device, unless
+  // the device is blocked), so the number of notified callbacks is limited by
+  // the number of callbacks existing now
+  size_t count = 0;
+  for (const oc_client_cb_t *cb =
+         (const oc_client_cb_t *)oc_list_head(g_client_cbs);
+       cb != NULL; cb = cb->next) {
+    if (client_cb_is_of_device(cb, device)) {
+      ++count;
+    }
+  }
+  while (count > 0) {
+    oc_client_cb_t *cb = (oc_client_cb_t *)oc_list_head(g_client_cbs);
+    while (cb != NULL && !client_cb_is_of_device(cb, device)) {
+      cb = cb->next;
+    }
+    if (cb == NULL) {
+      return;
+    }
+    --count;
+    cb->ref_count = 1;
+    // the handler can free other callbacks, the list is searched again
+    client_cb_notify_with_code(cb, code);
   }
 }
 
@@ -582,6 +686,19 @@ oc_client_cb_invoke(const coap_packet_t *response, oc_client_cb_t *cb,
   }
 
   cb->ref_count = 0;
+
+#ifdef OC_HAS_FEATURE_DEVICE_ADD
+  // the handler removed the device of the callback (the callback is skipped by
+  // the removal while it is invoked), e.g. an observation is not kept
+  if (!cb->multicast && !cb->discovery &&
+      oc_core_device_is_removed(cb->endpoint.device)) {
+    oc_client_cb_free(cb);
+#ifdef OC_BLOCK_WISE
+    *response_state = NULL;
+#endif /* OC_BLOCK_WISE */
+    return true;
+  }
+#endif /* OC_HAS_FEATURE_DEVICE_ADD */
 
   if (client_response.observe_option == OC_COAP_OPTION_OBSERVE_NOT_SET &&
       !separate && !cb->discovery) {

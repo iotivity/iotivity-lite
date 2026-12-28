@@ -116,6 +116,15 @@ coap_transaction_t *coap_get_transaction_by_token(const uint8_t *token,
   OC_NONNULL(3);
 void coap_check_transactions(void);
 void coap_free_all_transactions(void);
+/**
+ * @brief Free the transactions of the device (the client callbacks of the
+ * transactions are notified with the code).
+ *
+ * @param device index of the device
+ * @param code the status code passed to the client callbacks
+ */
+void coap_free_transactions_by_device(size_t device, oc_status_t code);
+
 void coap_free_transactions_by_endpoint(const oc_endpoint_t *endpoint,
                                         oc_status_t code);
 

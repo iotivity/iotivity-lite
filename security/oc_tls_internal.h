@@ -202,6 +202,18 @@ void oc_tls_remove_peer(const oc_endpoint_t *endpoint, bool notify_session_end);
 void oc_tls_close_peers(oc_tls_peer_filter_t filter, void *user_data);
 
 /**
+ * @brief Remove TLS peers matching filter.
+ *
+ * @param filter Filtering function (if NULL all existing peers match)
+ * @param user_data User data passed from the caller
+ * @param from_reset the peers are closed by a reset or a removal of the
+ * device (closing a device onboarding connection of a device in RFOTM does not
+ * reset the device)
+ */
+void oc_tls_close_peers_v1(oc_tls_peer_filter_t filter, void *user_data,
+                           bool from_reset);
+
+/**
  * @brief Get the peer for the endpoint.
  *
  * @param endpoint the endpoint

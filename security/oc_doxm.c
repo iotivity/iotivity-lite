@@ -141,6 +141,30 @@ doxm_handle_separate_response(void *data)
   return OC_EVENT_DONE;
 }
 
+#ifdef OC_HAS_FEATURE_DEVICE_ADD
+
+/* Drop the delayed responses of a removed device, the index can be reused by
+ * another device. */
+static void
+doxm_remove_separate_responses_for_device(size_t device)
+{
+  doxm_response_data_t *rd =
+    (doxm_response_data_t *)oc_list_head(g_doxm_response_data_list);
+  while (rd != NULL) {
+    doxm_response_data_t *next = rd->next;
+    if (rd->device == device) {
+      oc_remove_delayed_callback(rd, doxm_handle_separate_response);
+      if (rd->separate_response.active) {
+        oc_separate_response_cancel(&rd->separate_response);
+      }
+      doxm_clear_separate_response(rd);
+    }
+    rd = next;
+  }
+}
+
+#endif /* OC_HAS_FEATURE_DEVICE_ADD */
+
 #ifdef OC_TEST
 
 static uint64_t g_separate_response_delay_ms = 0;
@@ -211,11 +235,24 @@ oc_sec_doxm_init(void)
 void
 oc_sec_doxm_init_at_index(size_t device_index)
 {
-  assert(device_index + 1 == oc_core_get_num_devices());
+  assert(device_index < oc_core_get_num_devices());
 #ifdef OC_DYNAMIC_ALLOCATION
-  g_doxm = (oc_sec_doxm_t *)oc_core_device_array_grow(
-    g_doxm, sizeof(oc_sec_doxm_t), device_index + 1, NULL);
+  // a removed device reuses its items
+  if (device_index + 1 == oc_core_get_num_devices()) {
+    g_doxm = (oc_sec_doxm_t *)oc_core_device_array_grow(
+      g_doxm, sizeof(oc_sec_doxm_t), device_index + 1, NULL);
+  }
 #endif /* OC_DYNAMIC_ALLOCATION */
+  memset(&g_doxm[device_index], 0, sizeof(oc_sec_doxm_t));
+}
+
+void
+oc_sec_doxm_deinit_at_index(size_t device_index)
+{
+  assert(device_index < oc_core_get_num_devices());
+#ifdef OC_SERVER
+  doxm_remove_separate_responses_for_device(device_index);
+#endif /* OC_SERVER */
   memset(&g_doxm[device_index], 0, sizeof(oc_sec_doxm_t));
 }
 

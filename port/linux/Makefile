@@ -291,6 +291,15 @@ ifeq ($(PUSH_DEBUG), 1)
 endif
 endif
 
+# for Bridging (requires dynamic allocation)
+ifeq ($(BRIDGE), 1)
+ifneq ($(DYNAMIC),1)
+$(error BRIDGE=1 requires DYNAMIC=1)
+endif
+	EXTRA_CFLAGS += -DOC_BRIDGE
+	SAMPLES += dummy_bridge_linux
+endif
+
 ifneq ($(SECURE),0)
 	SRC += $(addprefix ../../security/,oc_ace.c	oc_acl.c oc_acl_util.c oc_ael.c oc_audit.c oc_certs.c oc_certs_generate.c oc_certs_validate.c \
 			oc_cred.c oc_cred_util.c oc_csr.c oc_doxm.c oc_entropy.c oc_keypair.c oc_oscore_engine.c oc_oscore_crypto.c \
@@ -458,6 +467,8 @@ copy_idd_files:
 	@cp ../../apps/client_certification_tests_IDD.cbor .
 	@cp ../../apps/server_rules_IDD.cbor .
 	@cp ../../apps/cloud_proxy_IDD.cbor .
+	@cp ../../apps/dummy_bridge_bridge_device_IDD.cbor .
+	@cp ../../apps/dummy_bridge_virtual_light_IDD.cbor .
 
 ${SRC} ${SRC_COMMON} ${SRC_PORT_COMMON} ${SRC_CLIENT}: $(MBEDTLS_PATCH_FILE)
 
@@ -649,6 +660,10 @@ push_targetserver_multithread_linux: libiotivity-lite-client-server.a $(ROOT_DIR
 	${CC} -o $@ ../../apps/$@.c libiotivity-lite-client-server.a -DOC_CLIENT -DOC_SERVER ${CFLAGS}  ${LIBS}
 
 push_configurator_multithread_linux: libiotivity-lite-client-server.a $(ROOT_DIR)/apps/push_configurator_multithread_linux.c
+	@mkdir -p $@_creds
+	${CC} -o $@ ../../apps/$@.c libiotivity-lite-client-server.a -DOC_CLIENT -DOC_SERVER ${CFLAGS}  ${LIBS}
+
+dummy_bridge_linux: libiotivity-lite-client-server.a $(ROOT_DIR)/apps/dummy_bridge_linux.c copy_idd_files
 	@mkdir -p $@_creds
 	${CC} -o $@ ../../apps/$@.c libiotivity-lite-client-server.a -DOC_CLIENT -DOC_SERVER ${CFLAGS}  ${LIBS}
 

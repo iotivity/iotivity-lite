@@ -147,6 +147,7 @@ Device::PoolEventsMs(uint64_t mseconds, bool addDelay)
 Device TestDevice::device{};
 size_t TestDevice::index{ 0 };
 bool TestDevice::is_started{ false };
+std::function<int()> TestDevice::add_devices{};
 std::vector<DeviceToAdd> TestDevice::server_devices{
   oc::DefaultDevice,
 };
@@ -161,6 +162,9 @@ TestDevice::AppInit()
 {
   if (oc_init_platform("OCFTest", nullptr, nullptr) != 0) {
     return -1;
+  }
+  if (add_devices) {
+    return add_devices();
   }
   for (const auto &sd : server_devices) {
     if (oc_add_device(sd.uri.c_str(), sd.rt.c_str(), sd.name.c_str(),
@@ -188,6 +192,7 @@ void
 TestDevice::ResetServerDevices()
 {
   server_devices = { oc::DefaultDevice };
+  add_devices = nullptr;
 }
 
 bool

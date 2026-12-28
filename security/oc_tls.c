@@ -629,16 +629,23 @@ oc_tls_close_peer(oc_tls_peer_t *peer, bool from_reset)
 }
 
 void
-oc_tls_close_peers(oc_tls_peer_filter_t filter, void *user_data)
+oc_tls_close_peers_v1(oc_tls_peer_filter_t filter, void *user_data,
+                      bool from_reset)
 {
   oc_tls_peer_t *peer = oc_list_head(g_tls_peers);
   while (peer != NULL) {
     oc_tls_peer_t *peer_next = peer->next;
     if (filter == NULL || filter(peer, user_data)) {
-      oc_tls_close_peer(peer, false);
+      oc_tls_close_peer(peer, from_reset);
     }
     peer = peer_next;
   }
+}
+
+void
+oc_tls_close_peers(oc_tls_peer_filter_t filter, void *user_data)
+{
+  oc_tls_close_peers_v1(filter, user_data, false);
 }
 
 bool

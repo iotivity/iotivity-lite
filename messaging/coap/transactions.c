@@ -65,6 +65,7 @@
 #endif /* OC_BLOCK_WISE */
 
 #ifdef OC_CLIENT
+#include "api/client/oc_client_cb_internal.h"
 #include "oc_client_state.h"
 #endif /* OC_CLIENT */
 
@@ -270,6 +271,32 @@ coap_free_all_transactions(void)
   while (t != NULL) {
     coap_transaction_t *next = t->next;
     coap_clear_transaction(t);
+    t = next;
+  }
+}
+
+void
+coap_free_transactions_by_device(size_t device, oc_status_t code)
+{
+#ifndef OC_CLIENT
+  (void)code;
+#endif /* !OC_CLIENT */
+  coap_transaction_t *t = (coap_transaction_t *)oc_list_head(transactions_list);
+  while (t != NULL) {
+    coap_transaction_t *next = t->next;
+    if (t->message->endpoint.device == device) {
+#ifdef OC_CLIENT
+      /* Notify the client callback of the device tied to this transaction;
+       * the handler can change the list, so it is searched again (the
+       * transaction is cleared when no callback is notified, e.g. a callback
+       * which is being invoked is freed when its handler returns) */
+      if (oc_client_cbs_free_by_mid_and_device(t->mid, device, code)) {
+        t = (coap_transaction_t *)oc_list_head(transactions_list);
+        continue;
+      }
+#endif /* OC_CLIENT */
+      coap_clear_transaction(t);
+    }
     t = next;
   }
 }

@@ -20,6 +20,7 @@
 
 #ifdef OC_HAS_FEATURE_ETAG
 
+#include "api/oc_core_res_internal.h"
 #include "api/oc_discovery_internal.h"
 #include "api/oc_etag_internal.h"
 #include "api/oc_helpers_internal.h"
@@ -195,7 +196,7 @@ bool
 oc_etag_clear_storage(void)
 {
   bool success = true;
-  if (!oc_storage_data_clear(OC_ETAG_PLATFORM_STORE_NAME, 0)) {
+  if (!oc_storage_platform_data_clear(OC_ETAG_PLATFORM_STORE_NAME)) {
     OC_ERR("failed to clear etag storage for platform resources");
     success = false;
   }
@@ -300,8 +301,8 @@ static bool
 etag_dump_platform_resources(void)
 {
   etag_encode_data_t encode_data = { true };
-  long ret = oc_storage_data_save(OC_ETAG_PLATFORM_STORE_NAME, 0,
-                                  etag_store_encode, &encode_data);
+  long ret = oc_storage_platform_data_save(OC_ETAG_PLATFORM_STORE_NAME,
+                                           etag_store_encode, &encode_data);
   if (ret <= 0) {
     OC_ERR("failed to dump etag for platform resources");
     return false;
@@ -314,6 +315,9 @@ oc_etag_dump(void)
 {
   bool success = etag_dump_platform_resources();
   for (size_t i = 0; i < oc_core_get_num_devices(); ++i) {
+    if (oc_core_device_is_removed(i)) {
+      continue;
+    }
     etag_encode_data_t encode_data = { false };
     if (oc_storage_data_save(OC_ETAG_STORE_NAME, i, etag_store_encode,
                              &encode_data) <= 0) {
@@ -460,13 +464,17 @@ oc_etag_load_from_storage(bool from_storage_only)
                          NULL);
   }
   etag_decode_data_t decode_data = { &etag, true, true };
-  if (oc_storage_data_load(OC_ETAG_PLATFORM_STORE_NAME, 0,
-                           etag_store_decode_etags, &decode_data) <= 0) {
+  if (oc_storage_platform_data_load(OC_ETAG_PLATFORM_STORE_NAME,
+                                    etag_store_decode_etags,
+                                    &decode_data) <= 0) {
     OC_DBG("failed to load etags for platform resources");
     success = false;
   }
 
   for (size_t i = 0; i < oc_core_get_num_devices(); ++i) {
+    if (oc_core_device_is_removed(i)) {
+      continue;
+    }
     bool can_update_device = etag_can_update_device(i);
     if (!from_storage_only && can_update_device) {
       // clear all resource etags of given device
@@ -494,7 +502,7 @@ oc_etag_load_from_storage(bool from_storage_only)
 
     // update empty etags of resources of all devices
     for (size_t i = 0; i < oc_core_get_num_devices(); ++i) {
-      if (!etag_can_update_device(i)) {
+      if (oc_core_device_is_removed(i) || !etag_can_update_device(i)) {
         continue;
       }
       oc_resources_iterate(i, false, true, true, true,

@@ -16,6 +16,7 @@
  *
  ****************************************************************************/
 
+#include "api/oc_bridge_internal.h"
 #include "api/oc_ri_internal.h"
 #include "api/oc_runtime_internal.h"
 #include "oc_config.h"
@@ -286,6 +287,13 @@ oc_main_init(const oc_handler_t *handler)
 
 err:
   OC_ERR("oc_main: error in stack initialization");
+#ifdef OC_HAS_FEATURE_PUSH
+  oc_push_free();
+#endif /* OC_HAS_FEATURE_PUSH */
+#ifdef OC_HAS_FEATURE_BRIDGE
+  oc_bridge_shutdown();
+  oc_bridge_free_storage_map();
+#endif /* OC_HAS_FEATURE_BRIDGE */
   oc_ri_shutdown();
   oc_shutdown_all_devices();
   oc_runtime_shutdown();
@@ -346,6 +354,10 @@ oc_main_shutdown(void)
   oc_push_free();
 #endif /* OC_HAS_FEATURE_PUSH */
 
+#ifdef OC_HAS_FEATURE_BRIDGE
+  oc_bridge_shutdown();
+#endif /* OC_HAS_FEATURE_BRIDGE */
+
   oc_ri_shutdown();
 
 #ifdef OC_SECURITY
@@ -355,6 +367,9 @@ oc_main_shutdown(void)
   // reset to allow re-onboarding.
   oc_reset_devices_in_RFOTM();
 #endif /* OC_SECURITY */
+#ifdef OC_HAS_FEATURE_BRIDGE
+  oc_bridge_free_storage_map();
+#endif /* OC_HAS_FEATURE_BRIDGE */
 
   main_free_resources();
   oc_shutdown_all_devices();
