@@ -1,0 +1,7 @@
+# State of the onboarding tool (private keys, credentials), created at the first start
+onboarding_tool_creds/
+# Legacy Flask secret file, the key is now generated at start
+secret
+# Self-signed TLS certificate and key, see README.md
+cert.pem
+key.pem

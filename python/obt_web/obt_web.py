@@ -6,6 +6,11 @@
 
 #add parent directory to path so we can import iotivity
 import os, sys, time
+import argparse
+import hmac
+import ipaddress
+import re
+import secrets
 currentdir = os.path.dirname(os.path.realpath(__file__))
 parentdir = os.path.dirname(currentdir)
 sys.path.append(parentdir)
@@ -14,7 +19,7 @@ import simplejson as json
 import threading
 from types import SimpleNamespace
 
-from flask import Flask, render_template, send_from_directory,request
+from flask import Flask, render_template, send_from_directory, request, session, redirect
 from flask_socketio import SocketIO
 from iotivity import Iotivity
 
@@ -34,20 +39,83 @@ password = PASSWORD.encode("utf-8").hex()
 def to_json(obj):
     return json.dumps(obj, default=lambda obj: obj.__dict__)
 
+#Directory used by the native library as its storage (see oc_storage_config
+#in ../oc_python.c). It is relative to the current working directory and it is
+#created at the first start. It contains the private keys of the tool.
+STORAGE_DIR = "onboarding_tool_creds"
+
+DEFAULT_HOST = "127.0.0.1"
+DEFAULT_PORT = 5000
+
+#Random access token, generated at every start and printed to the console.
+#The page and the Socket.IO connection require it.
+ACCESS_TOKEN = secrets.token_urlsafe(32)
+
+#Canonical UUID as produced by oc_uuid_to_str
+UUID_RE = re.compile(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$')
+
+#hostapd control interface, set in main for Streamlined Onboarding
+wpa = None
+
 app = Flask(__name__)
 
-#Load app secret from file
-app.config.from_pyfile('secret')
+#Random Flask secret key generated at start, sessions are valid until restart
+app.config.update(
+    SECRET_KEY=secrets.token_bytes(32),
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE='Strict',
+    SESSION_COOKIE_SECURE=True,
+)
+#Socket.IO accepts only same origin connections (default of python-engineio)
 socketio = SocketIO(app, async_mode='threading')
+
+def is_valid_token(token):
+    if not isinstance(token, str):
+        return False
+    return hmac.compare_digest(token.encode('utf-8'), ACCESS_TOKEN.encode('utf-8'))
+
+def is_authenticated():
+    return session.get('authenticated') is True
+
+@app.before_request
+def check_authentication():
+    if is_authenticated():
+        return None
+    token = request.args.get('token')
+    if token is not None and is_valid_token(token):
+        session.clear()
+        session['authenticated'] = True
+        #Remove the token from the address bar and history
+        return redirect(request.path)
+    return ('Unauthorized: open the URL with the access token printed on the console of obt_web.py\n',
+            401, {'Content-Type': 'text/plain; charset=utf-8'})
+
+@socketio.on('connect')
+def handle_connect(auth=None):
+    if is_authenticated():
+        return True
+    if isinstance(auth, dict) and is_valid_token(auth.get('token')):
+        return True
+    raise ConnectionRefusedError('unauthorized')
+
+def is_valid_uuid(uuid):
+    return isinstance(uuid, str) and UUID_RE.match(uuid) is not None
 
 @app.route('/')
 def sessions(methods=['GET','POST']):
     return render_template('index.html')
 
+#DPP URI: "DPP:" followed by printable characters without whitespace
+DPP_URI_RE = re.compile(r'^DPP:[\x21-\x7e]{1,1024}$')
+
 #DPP listener
 @app.route('/dpp',methods=['POST'])
 def handle_dpp():
-    dpp = request.data.decode('utf-8')
+    if wpa is None:
+        return ('Streamlined Onboarding is not enabled\n', 503)
+    dpp = request.get_data(as_text=True).strip()
+    if DPP_URI_RE.match(dpp) is None:
+        return ('Invalid DPP URI\n', 400)
     print(dpp)
     ret = wpa.request('DPP_CONFIGURATOR_ADD')
     print(ret)
@@ -69,14 +137,15 @@ Discover unowned, owned then resources
 @socketio.on('discover_devices')
 def handle_event(data):
     #print("Discover Unowned Devices"+data);
-    unowned_devices_array = my_iotivity.discover_unowned()
+    #The UUID is provided by the device, only devices with a canonical UUID are used
+    unowned_devices_array = [d for d in my_iotivity.discover_unowned() if is_valid_uuid(d.uuid)]
     socketio.emit('device_discovery',to_json(unowned_devices_array))
     for device in unowned_devices_array:
         resources_array = my_iotivity.discover_resources(device.uuid)
         #my_iotivity.get_doxm(device.uuid)
         socketio.emit('resource_discovery',to_json(resources_array))
     #print("Discover Owned Devices X"+data);
-    owned_devices_array = my_iotivity.discover_owned()
+    owned_devices_array = [d for d in my_iotivity.discover_owned() if is_valid_uuid(d.uuid)]
     socketio.emit('device_discovery',to_json(owned_devices_array))
     for device in owned_devices_array:
         resources_array = my_iotivity.discover_resources(device.uuid)
@@ -157,7 +226,32 @@ def send_disconnect():
 #            thread = socketio.start_background_task(background_thread)
 #    socketio.emit('my_response', {'data': 'Connected', 'count': 0})
 
+def is_loopback_host(host):
+    if host == 'localhost':
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+def parse_args():
+    parser = argparse.ArgumentParser(description='OCF web onboarding tool (sample, for development only)')
+    parser.add_argument('--host', default=os.environ.get('OBT_WEB_HOST', DEFAULT_HOST),
+                        help='address to listen on (default: env OBT_WEB_HOST or {})'.format(DEFAULT_HOST))
+    parser.add_argument('--port', type=int, default=int(os.environ.get('OBT_WEB_PORT', DEFAULT_PORT)),
+                        help='port to listen on (default: env OBT_WEB_PORT or {})'.format(DEFAULT_PORT))
+    return parser.parse_args()
+
 if __name__ == '__main__':
+    args = parse_args()
+
+    if not is_loopback_host(args.host):
+        print("WARNING: listening on non-loopback address {}: the onboarding tool is reachable "
+              "from the network. Anyone with the access token can control the devices owned "
+              "by this tool.".format(args.host), file=sys.stderr)
+
+    #Storage of the native library, created at the first start
+    os.makedirs(STORAGE_DIR, mode=0o700, exist_ok=True)
 
     #Uncomment for Streamlined Onboarding initiate hostapd socket
     #wpa = WPACtrl.WPACtrl("/var/run/hostapd/wlan1")
@@ -168,13 +262,14 @@ if __name__ == '__main__':
     debug = []
     my_iotivity = Iotivity(debug=debug)
     signal.signal(signal.SIGINT, my_iotivity.sig_handler)
-    #Insecure
-    #socketio.run(app, host='0.0.0.0',debug=True,use_reloader=False)
-    #run in seperate thread
-    #threading.Thread(target=app.run(host='0.0.0.0',ssl_context=('cert.pem','key.pem'))).start()
+
+    url_host = args.host
+    if url_host in ('0.0.0.0', '::'):
+        url_host = 'localhost'
+    elif ':' in url_host:
+        url_host = '[{}]'.format(url_host)
+    print("Open the onboarding tool at: https://{}:{}/?token={}".format(url_host, args.port, ACCESS_TOKEN), flush=True)
+
     #Secure Self-signed (required for camera) See README for cert
-    socketio.run(app, host='0.0.0.0',debug=False,use_reloader=True,ssl_context=('cert.pem', 'key.pem'))
-
-
-
-
+    #The reloader is disabled: it would start the tool twice with different tokens
+    socketio.run(app, host=args.host, port=args.port, debug=False, use_reloader=False, ssl_context=('cert.pem', 'key.pem'))

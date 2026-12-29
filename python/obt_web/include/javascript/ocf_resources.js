@@ -9,6 +9,31 @@ var images = [
 	'oic.d.speaker'
 ]
 
+/*Escape a string for use in HTML text or a quoted attribute value.
+ * Use for every value provided by a device (name, UUID, resource types, hrefs)
+ * that is inserted as HTML.
+ * */
+function escapeHtml(value){
+	if (value === undefined || value === null){
+		return "";
+	}
+	return String(value)
+		.replace(/&/g, "&amp;")
+		.replace(/</g, "&lt;")
+		.replace(/>/g, "&gt;")
+		.replace(/"/g, "&quot;")
+		.replace(/'/g, "&#39;");
+}
+
+/*Returns: true for a canonical UUID (hexadecimal digits and dashes only).
+ * The UUID is provided by the device and it is used in element ids, selectors
+ * and handlers, devices with other values are ignored.
+ * */
+function isValidUUID(uuid){
+	return typeof uuid === "string" &&
+		/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(uuid);
+}
+
 /*Input device
  * Returns: array of device types
  * */
@@ -64,10 +89,10 @@ function return_client_controls(device){
 			var resources="";
 			var cmd = 'post';
 			resources +="<p>Resources</p>";
-			resources +="<select id=resource_select_"+device.uuid+">";
+			resources +="<select id=\"resource_select_"+escapeHtml(device.uuid)+"\">";
 			//These are non OIC resources
 			for (non_index in non_oic){
-				resources += "<option value="+non_oic[non_index]+">"+non_oic[non_index]+"</option>"; 
+				resources += "<option value=\""+escapeHtml(non_oic[non_index])+"\">"+escapeHtml(non_oic[non_index])+"</option>"; 
 			}
 			resources +="</select>";
 			client_controls += `
