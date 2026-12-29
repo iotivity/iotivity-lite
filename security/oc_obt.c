@@ -30,6 +30,8 @@
 check oc_config.h and make sure OC_STORAGE is defined if OC_SECURITY is defined.
 #endif
 
+#include "api/client/oc_client_cb_internal.h"
+#include "api/oc_discovery_internal.h"
 #include "api/oc_endpoint_internal.h"
 #include "api/oc_helpers_internal.h"
 #include "api/oc_rep_internal.h"
@@ -261,10 +263,32 @@ cache_new_device(oc_list_t list, const oc_uuid_t *uuid,
   return device;
 }
 
+static void get_endpoints(oc_client_response_t *data);
+
+static bool
+client_cb_filter_get_endpoints_for_device(const oc_client_cb_t *cb,
+                                          const void *user_data)
+{
+  return cb->handler.response == get_endpoints && cb->user_data == user_data;
+}
+
+/* Detach the pending GET /oic/res requests from the device, so that a late
+ * response is not handled with the freed device. */
+static void
+detach_device_client_cbs(const oc_device_t *device)
+{
+  oc_client_cb_t *cb = NULL;
+  while ((cb = oc_client_cb_find_by_filter(
+            client_cb_filter_get_endpoints_for_device, device)) != NULL) {
+    cb->user_data = NULL;
+  }
+}
+
 static oc_event_callback_retval_t
 free_device(void *data)
 {
   oc_device_t *device = (oc_device_t *)data;
+  detach_device_client_cbs(device);
   oc_free_server_endpoints(device->endpoint);
   oc_list_remove(oc_cache, device);
   oc_list_remove(oc_devices, device);
@@ -480,7 +504,7 @@ update_endpoint(const oc_rep_t *eps, const oc_endpoint_t *endpoint,
                 const oc_uuid_t *di)
 {
   for (const oc_rep_t *ep = eps; ep != NULL; ep = ep->next) {
-    if (ep->type != OC_REP_STRING &&
+    if (ep->type != OC_REP_STRING ||
         !oc_string_is_cstr_equal(&ep->name, "ep", OC_CHAR_ARRAY_LEN("ep"))) {
       continue;
     }
@@ -523,11 +547,16 @@ update_endpoints_from_links(oc_device_t *device, const oc_endpoint_t *endpoint,
 {
   oc_endpoint_t *eps_cur = NULL;
   for (const oc_rep_t *link = links; link != NULL; link = link->next) {
-    if (link->type != OC_REP_OBJECT_ARRAY) {
+    if (link->type != OC_REP_OBJECT_ARRAY ||
+        !oc_string_is_cstr_equal(&link->name, "eps",
+                                 OC_CHAR_ARRAY_LEN("eps"))) {
       continue;
     }
     for (const oc_rep_t *eps = link->value.object_array; eps != NULL;
          eps = eps->next) {
+      if (eps->type != OC_REP_OBJECT) {
+        continue;
+      }
       oc_endpoint_t *ep_new = update_endpoint(eps->value.object, endpoint, di);
       if (ep_new == NULL) {
         continue;
@@ -544,6 +573,25 @@ update_endpoints_from_links(oc_device_t *device, const oc_endpoint_t *endpoint,
   }
 }
 
+/* Find the device of a unicast GET /oic/res request: the device must still be
+ * in the cache or in the list of owned devices and its UUID must match the
+ * anchor of the response. */
+static oc_device_t *
+get_endpoints_find_device(void *user_data, const oc_uuid_t *di)
+{
+  if (user_data == NULL) {
+    return NULL;
+  }
+  oc_device_t *device = get_device_handle(di, oc_cache);
+  if (device == NULL) {
+    device = get_device_handle(di, oc_devices);
+  }
+  if (device != user_data) {
+    return NULL;
+  }
+  return device;
+}
+
 static void
 get_endpoints(oc_client_response_t *data)
 {
@@ -552,11 +600,10 @@ get_endpoints(oc_client_response_t *data)
   }
 
   oc_rep_t *links = data->payload;
-  if (links == NULL) {
+  if (links == NULL || links->type != OC_REP_OBJECT) {
     return;
   }
   const oc_string_t *anchor = NULL;
-  assert(links->type == OC_REP_OBJECT);
   for (oc_rep_t *link = links->value.object; link != NULL; link = link->next) {
     if (link->type == OC_REP_STRING &&
         oc_string_is_cstr_equal(&link->name, "anchor",
@@ -571,9 +618,14 @@ get_endpoints(oc_client_response_t *data)
   }
 
   oc_uuid_t di;
-  memset(&di, 0, sizeof(oc_uuid_t));
-  // skip "ocf://" prefix
-  oc_str_to_uuid(oc_string(*anchor) + 6, &di);
+  oc_discovery_anchor_to_di(anchor, &di);
+  oc_uuid_t wildcard;
+  memset(&wildcard, 0, sizeof(wildcard));
+  wildcard.id[0] = '*';
+  if (oc_uuid_is_empty(di) || oc_uuid_is_equal(di, wildcard)) {
+    OC_ERR("oc_obt: invalid anchor");
+    return;
+  }
   const oc_uuid_t *my_uuid = oc_core_get_device_id(0);
   if (memcmp(my_uuid->id, di.id, OC_ARRAY_SIZE(di.id)) == 0) {
     return;
@@ -588,8 +640,10 @@ get_endpoints(oc_client_response_t *data)
       device = cache_new_device(oc_devices, &di, data->endpoint);
     }
   } else {
-    device = (oc_device_t *)data->user_data;
-    cb = (oc_discovery_cb_t *)device->ctx;
+    device = get_endpoints_find_device(data->user_data, &di);
+    if (device != NULL) {
+      cb = (oc_discovery_cb_t *)device->ctx;
+    }
   }
 
   if (device == NULL) {
@@ -606,6 +660,51 @@ get_endpoints(oc_client_response_t *data)
   cb->cb(&device->uuid, device->endpoint, cb->data);
 }
 
+static bool
+request_endpoints(oc_device_t *device)
+{
+  if (!oc_do_get("/oic/res", device->endpoint, "rt=oic.r.doxm", &get_endpoints,
+                 HIGH_QOS, device)) {
+    OC_ERR("Could not send GET request to /oic/res");
+    return false;
+  }
+  return true;
+}
+
+#ifdef OC_TEST
+
+oc_device_t *
+oc_obt_cache_device(const oc_uuid_t *uuid, const oc_endpoint_t *endpoint)
+{
+  return cache_new_device(oc_cache, uuid, endpoint);
+}
+
+void
+oc_obt_free_device(oc_device_t *device)
+{
+  free_device(device);
+}
+
+bool
+oc_obt_request_endpoints(oc_device_t *device)
+{
+  return request_endpoints(device);
+}
+
+bool
+oc_obt_is_get_endpoints_handler(oc_response_handler_t handler)
+{
+  return handler == get_endpoints;
+}
+
+void
+oc_obt_handle_get_endpoints(oc_client_response_t *data)
+{
+  get_endpoints(data);
+}
+
+#endif /* OC_TEST */
+
 static void
 obt_check_owned(oc_client_response_t *data)
 {
@@ -614,6 +713,8 @@ obt_check_owned(oc_client_response_t *data)
   }
 
   oc_uuid_t uuid;
+  memset(&uuid, 0, sizeof(uuid));
+  bool has_uuid = false;
   int owned = -1;
   const oc_rep_t *rep = data->payload;
 
@@ -622,7 +723,9 @@ obt_check_owned(oc_client_response_t *data)
     case OC_REP_STRING:
       if (oc_string_len(rep->name) == 10 &&
           memcmp(oc_string(rep->name), "deviceuuid", 10) == 0) {
-        oc_str_to_uuid(oc_string(rep->value.string), &uuid);
+        has_uuid = oc_str_to_uuid_v1(oc_string(rep->value.string),
+                                     oc_string_len(rep->value.string),
+                                     &uuid) == OC_UUID_ID_SIZE;
       }
       break;
     case OC_REP_BOOL:
@@ -637,7 +740,7 @@ obt_check_owned(oc_client_response_t *data)
     rep = rep->next;
   }
 
-  if (owned == -1) {
+  if (owned == -1 || !has_uuid) {
     return;
   }
 
@@ -654,10 +757,7 @@ obt_check_owned(oc_client_response_t *data)
     return;
   }
   device->ctx = data->user_data;
-  if (!oc_do_get("/oic/res", device->endpoint, "rt=oic.r.doxm", &get_endpoints,
-                 HIGH_QOS, device)) {
-    OC_ERR("Could not send GET request to /oic/res");
-  }
+  request_endpoints(device);
 }
 
 /* Unowned device discovery */
@@ -2916,6 +3016,10 @@ decode_cred(oc_rep_t *rep, oc_sec_creds_t *creds)
                          memcmp(oc_string(cred->name), "roleid", 6) == 0) {
                 while (data != NULL) {
                   len = oc_string_len(data->name);
+                  if (data->type != OC_REP_STRING) {
+                    data = data->next;
+                    continue;
+                  }
                   if (len == 4 &&
                       memcmp(oc_string(data->name), "role", 4) == 0) {
                     oc_new_string(&cr->role.role, oc_string(data->value.string),
@@ -3150,6 +3254,7 @@ oc_obt_delete_cred_by_credid(const oc_uuid_t *uuid, int credid,
 static bool
 decode_acl(oc_rep_t *rep, oc_sec_acl_t *acl)
 {
+  OC_LIST_STRUCT_INIT(acl, subjects);
   size_t len = 0;
   while (rep != NULL) {
     len = oc_string_len(rep->name);
@@ -3160,8 +3265,10 @@ decode_acl(oc_rep_t *rep, oc_sec_acl_t *acl)
       }
       break;
     case OC_REP_OBJECT_ARRAY: {
+      if (len != 7 || memcmp(oc_string(rep->name), "aclist2", 7) != 0) {
+        break;
+      }
       oc_rep_t *aclist2 = rep->value.object_array;
-      OC_LIST_STRUCT_INIT(acl, subjects);
 
       while (aclist2 != NULL) {
         oc_sec_ace_t *ac = (oc_sec_ace_t *)oc_memb_alloc(&oc_aces_m);
@@ -3189,8 +3296,15 @@ decode_acl(oc_rep_t *rep, oc_sec_acl_t *acl)
               resources = ace->value.object_array;
             break;
           case OC_REP_OBJECT: {
+            if (len != 7 || memcmp(oc_string(ace->name), "subject", 7) != 0) {
+              break;
+            }
             oc_rep_t *sub = ace->value.object;
             while (sub != NULL) {
+              if (sub->type != OC_REP_STRING) {
+                sub = sub->next;
+                continue;
+              }
               len = oc_string_len(sub->name);
               if (len == 4 && memcmp(oc_string(sub->name), "uuid", 4) == 0) {
                 oc_str_to_uuid(oc_string(sub->value.string), &ac->subject.uuid);

@@ -249,6 +249,28 @@ int oc_obt_general_delete(const oc_uuid_t *uuid, const char *query,
                           const char *url, oc_response_handler_t cb,
                           void *data);
 
+#ifdef OC_TEST
+
+/** @brief Add a device to the cache of unowned devices (for testing). */
+oc_device_t *oc_obt_cache_device(const oc_uuid_t *uuid,
+                                 const oc_endpoint_t *endpoint) OC_NONNULL();
+
+/** @brief Free a device of the cache or of the owned devices (for testing). */
+void oc_obt_free_device(oc_device_t *device) OC_NONNULL();
+
+/** @brief Send GET /oic/res to the device to update its endpoints (for
+ * testing). */
+bool oc_obt_request_endpoints(oc_device_t *device) OC_NONNULL();
+
+/** @brief Check if the handler is the handler of GET /oic/res responses (for
+ * testing). */
+bool oc_obt_is_get_endpoints_handler(oc_response_handler_t handler);
+
+/** @brief Handle a response to GET /oic/res (for testing). */
+void oc_obt_handle_get_endpoints(oc_client_response_t *data) OC_NONNULL();
+
+#endif /* OC_TEST */
+
 #ifdef OC_PKI
 
 typedef struct oc_obt_generate_root_cert_data_t

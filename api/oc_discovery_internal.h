@@ -24,6 +24,7 @@
 #include "oc_config.h"
 #include "oc_endpoint.h"
 #include "oc_ri.h"
+#include "oc_uuid.h"
 #include "util/oc_features.h"
 
 #include <stdbool.h>
@@ -79,6 +80,20 @@ oc_discovery_flags_t oc_discovery_process_payload(const uint8_t *payload,
                                                   oc_client_handler_t handler,
                                                   const oc_endpoint_t *endpoint,
                                                   void *user_data);
+
+#ifdef OC_CLIENT
+/**
+ * @brief Parse the device ID from the anchor "ocf://<di>" of a link.
+ *
+ * The length and the "ocf://" prefix of the anchor are checked; the device ID
+ * is set to zero if the anchor is not a valid device ID.
+ *
+ * @param anchor anchor of a link (cannot be NULL)
+ * @param[out] di parsed device ID (cannot be NULL)
+ */
+void oc_discovery_anchor_to_di(const oc_string_t *anchor, oc_uuid_t *di)
+  OC_NONNULL();
+#endif /* OC_CLIENT */
 
 /**
  * @brief Determine whether to filter out endpoint from the resource.
