@@ -2867,6 +2867,10 @@ decode_cred(oc_rep_t *rep, oc_sec_creds_t *creds)
         oc_rep_t *creds_array = rep->value.object_array;
         /* array of oic.sec.cred */
         while (creds_array != NULL) {
+          if (creds_array->type != OC_REP_OBJECT) {
+            creds_array = creds_array->next;
+            continue;
+          }
           oc_sec_cred_t *cr = (oc_sec_cred_t *)oc_memb_alloc(&oc_cred_m);
           if (!cr) {
             goto error_decode_cred;
@@ -3227,6 +3231,10 @@ decode_acl(oc_rep_t *rep, oc_sec_acl_t *acl)
       oc_rep_t *aclist2 = rep->value.object_array;
 
       while (aclist2 != NULL) {
+        if (aclist2->type != OC_REP_OBJECT) {
+          aclist2 = aclist2->next;
+          continue;
+        }
         oc_sec_ace_t *ac = (oc_sec_ace_t *)oc_memb_alloc(&oc_aces_m);
         if (!ac) {
           goto error_decode_acl;
@@ -3300,6 +3308,10 @@ decode_acl(oc_rep_t *rep, oc_sec_acl_t *acl)
         }
 
         while (resources != NULL) {
+          if (resources->type != OC_REP_OBJECT) {
+            resources = resources->next;
+            continue;
+          }
           oc_ace_res_t *res = (oc_ace_res_t *)oc_memb_alloc(&oc_res_m);
           if (!res) {
             goto error_decode_acl;
