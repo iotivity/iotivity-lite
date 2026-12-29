@@ -284,4 +284,57 @@ TEST_F(TestObtDiscovery, FreeDeviceDetachesPendingRequest)
                        isGetEndpointsRequestWithoutDevice, nullptr));
 }
 
+TEST_F(TestObtDiscovery, NoValidEndpointsKeepsCurrentEndpoints)
+{
+  oc_uuid_t uuid{};
+  oc_gen_uuid(&uuid);
+  oc_device_t *device = oc_obt_cache_device(&uuid, &endpoint_);
+  ASSERT_NE(nullptr, device);
+  const oc_endpoint_t *ep = device->endpoint;
+
+  oc::RepPool pool{};
+  encodeLink(anchorForUUID(uuid),
+             [](CborEncoder &eps_array) { encodeIntEp(eps_array, 42); });
+  auto rep = pool.ParsePayload();
+  ASSERT_NE(nullptr, rep.get());
+  handleResponse(rep.get(), device);
+  EXPECT_EQ(ep, device->endpoint);
+}
+
+TEST_F(TestObtDiscovery, ShutdownDetachesPendingRequest)
+{
+  oc_uuid_t uuid{};
+  oc_gen_uuid(&uuid);
+  oc_device_t *device = oc_obt_cache_device(&uuid, &endpoint_);
+  ASSERT_NE(nullptr, device);
+  ASSERT_TRUE(oc_obt_request_endpoints(device));
+
+  oc_obt_shutdown();
+  EXPECT_EQ(nullptr, oc_client_cb_find_by_filter(isGetEndpointsRequestForDevice,
+                                                 device));
+  const oc_client_cb_t *cb =
+    oc_client_cb_find_by_filter(isGetEndpointsRequestWithoutDevice, nullptr);
+  ASSERT_NE(nullptr, cb);
+
+  // a new device with the same UUID (possibly at the same address) is not
+  // updated by the response to the old request
+  oc_device_t *new_device = oc_obt_cache_device(&uuid, &endpoint_);
+  ASSERT_NE(nullptr, new_device);
+  const oc_endpoint_t *ep = new_device->endpoint;
+  oc::RepPool pool{};
+  encodeLink(anchorForUUID(uuid), [](CborEncoder &eps_array) {
+    encodeStringEp(eps_array, newEndpointAddress());
+  });
+  auto rep = pool.ParsePayload();
+  ASSERT_NE(nullptr, rep.get());
+  handleResponse(rep.get(), cb->user_data);
+  EXPECT_EQ(ep, new_device->endpoint);
+
+  // the real response to the detached request is ignored
+  oc::TestDevice::PoolEventsMsV1(200ms);
+  EXPECT_EQ(nullptr, oc_client_cb_find_by_filter(
+                       isGetEndpointsRequestWithoutDevice, nullptr));
+  EXPECT_EQ(ep, new_device->endpoint);
+}
+
 #endif /* OC_SECURITY && OC_CLIENT && OC_TEST */

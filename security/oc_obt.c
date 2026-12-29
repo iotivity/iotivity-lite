@@ -237,9 +237,19 @@ cache_new_device(oc_list_t list, const oc_uuid_t *uuid,
     device = device->next;
   }
 
+  oc_endpoint_t *ep = oc_new_endpoint();
+  if (!ep) {
+    // an existing device is kept unchanged, it can be referenced by pending
+    // requests
+    return NULL;
+  }
+  memcpy(ep, endpoint, sizeof(oc_endpoint_t));
+  ep->next = NULL;
+
   if (!device) {
     device = oc_memb_alloc(&oc_devices_s);
     if (!device) {
+      oc_free_server_endpoints(ep);
       return NULL;
     }
     memcpy(device->uuid.id, uuid->id, OC_ARRAY_SIZE(uuid->id));
@@ -249,17 +259,7 @@ cache_new_device(oc_list_t list, const oc_uuid_t *uuid,
   if (device->endpoint) {
     oc_free_server_endpoints(device->endpoint);
   }
-
-  oc_endpoint_t *ep = oc_new_endpoint();
-  if (!ep) {
-    oc_list_remove(list, device);
-    oc_memb_free(&oc_devices_s, device);
-    return NULL;
-  }
-
-  memcpy(ep, endpoint, sizeof(oc_endpoint_t));
   device->endpoint = ep;
-  ep->next = NULL;
   return device;
 }
 
@@ -541,10 +541,12 @@ update_endpoint(const oc_rep_t *eps, const oc_endpoint_t *endpoint,
   return NULL;
 }
 
-static void
-update_endpoints_from_links(oc_device_t *device, const oc_endpoint_t *endpoint,
-                            const oc_uuid_t *di, const oc_rep_t *links)
+/* Parse the endpoints of the links, return NULL if there are none. */
+static oc_endpoint_t *
+parse_endpoints_from_links(const oc_endpoint_t *endpoint, const oc_uuid_t *di,
+                           const oc_rep_t *links)
 {
+  oc_endpoint_t *eps_head = NULL;
   oc_endpoint_t *eps_cur = NULL;
   for (const oc_rep_t *link = links; link != NULL; link = link->next) {
     if (link->type != OC_REP_OBJECT_ARRAY ||
@@ -567,10 +569,11 @@ update_endpoints_from_links(oc_device_t *device, const oc_endpoint_t *endpoint,
         eps_cur = eps_cur->next;
       } else {
         eps_cur = ep_new;
-        device->endpoint = eps_cur;
+        eps_head = eps_cur;
       }
     }
   }
+  return eps_head;
 }
 
 /* Find the device of a unicast GET /oic/res request: the device must still be
@@ -650,11 +653,17 @@ get_endpoints(oc_client_response_t *data)
     return;
   }
 
+  oc_endpoint_t *eps =
+    parse_endpoints_from_links(data->endpoint, &di, links->value.object);
+  if (eps == NULL) {
+    // keep the current endpoints of the device
+    OC_ERR("oc_obt: no valid endpoints in the response");
+    return;
+  }
   oc_free_server_endpoints(device->endpoint);
-  device->endpoint = NULL;
-  update_endpoints_from_links(device, data->endpoint, &di, links->value.object);
+  device->endpoint = eps;
 
-  if (!is_item_in_list(oc_discovery_cbs, cb) || device->endpoint == NULL) {
+  if (!is_item_in_list(oc_discovery_cbs, cb)) {
     return;
   }
   cb->cb(&device->uuid, device->endpoint, cb->data);
@@ -3914,17 +3923,16 @@ oc_obt_init(void)
 void
 oc_obt_shutdown(void)
 {
-  oc_device_t *device = (oc_device_t *)oc_list_pop(oc_cache);
+  // free_device also detaches the pending requests of the device
+  oc_device_t *device = (oc_device_t *)oc_list_head(oc_cache);
   while (device) {
-    oc_free_server_endpoints(device->endpoint);
-    oc_memb_free(&oc_devices_s, device);
-    device = (oc_device_t *)oc_list_pop(oc_cache);
+    free_device(device);
+    device = (oc_device_t *)oc_list_head(oc_cache);
   }
-  device = (oc_device_t *)oc_list_pop(oc_devices);
+  device = (oc_device_t *)oc_list_head(oc_devices);
   while (device) {
-    oc_free_server_endpoints(device->endpoint);
-    oc_memb_free(&oc_devices_s, device);
-    device = (oc_device_t *)oc_list_pop(oc_devices);
+    free_device(device);
+    device = (oc_device_t *)oc_list_head(oc_devices);
   }
   oc_discovery_cb_t *cb = (oc_discovery_cb_t *)oc_list_head(oc_discovery_cbs);
   while (cb) {
