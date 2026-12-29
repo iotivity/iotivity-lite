@@ -17,6 +17,8 @@ sys.path.append(parentdir)
 import signal
 import simplejson as json
 import threading
+import functools
+import logging
 from types import SimpleNamespace
 
 from flask import Flask, render_template, send_from_directory, request, session, redirect
@@ -90,13 +92,44 @@ def check_authentication():
     return ('Unauthorized: open the URL with the access token printed on the console of obt_web.py\n',
             401, {'Content-Type': 'text/plain; charset=utf-8'})
 
+#Socket.IO sessions which passed the authentication in the connect handler
+AUTHENTICATED_SIDS = set()
+AUTHENTICATED_SIDS_LOCK = threading.Lock()
+
 @socketio.on('connect')
 def handle_connect(auth=None):
-    if is_authenticated():
+    if is_authenticated() or (isinstance(auth, dict) and is_valid_token(auth.get('token'))):
+        with AUTHENTICATED_SIDS_LOCK:
+            AUTHENTICATED_SIDS.add(request.sid)
         return True
-    if isinstance(auth, dict) and is_valid_token(auth.get('token')):
+    #returning False refuses the connection in all versions of Flask-SocketIO
+    return False
+
+@socketio.on('disconnect')
+def handle_disconnect(*args):
+    with AUTHENTICATED_SIDS_LOCK:
+        AUTHENTICATED_SIDS.discard(request.sid)
+
+def authenticated_only(f):
+    """An event of a Socket.IO session that did not pass the authentication is ignored."""
+    @functools.wraps(f)
+    def wrapped(*args, **kwargs):
+        with AUTHENTICATED_SIDS_LOCK:
+            authenticated = request.sid in AUTHENTICATED_SIDS
+        if not authenticated:
+            return None
+        return f(*args, **kwargs)
+    return wrapped
+
+class RedactTokenFilter(logging.Filter):
+    """Removes the access token from the request log."""
+    def filter(self, record):
+        record.msg = re.sub(r'token=[^\s&"]+', 'token=<redacted>', str(record.msg))
+        if record.args:
+            record.args = tuple(re.sub(r'token=[^\s&"]+', 'token=<redacted>', a) if isinstance(a, str) else a for a in record.args)
         return True
-    raise ConnectionRefusedError('unauthorized')
+
+logging.getLogger('werkzeug').addFilter(RedactTokenFilter())
 
 def is_valid_uuid(uuid):
     return isinstance(uuid, str) and UUID_RE.match(uuid) is not None
@@ -135,6 +168,7 @@ Listen for incoming connections from website
 Discover unowned, owned then resources
 """
 @socketio.on('discover_devices')
+@authenticated_only
 def handle_event(data):
     #print("Discover Unowned Devices"+data);
     #The UUID is provided by the device, only devices with a canonical UUID are used
@@ -154,12 +188,14 @@ def handle_event(data):
 
 
 @socketio.on('onboard_device')
+@authenticated_only
 def handle_onboard(data):
     print("Onboard Device:{}".format(data))
     device = json.loads(data, object_hook=lambda d: SimpleNamespace(**d))
     onboard_device = my_iotivity.onboard_device(device)
 
 @socketio.on('request_random_pin')
+@authenticated_only
 def handle_random_pin_request(data):
     print("Random PIN:{}".format(data))
     device = json.loads(data, object_hook=lambda d: SimpleNamespace(**d))
@@ -167,11 +203,13 @@ def handle_random_pin_request(data):
     socketio.emit('random_pin_request_return',to_json(random_pin_ret))
 
 @socketio.on('offboard_device')
+@authenticated_only
 def handle_offonboard(data):
     print("Offboard Device:{}".format(data))
     onboard_device = my_iotivity.offboard_device(data)
 
 @socketio.on('provision_credentials')
+@authenticated_only
 def handle_pairwise(data):
     print("Provision Pairwise Device:{}".format(data))
     credentials = json.loads(data, object_hook=lambda d: SimpleNamespace(**d))
@@ -180,6 +218,7 @@ def handle_pairwise(data):
         provision = my_iotivity.provision_pairwise(target,credentials.source_device)
 
 @socketio.on('provision_ace')
+@authenticated_only
 def handle_pairwise(data):
     print("Provision ACE:{}".format(data))
     ace = json.loads(data, object_hook=lambda d: SimpleNamespace(**d))
@@ -193,28 +232,33 @@ def handle_pairwise(data):
         provision = my_iotivity.provision_ace(ace.target_device,str(subject),str(href),crudn)
 
 @socketio.on('discover_diplomats')
+@authenticated_only
 def discover_diplomats(data):
     diplomat = my_iotivity.discover_diplomats()
     print("Diplomat:{}".format(to_json(diplomat)))
     socketio.emit('discover_diplomats',to_json(diplomat))
 
 @socketio.on('set_diplomat_observe')
+@authenticated_only
 def diplomat_set_observe(state):
     diplomat = my_iotivity.diplomat_set_observe(state)
     socketio.emit('diplomat_state',to_json(diplomat))
 
 @socketio.on('send_command')
+@authenticated_only
 def send_command(uuid,device_type,command,resource,value):
     #print("Device:{},Device Type:{},Command:{},Resource:{},Value:{}".format(uuid,device_type,command,resource,value))
     ret = my_iotivity.client_command(uuid,device_type,command,resource,value)
 
 @socketio.on('get_obt_uuid')
+@authenticated_only
 def get_obt_uuid():
     uuid = my_iotivity.get_obt_uuid()
     print(uuid)
     socketio.emit('obt_uuid',to_json({"uuid":uuid}))
 
 @socketio.on('disocnnect')
+@authenticated_only
 def send_disconnect():
     print("diconnected")
 
