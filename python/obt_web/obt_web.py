@@ -11,6 +11,7 @@ import hmac
 import ipaddress
 import re
 import secrets
+import socket
 currentdir = os.path.dirname(os.path.realpath(__file__))
 parentdir = os.path.dirname(currentdir)
 sys.path.append(parentdir)
@@ -271,12 +272,17 @@ def send_disconnect():
 #    socketio.emit('my_response', {'data': 'Connected', 'count': 0})
 
 def is_loopback_host(host):
-    if host == 'localhost':
-        return True
+    """True if every address of the host is a loopback address (a host name is resolved)."""
     try:
         return ipaddress.ip_address(host).is_loopback
     except ValueError:
+        pass
+    try:
+        infos = socket.getaddrinfo(host, None)
+    except OSError:
         return False
+    addresses = {info[4][0] for info in infos}
+    return len(addresses) > 0 and all(ipaddress.ip_address(a.split('%')[0]).is_loopback for a in addresses)
 
 def parse_args():
     parser = argparse.ArgumentParser(description='OCF web onboarding tool (sample, for development only)')
