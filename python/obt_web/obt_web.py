@@ -88,8 +88,11 @@ def check_authentication():
     if token is not None and is_valid_token(token):
         session.clear()
         session['authenticated'] = True
-        #Remove the token from the address bar and history
-        return redirect(request.path)
+        #Remove the token from the address bar and history, the response with the token is not cached
+        response = redirect(request.path)
+        response.headers['Cache-Control'] = 'no-store'
+        response.headers['Referrer-Policy'] = 'no-referrer'
+        return response
     return ('Unauthorized: open the URL with the access token printed on the console of obt_web.py\n',
             401, {'Content-Type': 'text/plain; charset=utf-8'})
 
