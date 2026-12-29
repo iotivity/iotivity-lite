@@ -41,6 +41,7 @@ dps_verify_certificate_data_new(oc_tls_pki_verification_params_t orig_verify)
   vcd->fingerprint_verified = false;
   vcd->chain_error = false;
   vcd->last_depth = -1;
+  vcd->ignored_flags = 0;
   return vcd;
 }
 
@@ -173,8 +174,10 @@ dps_verify_certificate(oc_tls_peer_t *peer, const mbedtls_x509_crt *crt,
   }
 
   // mbedTLS verifies the chain from the top (highest depth) to the end-entity
-  // certificate (depth 0), a depth that does not decrease starts a new chain
-  if (cb_data->last_depth < 0 || depth >= cb_data->last_depth) {
+  // certificate (depth 0) and the depth decreases by one with each
+  // certificate, any other depth starts a new chain (e.g. after the
+  // verification of the previous chain was aborted by another callback)
+  if (cb_data->last_depth < 0 || depth != cb_data->last_depth - 1) {
     dps_verify_certificate_data_reset(cb_data);
   }
   cb_data->last_depth = depth;
@@ -204,6 +207,9 @@ dps_verify_certificate(oc_tls_peer_t *peer, const mbedtls_x509_crt *crt,
   // restore dps configuration
   peer->verify_certificate = dps_verify.verify_certificate;
   peer->user_data = dps_verify.user_data;
+  if (flags != NULL) {
+    *flags &= ~cb_data->ignored_flags;
+  }
 
   bool cert_error = ret != 0 || (flags != NULL && *flags != 0);
   // an error of any certificate in the chain is remembered until the

@@ -31,9 +31,11 @@ extern "C" {
 
 #include "mbedtls/build_info.h"
 #include "mbedtls/md.h"
+#include "mbedtls/x509.h"
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 /**
  * @brief User data for custom certificate verification function that stores the
@@ -48,7 +50,15 @@ typedef struct
   bool chain_error; ///< a certificate of the chain being verified has an error
   int last_depth;   ///< depth of the previously verified certificate of the
                     ///< chain, -1 if no chain is being verified
+  uint32_t ignored_flags; ///< verification flags (MBEDTLS_X509_BADCERT_*)
+                          ///< that are not errors, they are removed from the
+                          ///< flags before the chain is evaluated
 } dps_verify_certificate_data_t;
+
+/// @brief Verification flags ignored when the time of the device is fetched
+/// (the device may not have the correct time yet).
+#define DPS_VERIFY_CERTIFICATE_TIME_IGNORED_FLAGS                              \
+  ((uint32_t)(MBEDTLS_X509_BADCERT_EXPIRED | MBEDTLS_X509_BADCERT_FUTURE))
 
 /**
  * @brief Allocate and initialize custom user data for dps_verify_certificate
@@ -77,8 +87,13 @@ void dps_verify_certificate_data_free(void *data);
  * mbedTLS invokes the function for each certificate of the chain, starting at
  * the top of the chain and ending with the end-entity certificate (depth 0).
  * The state of the verification of a chain is kept in the user data of the
- * peer and it is reset when the end-entity certificate is verified or when
- * the verification of the chain fails.
+ * peer. It is reset when the end-entity certificate is verified, when the
+ * verification of the chain fails and when the depth of the certificate is not
+ * one less than the depth of the previous certificate (start of a new chain).
+ *
+ * Flags in dps_verify_certificate_data_t::ignored_flags are removed before the
+ * certificate is evaluated (used by the time fetch, which ignores the validity
+ * period of the certificates).
  *
  * If a fingerprint is not configured, then the result of the original
  * verification is used (errors are ignored if skip_verify is set).

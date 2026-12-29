@@ -602,8 +602,14 @@ uint16_t plgd_dps_pki_get_expiring_limit(const plgd_dps_context_t *ctx)
  * - a certificate of the chain matches the fingerprint and every certificate
  *   below it in the chain (towards the end-entity certificate, including the
  *   end-entity certificate) is correctly signed by its parent and has no other
- *   verification error. Errors of the matching certificate itself and of the
- *   certificates above it (e.g. a missing trust anchor) are ignored.
+ *   verification error (an expired or not yet valid certificate below the
+ *   matching certificate is an error). Errors of the matching certificate
+ *   itself and of the certificates above it (e.g. a missing trust anchor) are
+ *   ignored.
+ *
+ * When the time of the device is fetched from the DPS server with
+ * plgd_dps_set_skip_verify enabled, the validity period of the certificates is
+ * not verified (the device may not have the correct time yet).
  *
  * Otherwise the handshake fails. When the fingerprint is set,
  * plgd_dps_set_skip_verify does not disable the verification of the chain.
