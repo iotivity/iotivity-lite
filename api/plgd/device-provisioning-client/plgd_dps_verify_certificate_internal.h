@@ -42,7 +42,12 @@ extern "C" {
 typedef struct
 {
   oc_tls_pki_verification_params_t orig_verify;
-  bool fingerprint_verified;
+  bool fingerprint_verified; ///< a certificate of the chain being verified
+                             ///< matches the fingerprint and all certificates
+                             ///< below it have no error
+  bool chain_error; ///< a certificate of the chain being verified has an error
+  int last_depth;   ///< depth of the previously verified certificate of the
+                    ///< chain, -1 if no chain is being verified
 } dps_verify_certificate_data_t;
 
 /**
@@ -67,8 +72,22 @@ void dps_verify_certificate_data_free(void *data);
 
 /**
  * @brief Certificate verification function that invokes the original
- * verification function stored in the peers user data. If the original
- * verification fails then fingerprint verification runs if is enabled.
+ * verification function stored in the peers user data.
+ *
+ * mbedTLS invokes the function for each certificate of the chain, starting at
+ * the top of the chain and ending with the end-entity certificate (depth 0).
+ * The state of the verification of a chain is kept in the user data of the
+ * peer and it is reset when the end-entity certificate is verified or when
+ * the verification of the chain fails.
+ *
+ * If a fingerprint is not configured, then the result of the original
+ * verification is used (errors are ignored if skip_verify is set).
+ *
+ * If a fingerprint is configured, then the decision is made at depth 0: the
+ * chain is accepted if no certificate of the chain has an error, or if a
+ * certificate of the chain matches the fingerprint and no certificate below
+ * it (closer to the end-entity certificate) has an error. Otherwise the
+ * chain is rejected (skip_verify is ignored).
  *
  * @param peer (D)TLS peer (cannot be NULL)
  * @param crt certificate (cannot be NULL)
