@@ -24,12 +24,18 @@
 #error "ERROR: Please rebuild with OC_DYNAMIC_ALLOCATION"
 #endif /* !OC_DYNAMIC_ALLOCATION */
 
+#include "oc_certs.h"
 #include "oc_store.h"
 #include "port/oc_log_internal.h"
 #include "security/oc_certs_generate_internal.h"
 #include "security/oc_certs_internal.h"
+#include "security/oc_csr_internal.h"
+#include "security/oc_keypair_internal.h"
 #include "security/oc_obt_internal.h"
 #include "util/oc_secure_string_internal.h"
+
+#include "mbedtls/oid.h"
+#include "mbedtls/x509_csr.h"
 
 #define OC_OBT_CERTS_SERIAL_NUMBER_SIZE (20)
 
@@ -244,6 +250,108 @@ oc_obt_generate_role_cert_pem(oc_obt_generate_role_cert_data_t cert_data,
 #undef PERSONALIZATION_DATA
 
   return oc_certs_generate(&role_cert, buffer, buffer_size);
+}
+
+/* Check that the Common Name of the subject of the CSR contains the UUID of the
+ * device. Every Common Name with a UUID must contain the UUID of the device. */
+static bool
+obt_csr_subject_has_uuid(const mbedtls_x509_csr *csr, const oc_uuid_t *uuid)
+{
+  bool found = false;
+  for (const mbedtls_asn1_named_data *name = &csr->subject; name != NULL;
+       name = name->next) {
+    if (MBEDTLS_OID_CMP(MBEDTLS_OID_AT_CN, &name->oid) != 0) {
+      continue;
+    }
+    char uuid_str[OC_UUID_LEN] = { 0 };
+    if (!oc_certs_parse_CN_buffer_for_UUID(name->val, uuid_str,
+                                           OC_ARRAY_SIZE(uuid_str))) {
+      continue;
+    }
+    oc_uuid_t csr_uuid;
+    memset(&csr_uuid, 0, sizeof(csr_uuid));
+    if (oc_str_to_uuid_v1(uuid_str, OC_UUID_LEN - 1, &csr_uuid) !=
+          OC_UUID_ID_SIZE ||
+        !oc_uuid_is_equal(csr_uuid, *uuid)) {
+      OC_ERR("UUID in the subject of the CSR does not match the device");
+      return false;
+    }
+    found = true;
+  }
+  if (!found) {
+    OC_ERR("UUID of the device not found in the subject of the CSR");
+  }
+  return found;
+}
+
+int
+oc_obt_generate_cert_for_csr_pem(oc_obt_generate_cert_for_csr_data_t data,
+                                 unsigned char *buffer, size_t buffer_size)
+{
+  mbedtls_x509_csr csr;
+  mbedtls_x509_csr_init(&csr);
+  int ret = mbedtls_x509_csr_parse(&csr, data.csr, data.csr_size);
+  if (ret < 0) {
+    OC_ERR("unable to parse CSR %d", ret);
+    goto error;
+  }
+
+  if (!oc_sec_csr_validate(&csr, MBEDTLS_PK_ECKEY,
+                           oc_sec_certs_md_algorithms_allowed())) {
+    goto error;
+  }
+
+  // the subject of the certificate is the UUID of the device, the subject of
+  // the CSR is only checked
+  if (!obt_csr_subject_has_uuid(&csr, data.uuid)) {
+    goto error;
+  }
+  char subject[50] = { 0 };
+  if (!oc_certs_encode_CN_with_UUID(data.uuid, subject,
+                                    OC_ARRAY_SIZE(subject))) {
+    goto error;
+  }
+
+  uint8_t pub_key[OC_ECDSA_PUBKEY_SIZE] = { 0 };
+  ret = oc_sec_csr_extract_public_key(&csr, pub_key, OC_ARRAY_SIZE(pub_key));
+  if (ret < 0) {
+    goto error;
+  }
+  size_t pub_key_size = (size_t)ret;
+
+  if (data.roles == NULL) {
+    oc_obt_generate_identity_cert_data_t gen = {
+      .subject_name = subject,
+      .public_key = pub_key,
+      .public_key_size = pub_key_size,
+      .issuer_name = data.issuer_name,
+      .issuer_private_key = data.issuer_private_key,
+      .issuer_private_key_size = data.issuer_private_key_size,
+      .signature_md_alg = data.signature_md_alg,
+    };
+    ret = oc_obt_generate_identity_cert_pem(gen, buffer, buffer_size);
+  } else {
+    oc_obt_generate_role_cert_data_t gen = {
+      .roles = data.roles,
+      .subject_name = subject,
+      .public_key = pub_key,
+      .public_key_size = pub_key_size,
+      .issuer_name = data.issuer_name,
+      .issuer_private_key = data.issuer_private_key,
+      .issuer_private_key_size = data.issuer_private_key_size,
+      .signature_md_alg = data.signature_md_alg,
+    };
+    ret = oc_obt_generate_role_cert_pem(gen, buffer, buffer_size);
+  }
+  if (ret < 0) {
+    goto error;
+  }
+  mbedtls_x509_csr_free(&csr);
+  return ret;
+
+error:
+  mbedtls_x509_csr_free(&csr);
+  return -1;
 }
 
 #endif /* OC_SECURITY && OC_PKI */

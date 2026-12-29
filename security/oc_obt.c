@@ -1952,76 +1952,23 @@ err_device_cred:
 
 static int
 device_generate_cert_for_CSR(const unsigned char *csr, size_t csr_len,
-                             const oc_role_t *roles, unsigned char *pem_buffer,
-                             size_t pem_buffer_size)
+                             const oc_uuid_t *uuid, const oc_role_t *roles,
+                             unsigned char *pem_buffer, size_t pem_buffer_size)
 {
-  mbedtls_x509_csr c;
-  int ret = mbedtls_x509_csr_parse(&c, csr, csr_len);
-  if (ret < 0) {
-    OC_ERR("unable to parse CSR %d", ret);
-    return -1;
-  }
-
-  /**  5) validate csr
+  /**  5) validate csr and generate identity or role cert for the UUID of the
+   * device
    */
-  if (!oc_sec_csr_validate(&c, MBEDTLS_PK_ECKEY,
-                           oc_sec_certs_md_algorithms_allowed())) {
-    goto err_device_generate_cert_for_CSR;
-  }
-
-  char subject[512] = { 0 };
-  if (oc_sec_csr_extract_subject_DN(&c, subject, OC_ARRAY_SIZE(subject)) < 0) {
-    goto err_device_generate_cert_for_CSR;
-  }
-
-  uint8_t pub_key[OC_ECDSA_PUBKEY_SIZE] = { 0 };
-  ret = oc_sec_csr_extract_public_key(&c, pub_key, OC_ARRAY_SIZE(pub_key));
-  if (ret < 0) {
-    goto err_device_generate_cert_for_CSR;
-  }
-  size_t pub_key_size = (size_t)ret;
-
-  if (roles == NULL) {
-    /**  5) generate identity cert
-     */
-    oc_obt_generate_identity_cert_data_t gen = {
-      .subject_name = subject,
-      .public_key = pub_key,
-      .public_key_size = pub_key_size,
-      .issuer_name = g_root_subject,
-      .issuer_private_key = g_private_key,
-      .issuer_private_key_size = g_private_key_size,
-      .signature_md_alg = oc_sec_certs_md_signature_algorithm(),
-    };
-    ret = oc_obt_generate_identity_cert_pem(gen, pem_buffer, pem_buffer_size);
-    if (ret < 0) {
-      goto err_device_generate_cert_for_CSR;
-    }
-    mbedtls_x509_csr_free(&c);
-    return ret;
-  }
-  /**  5) generate role cert
-   */
-  oc_obt_generate_role_cert_data_t gen = {
+  oc_obt_generate_cert_for_csr_data_t gen = {
+    .csr = csr,
+    .csr_size = csr_len,
+    .uuid = uuid,
     .roles = roles,
-    .subject_name = subject,
-    .public_key = pub_key,
-    .public_key_size = pub_key_size,
     .issuer_name = g_root_subject,
     .issuer_private_key = g_private_key,
     .issuer_private_key_size = g_private_key_size,
     .signature_md_alg = oc_sec_certs_md_signature_algorithm(),
   };
-  ret = oc_obt_generate_role_cert_pem(gen, pem_buffer, pem_buffer_size);
-  if (ret < 0) {
-    goto err_device_generate_cert_for_CSR;
-  }
-  mbedtls_x509_csr_free(&c);
-  return ret;
-
-err_device_generate_cert_for_CSR:
-  mbedtls_x509_csr_free(&c);
-  return -1;
+  return oc_obt_generate_cert_for_csr_pem(gen, pem_buffer, pem_buffer_size);
 }
 
 static void
@@ -2055,9 +2002,9 @@ device_CSR(oc_client_response_t *data)
   csr_len++;
 
   unsigned char cert_pem[4096] = { '\0' };
-  int ret =
-    device_generate_cert_for_CSR((const unsigned char *)csr, csr_len, p->roles,
-                                 cert_pem, OC_ARRAY_SIZE(cert_pem));
+  int ret = device_generate_cert_for_CSR((const unsigned char *)csr, csr_len,
+                                         &p->device1->uuid, p->roles, cert_pem,
+                                         OC_ARRAY_SIZE(cert_pem));
   if (ret < 0) {
     goto err_device_CSR;
   }

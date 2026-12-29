@@ -360,6 +360,39 @@ int oc_obt_generate_role_cert_pem(oc_obt_generate_role_cert_data_t cert_data,
                                   unsigned char *buffer, size_t buffer_size)
   OC_NONNULL();
 
+typedef struct oc_obt_generate_cert_for_csr_data_t
+{
+  const unsigned char
+    *csr;                 ///< CSR in PEM format (including the nul-terminator)
+  size_t csr_size;        ///< size of the CSR
+  const oc_uuid_t *uuid;  ///< UUID of the device that sent the CSR
+  const oc_role_t *roles; ///< roles for a role certificate, NULL for an
+                          ///< identity certificate
+  const char *issuer_name;
+  const uint8_t *issuer_private_key;
+  size_t issuer_private_key_size;
+  mbedtls_md_type_t signature_md_alg;
+} oc_obt_generate_cert_for_csr_data_t;
+
+/**
+ * @brief Validate a CSR received from a device and generate an identity (or a
+ * role) certificate for it in PEM string format.
+ *
+ * The subject of the certificate is the UUID of the device (CN=uuid:<UUID>),
+ * the subject of the CSR is not copied. The CSR is rejected if the Common Name
+ * of its subject does not contain the UUID of the device.
+ *
+ * @param data the CSR, the device UUID and the issuer
+ * @param[out] buffer output buffer to store the PEM of the certificate
+ * (cannot be NULL)
+ * @param[in] buffer_size size of the output buffer
+ * @return 0 on success
+ * @return -1 on error
+ */
+int oc_obt_generate_cert_for_csr_pem(oc_obt_generate_cert_for_csr_data_t data,
+                                     unsigned char *buffer, size_t buffer_size)
+  OC_NONNULL();
+
 #endif /* OC_PKI */
 
 #ifdef __cplusplus
