@@ -28,6 +28,7 @@
 #include "api/cloud/oc_cloud_log_internal.h"
 #include "api/cloud/oc_cloud_manager_internal.h"
 #include "api/cloud/oc_cloud_store_internal.h"
+#include "api/oc_event_callback_internal.h"
 #include "api/oc_server_api_internal.h"
 #include "messaging/coap/conf.h"
 #include "oc_api.h"
@@ -88,6 +89,12 @@ cloud_deregister_on_reset_sync(oc_cloud_context_t *ctx, bool sync,
 static oc_event_callback_retval_t
 cloud_deregister_on_reset_async(void *data)
 {
+  // the parameter is owned by this callback and it is freed only here;
+  // oc_cloud_deregister_stop (called by cloud_context_clear) skips the
+  // currently processed callback, so it neither accesses nor frees it.
+  // The parameter is freed before the deregistration, because the
+  // deregistration allocates a new parameter from the same (possibly static)
+  // pool.
   cloud_api_param_t *p = (cloud_api_param_t *)data;
   oc_cloud_context_t *ctx = p->ctx;
   uint16_t timeout = p->timeout;
@@ -103,6 +110,11 @@ bool
 oc_cloud_deregister_on_reset(oc_cloud_context_t *ctx, bool sync,
                              uint16_t timeout)
 {
+  if ((ctx->store.status & OC_CLOUD_REGISTERED) == 0) {
+    OC_CLOUD_DBG("device(%zu) is not registered, skipping deregistration",
+                 ctx->device);
+    return false;
+  }
   cloud_manager_stop(ctx);
   if (sync) {
     return cloud_deregister_on_reset_sync(ctx, true, 0) == 0;
@@ -224,24 +236,27 @@ cloud_deregister_try_logged_in(oc_cloud_context_t *ctx,
 static oc_event_callback_retval_t
 cloud_deregister_refreshed_token_async(void *data)
 {
+  // on failure the parameter is freed only here (oc_cloud_deregister_stop
+  // skips the currently processed callback), on success it is owned by the
+  // request handler
   cloud_api_param_t *p = (cloud_api_param_t *)data;
+  oc_cloud_context_t *ctx = p->ctx;
+  uint16_t timeout = p->timeout;
   // short access token -> we can use it in query and deregister without login
-  if (oc_cloud_check_accesstoken_for_deregister(p->ctx)) {
-    if (cloud_deregister_by_request(p, p->timeout, true) != 0) {
+  if (oc_cloud_check_accesstoken_for_deregister(ctx)) {
+    if (cloud_deregister_by_request(p, timeout, true) != 0) {
       OC_CLOUD_ERR("Failed to deregister from cloud");
-      cloud_context_clear(p->ctx);
+      cloud_context_clear(ctx);
       oc_cloud_api_free_param(p);
     }
     return OC_EVENT_DONE;
   }
 
   // long access token -> we must login and then deregister without token
-  if (oc_cloud_do_login(p->ctx, cloud_deregister_try_logged_in, p,
-                        p->timeout) != 0) {
+  if (oc_cloud_do_login(ctx, cloud_deregister_try_logged_in, p, timeout) != 0) {
     OC_CLOUD_ERR("Failed to login to cloud for deregister");
-    cloud_context_clear(p->ctx);
+    cloud_context_clear(ctx);
     oc_cloud_api_free_param(p);
-    return OC_EVENT_DONE;
   }
   return OC_EVENT_DONE;
 }
@@ -263,6 +278,15 @@ cloud_deregister_try_refreshed_token(oc_cloud_context_t *ctx,
   // by oc_cloud_do_deregister is deallocated before new one is allocated
   oc_set_delayed_callback(p, cloud_deregister_refreshed_token_async, 0);
 }
+
+#ifdef OC_TEST
+void
+oc_cloud_deregister_on_refreshed_token(oc_cloud_context_t *ctx,
+                                       oc_cloud_status_t status, void *data)
+{
+  cloud_deregister_try_refreshed_token(ctx, status, data);
+}
+#endif /* OC_TEST */
 
 int
 oc_cloud_do_deregister(oc_cloud_context_t *ctx, bool sync, uint16_t timeout,
@@ -337,6 +361,36 @@ cloud_match_context(const void *cb_data, const void *filter_data)
   return p->ctx == ctx;
 }
 
+/*
+ * The currently processed delayed callback is the only owner of its parameter
+ * (it frees it or hands it over to a request), so it must not be scheduled for
+ * deletion with cloud_api_free_param. The parameter might already be released,
+ * so the check uses only the pointer and the parameter is not dereferenced.
+ */
+
+static bool
+cloud_match_context_refreshed_token(const void *cb_data,
+                                    const void *filter_data)
+{
+  if (oc_timed_event_callback_is_currently_processed(
+        cb_data, cloud_deregister_refreshed_token_async)) {
+    return false;
+  }
+  return cloud_match_context(cb_data, filter_data);
+}
+
+#ifdef OC_SECURITY
+static bool
+cloud_match_context_on_reset(const void *cb_data, const void *filter_data)
+{
+  if (oc_timed_event_callback_is_currently_processed(
+        cb_data, cloud_deregister_on_reset_async)) {
+    return false;
+  }
+  return cloud_match_context(cb_data, filter_data);
+}
+#endif /* OC_SECURITY */
+
 static void
 cloud_api_free_param(void *cb_data)
 {
@@ -348,12 +402,12 @@ void
 oc_cloud_deregister_stop(const oc_cloud_context_t *ctx)
 {
   oc_remove_delayed_callback_by_filter(cloud_deregister_refreshed_token_async,
-                                       cloud_match_context, ctx, true,
-                                       cloud_api_free_param);
+                                       cloud_match_context_refreshed_token, ctx,
+                                       true, cloud_api_free_param);
 #ifdef OC_SECURITY
   oc_remove_delayed_callback(ctx, cloud_deregister_context_clear_async);
   oc_remove_delayed_callback_by_filter(cloud_deregister_on_reset_async,
-                                       cloud_match_context, ctx, true,
+                                       cloud_match_context_on_reset, ctx, true,
                                        cloud_api_free_param);
 #endif /* OC_SECURITY */
 }

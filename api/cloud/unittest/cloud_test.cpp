@@ -399,6 +399,9 @@ TEST_F(TestCloudWithServer, oc_cloud_provision_conf_resource_with_started_cloud)
   EXPECT_TRUE(oc_string_view_is_equal(
     oc_string_view2(&ctx->registration_ctx.initial_server),
     oc_string_view(ci_server.data(), ci_server.length())));
+
+  // do not leak the started cloud manager to other tests
+  ASSERT_EQ(0, oc_cloud_manager_stop(ctx));
 }
 
 TEST_F(TestCloudWithServer, oc_cloud_action_to_str)
@@ -971,6 +974,119 @@ TEST_F(TestCloudWithServer, oc_cloud_deregister_with_login_fail_invalid_server)
   ASSERT_EQ(-1, oc_cloud_do_deregister(ctx, /*sync*/ false, /*timeout*/ 0, cbk,
                                        &cbk_called));
   EXPECT_FALSE(cbk_called);
+}
+
+#ifdef OC_SECURITY
+
+TEST_F(TestCloudWithServer, oc_cloud_deregister_on_reset_not_registered)
+{
+  oc_cloud_context_t *ctx = oc_cloud_get_context(kDeviceID);
+  ASSERT_NE(nullptr, ctx);
+  provisionCloud(ctx, "501");
+  // e.g. the sign-up is pending or it was refused
+  ctx->store.status = OC_CLOUD_INITIALIZED;
+
+  // no deregistration is scheduled, the caller must clear the context
+  EXPECT_FALSE(oc_cloud_deregister_on_reset(ctx, /*sync*/ false,
+                                            /*timeout*/ 1));
+  EXPECT_FALSE(oc_cloud_deregister_on_reset(ctx, /*sync*/ true,
+                                            /*timeout*/ 1));
+  oc::TestDevice::PoolEventsMsV1(50ms);
+  EXPECT_EQ(OC_CLOUD_INITIALIZED, ctx->store.status);
+
+  ASSERT_EQ(0, cloud_reset(kDeviceID, /*force*/ false, /*sync*/ false,
+                           /*timeout*/ 1));
+  EXPECT_TRUE(oc_string_is_empty(&ctx->store.uid));
+}
+
+TEST_F(TestCloudWithServer, oc_cloud_deregister_on_reset_async_fail)
+{
+  oc_cloud_context_t *ctx = oc_cloud_get_context(kDeviceID);
+  ASSERT_NE(nullptr, ctx);
+  provisionCloud(ctx, "501");
+  ASSERT_TRUE(oc_cloud_check_accesstoken_for_deregister(ctx));
+  ctx->store.status = OC_CLOUD_REGISTERED;
+  // the deregistration request cannot be sent
+  oc_endpoint_addresses_clear(&ctx->store.ci_servers);
+  oc_cloud_reset_endpoint(ctx);
+
+  // two concurrent resets, the second one must be removed by the context clear
+  // invoked by the first one
+  ASSERT_TRUE(oc_cloud_deregister_on_reset(ctx, /*sync*/ false,
+                                           /*timeout*/ 1));
+  ASSERT_TRUE(oc_cloud_deregister_on_reset(ctx, /*sync*/ false,
+                                           /*timeout*/ 1));
+  oc::TestDevice::PoolEventsMsV1(50ms);
+  // the context was cleared after the failed deregistration
+  EXPECT_EQ(0, ctx->store.status);
+  EXPECT_TRUE(oc_string_is_empty(&ctx->store.uid));
+}
+
+#endif /* OC_SECURITY */
+
+static void
+deregisterOnRefreshedTokenFail(oc_cloud_status_t status,
+                               oc_cloud_status_t refreshStatus,
+                               bool longAccessToken)
+{
+  oc_cloud_context_t *ctx = oc_cloud_get_context(kDeviceID);
+  ASSERT_NE(nullptr, ctx);
+  provisionCloud(ctx, "501");
+  if (longAccessToken) {
+    std::string token(COAP_MAX_HEADER_SIZE, 'a');
+    oc_set_string(&ctx->store.access_token, token.c_str(), token.length());
+    ASSERT_FALSE(oc_cloud_check_accesstoken_for_deregister(ctx));
+  } else {
+    ASSERT_TRUE(oc_cloud_check_accesstoken_for_deregister(ctx));
+  }
+  ctx->store.status = status;
+  ctx->store.cps = OC_CPS_DEREGISTERING;
+  // the login or the deregistration request cannot be sent
+  oc_endpoint_addresses_clear(&ctx->store.ci_servers);
+  oc_cloud_reset_endpoint(ctx);
+
+  bool cbk_called = false;
+  auto cbk = [](oc_cloud_context_t *, oc_cloud_status_t, void *user_data) {
+    *static_cast<bool *>(user_data) = true;
+  };
+  cloud_api_param_t *p =
+    oc_cloud_api_new_param(ctx, cbk, &cbk_called, /*timeout*/ 1);
+  ASSERT_NE(nullptr, p);
+  oc_cloud_deregister_on_refreshed_token(ctx, refreshStatus, p);
+  oc::TestDevice::PoolEventsMsV1(50ms);
+  EXPECT_FALSE(cbk_called);
+  // the context was cleared after the failure
+  EXPECT_EQ(0, ctx->store.status);
+  EXPECT_TRUE(oc_string_is_empty(&ctx->store.uid));
+}
+
+TEST_F(TestCloudWithServer, oc_cloud_deregister_refresh_token_fail)
+{
+  deregisterOnRefreshedTokenFail(OC_CLOUD_REGISTERED, OC_CLOUD_FAILURE,
+                                 /*longAccessToken*/ true);
+}
+
+TEST_F(TestCloudWithServer,
+       oc_cloud_deregister_refreshed_token_fail_deregister_short_access_token)
+{
+  deregisterOnRefreshedTokenFail(OC_CLOUD_REGISTERED, OC_CLOUD_REFRESHED_TOKEN,
+                                 /*longAccessToken*/ false);
+}
+
+TEST_F(TestCloudWithServer, oc_cloud_deregister_refreshed_token_fail_login)
+{
+  deregisterOnRefreshedTokenFail(OC_CLOUD_REGISTERED, OC_CLOUD_REFRESHED_TOKEN,
+                                 /*longAccessToken*/ true);
+}
+
+TEST_F(TestCloudWithServer,
+       oc_cloud_deregister_refreshed_token_fail_deregister_logged_in)
+{
+  // already logged in -> the login callback is invoked synchronously and the
+  // deregistration request fails
+  deregisterOnRefreshedTokenFail(
+    static_cast<oc_cloud_status_t>(OC_CLOUD_REGISTERED | OC_CLOUD_LOGGED_IN),
+    OC_CLOUD_REFRESHED_TOKEN, /*longAccessToken*/ true);
 }
 
 // TODO: async deregister steps with mocked cloud
