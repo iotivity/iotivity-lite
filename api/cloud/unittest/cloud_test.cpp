@@ -1046,9 +1046,11 @@ deregisterOnRefreshedTokenFail(oc_cloud_status_t status,
   oc_cloud_reset_endpoint(ctx);
 
   bool cbk_called = false;
-  auto cbk = [](oc_cloud_context_t *, oc_cloud_status_t, void *user_data) {
-    *static_cast<bool *>(user_data) = true;
-  };
+  auto cbk =
+    [](oc_cloud_context_t *, oc_cloud_status_t,
+       void *user_data) { // NOSONAR(cpp:S5008) the type of the callback
+      *static_cast<bool *>(user_data) = true;
+    };
   cloud_api_param_t *p =
     oc_cloud_api_new_param(ctx, cbk, &cbk_called, /*timeout*/ 1);
   ASSERT_NE(nullptr, p);
