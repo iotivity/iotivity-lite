@@ -23,7 +23,7 @@ import logging
 from types import SimpleNamespace
 
 from flask import Flask, render_template, send_from_directory, request, session, redirect
-from flask_socketio import SocketIO
+from flask_socketio import SocketIO, join_room
 from iotivity import Iotivity
 
 #hostapd integration
@@ -82,29 +82,34 @@ def is_authenticated():
 
 @app.before_request
 def check_authentication():
-    if is_authenticated():
-        return None
     token = request.args.get('token')
-    if token is not None and is_valid_token(token):
+    if is_authenticated():
+        if token is None:
+            return None
+    elif token is None or not is_valid_token(token):
+        return ('Unauthorized: open the URL with the access token printed on the console of obt_web.py\n',
+                401, {'Content-Type': 'text/plain; charset=utf-8'})
+    else:
         session.clear()
         session['authenticated'] = True
-        #Remove the token from the address bar and history, the response with the token is not cached
-        response = redirect(request.path)
-        response.headers['Cache-Control'] = 'no-store'
-        response.headers['Referrer-Policy'] = 'no-referrer'
-        return response
-    return ('Unauthorized: open the URL with the access token printed on the console of obt_web.py\n',
-            401, {'Content-Type': 'text/plain; charset=utf-8'})
+    #Remove the token from the address bar and history, the response with the token is not cached
+    response = redirect(request.path)
+    response.headers['Cache-Control'] = 'no-store'
+    response.headers['Referrer-Policy'] = 'no-referrer'
+    return response
 
 #Socket.IO sessions which passed the authentication in the connect handler
 AUTHENTICATED_SIDS = set()
 AUTHENTICATED_SIDS_LOCK = threading.Lock()
+AUTHENTICATED_ROOM = 'authenticated'
 
 @socketio.on('connect')
 def handle_connect(auth=None):
     if is_authenticated() or (isinstance(auth, dict) and is_valid_token(auth.get('token'))):
         with AUTHENTICATED_SIDS_LOCK:
             AUTHENTICATED_SIDS.add(request.sid)
+        #broadcasts go only to this room, so a refused or unauthenticated client gets no device data
+        join_room(AUTHENTICATED_ROOM)
         return True
     #returning False refuses the connection in all versions of Flask-SocketIO
     return False
@@ -177,18 +182,18 @@ def handle_event(data):
     #print("Discover Unowned Devices"+data);
     #The UUID is provided by the device, only devices with a canonical UUID are used
     unowned_devices_array = [d for d in my_iotivity.discover_unowned() if is_valid_uuid(d.uuid)]
-    socketio.emit('device_discovery',to_json(unowned_devices_array))
+    socketio.emit('device_discovery',to_json(unowned_devices_array), to=AUTHENTICATED_ROOM)
     for device in unowned_devices_array:
         resources_array = my_iotivity.discover_resources(device.uuid)
         #my_iotivity.get_doxm(device.uuid)
-        socketio.emit('resource_discovery',to_json(resources_array))
+        socketio.emit('resource_discovery',to_json(resources_array), to=AUTHENTICATED_ROOM)
     #print("Discover Owned Devices X"+data);
     owned_devices_array = [d for d in my_iotivity.discover_owned() if is_valid_uuid(d.uuid)]
-    socketio.emit('device_discovery',to_json(owned_devices_array))
+    socketio.emit('device_discovery',to_json(owned_devices_array), to=AUTHENTICATED_ROOM)
     for device in owned_devices_array:
         resources_array = my_iotivity.discover_resources(device.uuid)
         #my_iotivity.get_doxm(device.uuid)
-        socketio.emit('resource_discovery',to_json(resources_array))
+        socketio.emit('resource_discovery',to_json(resources_array), to=AUTHENTICATED_ROOM)
 
 
 @socketio.on('onboard_device')
@@ -204,7 +209,7 @@ def handle_random_pin_request(data):
     print("Random PIN:{}".format(data))
     device = json.loads(data, object_hook=lambda d: SimpleNamespace(**d))
     random_pin_ret = my_iotivity.request_random_pin(device)
-    socketio.emit('random_pin_request_return',to_json(random_pin_ret))
+    socketio.emit('random_pin_request_return',to_json(random_pin_ret), to=AUTHENTICATED_ROOM)
 
 @socketio.on('offboard_device')
 @authenticated_only
@@ -240,13 +245,13 @@ def handle_pairwise(data):
 def discover_diplomats(data):
     diplomat = my_iotivity.discover_diplomats()
     print("Diplomat:{}".format(to_json(diplomat)))
-    socketio.emit('discover_diplomats',to_json(diplomat))
+    socketio.emit('discover_diplomats',to_json(diplomat), to=AUTHENTICATED_ROOM)
 
 @socketio.on('set_diplomat_observe')
 @authenticated_only
 def diplomat_set_observe(state):
     diplomat = my_iotivity.diplomat_set_observe(state)
-    socketio.emit('diplomat_state',to_json(diplomat))
+    socketio.emit('diplomat_state',to_json(diplomat), to=AUTHENTICATED_ROOM)
 
 @socketio.on('send_command')
 @authenticated_only
@@ -259,7 +264,7 @@ def send_command(uuid,device_type,command,resource,value):
 def get_obt_uuid():
     uuid = my_iotivity.get_obt_uuid()
     print(uuid)
-    socketio.emit('obt_uuid',to_json({"uuid":uuid}))
+    socketio.emit('obt_uuid',to_json({"uuid":uuid}), to=AUTHENTICATED_ROOM)
 
 @socketio.on('disocnnect')
 @authenticated_only
@@ -291,7 +296,7 @@ def parse_args():
     parser = argparse.ArgumentParser(description='OCF web onboarding tool (sample, for development only)')
     parser.add_argument('--host', default=os.environ.get('OBT_WEB_HOST', DEFAULT_HOST),
                         help='address to listen on (default: env OBT_WEB_HOST or {})'.format(DEFAULT_HOST))
-    parser.add_argument('--port', type=int, default=int(os.environ.get('OBT_WEB_PORT', DEFAULT_PORT)),
+    parser.add_argument('--port', type=int, default=os.environ.get('OBT_WEB_PORT', str(DEFAULT_PORT)),
                         help='port to listen on (default: env OBT_WEB_PORT or {})'.format(DEFAULT_PORT))
     return parser.parse_args()
 
