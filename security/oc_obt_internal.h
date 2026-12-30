@@ -222,6 +222,16 @@ oc_device_t *oc_obt_get_cached_device_handle(const oc_uuid_t *uuid);
 oc_device_t *oc_obt_get_owned_device_handle(const oc_uuid_t *uuid);
 
 bool oc_obt_is_owned_device(const oc_uuid_t *uuid);
+
+/**
+ * @brief Check that the string is a UUID in the canonical text form
+ * (8-4-4-4-12 hexadecimal digits, both cases are accepted).
+ *
+ * @param str the string
+ * @param len the length of the string
+ * @return true if the string is a UUID
+ */
+bool oc_obt_is_uuid_str(const char *str, size_t len);
 oc_dostype_t oc_obt_parse_dos(oc_rep_t *rep);
 
 oc_otm_ctx_t *oc_obt_alloc_otm_ctx(void);
@@ -268,6 +278,14 @@ bool oc_obt_is_get_endpoints_handler(oc_response_handler_t handler);
 
 /** @brief Handle a response to GET /oic/res (for testing). */
 void oc_obt_handle_get_endpoints(oc_client_response_t *data) OC_NONNULL();
+
+/** @brief Test hook: decode the payload of /oic/sec/acl2, NULL on failure. The
+ * result is released by oc_obt_free_acl. */
+oc_sec_acl_t *oc_obt_decode_acl(oc_rep_t *rep);
+
+/** @brief Test hook: decode the payload of /oic/sec/cred, NULL on failure. The
+ * result is released by oc_obt_free_creds. */
+oc_sec_creds_t *oc_obt_decode_creds(oc_rep_t *rep);
 
 #endif /* OC_TEST */
 

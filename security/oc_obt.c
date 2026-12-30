@@ -56,6 +56,7 @@ check oc_config.h and make sure OC_STORAGE is defined if OC_SECURITY is defined.
 #include "util/oc_secure_string_internal.h"
 
 #include <assert.h>
+#include <ctype.h>
 #include <stdlib.h>
 
 OC_MEMB(oc_discovery_s, oc_discovery_cb_t, 1);
@@ -223,6 +224,26 @@ oc_obt_parse_dos(oc_rep_t *rep)
     rep = rep->next;
   }
   return s;
+}
+
+bool
+oc_obt_is_uuid_str(const char *str, size_t len)
+{
+  if (str == NULL || len != OC_UUID_LEN - 1) {
+    return false;
+  }
+  for (size_t i = 0; i < len; ++i) {
+    if (i == 8 || i == 13 || i == 18 || i == 23) {
+      if (str[i] != '-') {
+        return false;
+      }
+      continue;
+    }
+    if (!isxdigit((unsigned char)str[i])) {
+      return false;
+    }
+  }
+  return true;
 }
 
 static oc_device_t *
@@ -499,10 +520,13 @@ free_discovery_cb(void *data)
   return OC_EVENT_DONE;
 }
 
-static oc_endpoint_t *
+/* Parse the first usable endpoint of an item of eps. Return false only when
+ * the endpoint cannot be allocated, *out is NULL when there is none. */
+static bool
 update_endpoint(const oc_rep_t *eps, const oc_endpoint_t *endpoint,
-                const oc_uuid_t *di)
+                const oc_uuid_t *di, oc_endpoint_t **out)
 {
+  *out = NULL;
   for (const oc_rep_t *ep = eps; ep != NULL; ep = ep->next) {
     if (ep->type != OC_REP_STRING ||
         !oc_string_is_cstr_equal(&ep->name, "ep", OC_CHAR_ARRAY_LEN("ep"))) {
@@ -516,13 +540,13 @@ update_endpoint(const oc_rep_t *eps, const oc_endpoint_t *endpoint,
     }
     if (((endpoint->flags & IPV4) && (temp_ep.flags & IPV6)) ||
         ((endpoint->flags & IPV6) && (temp_ep.flags & IPV4))) {
-      return NULL;
+      return true;
     }
 
     oc_endpoint_t *ep_new = oc_new_endpoint();
     if (ep_new == NULL) {
       OC_ERR("oc_obt: cannot allocate endpoint");
-      return NULL;
+      return false;
     }
 
     memcpy(ep_new, &temp_ep, sizeof(oc_endpoint_t));
@@ -535,17 +559,21 @@ update_endpoint(const oc_rep_t *eps, const oc_endpoint_t *endpoint,
         oc_ipv6_endpoint_is_link_local(endpoint) == 0) {
       ep_new->addr.ipv6.scope = endpoint->addr.ipv6.scope;
     }
-    return ep_new;
+    *out = ep_new;
+    return true;
   }
 
-  return NULL;
+  return true;
 }
 
-/* Parse the endpoints of the links, return NULL if there are none. */
-static oc_endpoint_t *
+/* Parse the endpoints of the links, *out is NULL if there are none. Return
+ * false when an endpoint cannot be allocated, no endpoints are returned then.
+ */
+static bool
 parse_endpoints_from_links(const oc_endpoint_t *endpoint, const oc_uuid_t *di,
-                           const oc_rep_t *links)
+                           const oc_rep_t *links, oc_endpoint_t **out)
 {
+  *out = NULL;
   oc_endpoint_t *eps_head = NULL;
   oc_endpoint_t *eps_cur = NULL;
   for (const oc_rep_t *link = links; link != NULL; link = link->next) {
@@ -559,7 +587,11 @@ parse_endpoints_from_links(const oc_endpoint_t *endpoint, const oc_uuid_t *di,
       if (eps->type != OC_REP_OBJECT) {
         continue;
       }
-      oc_endpoint_t *ep_new = update_endpoint(eps->value.object, endpoint, di);
+      oc_endpoint_t *ep_new = NULL;
+      if (!update_endpoint(eps->value.object, endpoint, di, &ep_new)) {
+        oc_free_server_endpoints(eps_head);
+        return false;
+      }
       if (ep_new == NULL) {
         continue;
       }
@@ -573,7 +605,8 @@ parse_endpoints_from_links(const oc_endpoint_t *endpoint, const oc_uuid_t *di,
       }
     }
   }
-  return eps_head;
+  *out = eps_head;
+  return true;
 }
 
 /* Find the device of a unicast GET /oic/res request: the device must still be
@@ -634,12 +667,24 @@ get_endpoints(oc_client_response_t *data)
     return;
   }
 
+  // the response is parsed before the device is changed, the current
+  // endpoints of the device are kept when it has no usable endpoints
+  oc_endpoint_t *eps = NULL;
+  if (!parse_endpoints_from_links(data->endpoint, &di, links->value.object,
+                                  &eps)) {
+    return;
+  }
+  if (eps == NULL) {
+    OC_ERR("oc_obt: no valid endpoints in the response");
+    return;
+  }
+
   oc_discovery_cb_t *cb = NULL;
   oc_device_t *device = NULL;
   const oc_client_cb_t *ccb = (oc_client_cb_t *)data->client_cb;
   if (ccb->multicast) {
     cb = (oc_discovery_cb_t *)data->user_data;
-    if (links && oc_obt_is_owned_device(&di)) {
+    if (oc_obt_is_owned_device(&di)) {
       device = cache_new_device(oc_devices, &di, data->endpoint);
     }
   } else {
@@ -650,14 +695,7 @@ get_endpoints(oc_client_response_t *data)
   }
 
   if (device == NULL) {
-    return;
-  }
-
-  oc_endpoint_t *eps =
-    parse_endpoints_from_links(data->endpoint, &di, links->value.object);
-  if (eps == NULL) {
-    // keep the current endpoints of the device
-    OC_ERR("oc_obt: no valid endpoints in the response");
+    oc_free_server_endpoints(eps);
     return;
   }
   oc_free_server_endpoints(device->endpoint);
@@ -732,7 +770,9 @@ obt_check_owned(oc_client_response_t *data)
     case OC_REP_STRING:
       if (oc_string_len(rep->name) == 10 &&
           memcmp(oc_string(rep->name), "deviceuuid", 10) == 0) {
-        has_uuid = oc_str_to_uuid_v1(oc_string(rep->value.string),
+        has_uuid = oc_obt_is_uuid_str(oc_string(rep->value.string),
+                                      oc_string_len(rep->value.string)) &&
+                   oc_str_to_uuid_v1(oc_string(rep->value.string),
                                      oc_string_len(rep->value.string),
                                      &uuid) == OC_UUID_ID_SIZE;
       }
@@ -3371,6 +3411,39 @@ oc_obt_free_acl(oc_sec_acl_t *acl)
   }
   oc_memb_free(&oc_acl_m, acl);
 }
+
+#ifdef OC_TEST
+
+oc_sec_acl_t *
+oc_obt_decode_acl(oc_rep_t *rep)
+{
+  oc_sec_acl_t *acl = (oc_sec_acl_t *)oc_memb_alloc(&oc_acl_m);
+  if (acl == NULL) {
+    return NULL;
+  }
+  if (!decode_acl(rep, acl)) {
+    oc_obt_free_acl(acl);
+    return NULL;
+  }
+  return acl;
+}
+
+oc_sec_creds_t *
+oc_obt_decode_creds(oc_rep_t *rep)
+{
+  oc_sec_creds_t *creds = (oc_sec_creds_t *)oc_memb_alloc(&oc_creds_m);
+  if (creds == NULL) {
+    return NULL;
+  }
+  OC_LIST_STRUCT_INIT(creds, creds);
+  if (!decode_cred(rep, creds)) {
+    oc_obt_free_creds(creds);
+    return NULL;
+  }
+  return creds;
+}
+
+#endif /* OC_TEST */
 
 static void
 acl2_rsrc(oc_client_response_t *data)

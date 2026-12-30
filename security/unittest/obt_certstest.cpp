@@ -39,6 +39,7 @@
 #include "mbedtls/x509_csr.h"
 
 #include <algorithm>
+#include <cctype>
 #include <array>
 #include <cstdint>
 #include <string>
@@ -777,6 +778,34 @@ TEST_F(TestObtCertsForCSR, RejectAdditionalForeignUUID)
 TEST_F(TestObtCertsForCSR, RejectMissingUUID)
 {
   auto csr = generateCSR("CN=IoTivity-Lite Device", device_kp_);
+  ASSERT_FALSE(csr.empty());
+  std::vector<unsigned char> cert{};
+  EXPECT_GT(0, generateCertificate(csr, nullptr, cert));
+  EXPECT_GT(0, generateCertificate(csr, roles_.Head(), cert));
+}
+
+TEST_F(TestObtCertsForCSR, IdentityCertificateUppercaseUUID)
+{
+  std::array<char, OC_UUID_LEN> uuid{};
+  ASSERT_NE(-1, oc_uuid_to_str_v1(&device_uuid_, uuid.data(), uuid.size()));
+  std::string upper(uuid.data());
+  std::transform(upper.begin(), upper.end(), upper.begin(),
+                 [](unsigned char c) { return std::toupper(c); });
+  auto csr = generateCSR("CN=uuid:" + upper, device_kp_);
+  ASSERT_FALSE(csr.empty());
+  std::vector<unsigned char> cert{};
+  ASSERT_EQ(0, generateCertificate(csr, nullptr, cert));
+  checkSubjectIsDeviceUUID(cert);
+}
+
+TEST_F(TestObtCertsForCSR, RejectInvalidUUIDText)
+{
+  std::array<char, OC_UUID_LEN> uuid{};
+  ASSERT_NE(-1, oc_uuid_to_str_v1(&device_uuid_, uuid.data(), uuid.size()));
+  // a character that is not a hexadecimal digit
+  std::string invalid(uuid.data());
+  invalid[0] = 'g';
+  auto csr = generateCSR("CN=uuid:" + invalid, device_kp_);
   ASSERT_FALSE(csr.empty());
   std::vector<unsigned char> cert{};
   EXPECT_GT(0, generateCertificate(csr, nullptr, cert));

@@ -270,7 +270,8 @@ obt_csr_subject_has_uuid(const mbedtls_x509_csr *csr, const oc_uuid_t *uuid)
     }
     oc_uuid_t csr_uuid;
     memset(&csr_uuid, 0, sizeof(csr_uuid));
-    if (oc_str_to_uuid_v1(uuid_str, OC_UUID_LEN - 1, &csr_uuid) !=
+    if (!oc_obt_is_uuid_str(uuid_str, OC_UUID_LEN - 1) ||
+        oc_str_to_uuid_v1(uuid_str, OC_UUID_LEN - 1, &csr_uuid) !=
           OC_UUID_ID_SIZE ||
         !oc_uuid_is_equal(csr_uuid, *uuid)) {
       OC_ERR("UUID in the subject of the CSR does not match the device");
