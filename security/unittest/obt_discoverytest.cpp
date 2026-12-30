@@ -33,7 +33,6 @@
 #include "gtest/gtest.h"
 
 #include <array>
-#include <functional>
 #include <string>
 
 using namespace std::chrono_literals;
@@ -61,8 +60,8 @@ public:
   }
 
   // encode a response to GET /oic/res with a single link
-  static void encodeLink(const std::string &anchor,
-                         const std::function<void(CborEncoder &)> &encodeEps)
+  template<typename EncodeEps>
+  static void encodeLink(const std::string &anchor, const EncodeEps &encodeEps)
   {
     oc_rep_start_links_array();
     oc_rep_object_array_start_item(links);
@@ -89,7 +88,7 @@ public:
     oc_rep_object_array_end_item(eps);
   }
 
-  void handleResponse(oc_rep_t *payload, void *user_data)
+  void handleResponse(oc_rep_t *payload, oc_device_t *device)
   {
     oc_client_cb_t ccb{};
     ccb.multicast = false;
@@ -97,7 +96,7 @@ public:
     data.payload = payload;
     data.endpoint = &endpoint_;
     data.client_cb = &ccb;
-    data.user_data = user_data;
+    data.user_data = device;
     data.code = OC_STATUS_OK;
     oc_obt_handle_get_endpoints(&data);
   }
@@ -328,7 +327,7 @@ TEST_F(TestObtDiscovery, ShutdownDetachesPendingRequest)
   });
   auto rep = pool.ParsePayload();
   ASSERT_NE(nullptr, rep.get());
-  handleResponse(rep.get(), cb->user_data);
+  handleResponse(rep.get(), static_cast<oc_device_t *>(cb->user_data));
   EXPECT_EQ(ep, new_device->endpoint);
 
   // the real response to the detached request is ignored

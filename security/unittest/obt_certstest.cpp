@@ -661,7 +661,9 @@ public:
                                     mbedtls_ctr_drbg_random, &ctr_drbg) != 0) {
         csr.clear();
       } else {
-        csr.resize(strlen(reinterpret_cast<const char *>(csr.data())) + 1);
+        csr.resize(
+          strnlen(reinterpret_cast<const char *>(csr.data()), csr.size() - 1) +
+          1);
       }
     }
 
@@ -689,7 +691,9 @@ public:
     cert.resize(4096, '\0');
     int ret = oc_obt_generate_cert_for_csr_pem(data, cert.data(), cert.size());
     if (ret == 0) {
-      cert.resize(strlen(reinterpret_cast<const char *>(cert.data())) + 1);
+      cert.resize(
+        strnlen(reinterpret_cast<const char *>(cert.data()), cert.size() - 1) +
+        1);
     }
     return ret;
   }

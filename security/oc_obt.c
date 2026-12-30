@@ -269,7 +269,7 @@ static bool
 client_cb_filter_get_endpoints_for_device(const oc_client_cb_t *cb,
                                           const void *user_data)
 {
-  return cb->handler.response == get_endpoints && cb->user_data == user_data;
+  return cb->handler.response == &get_endpoints && cb->user_data == user_data;
 }
 
 /* Detach the pending GET /oic/res requests from the device, so that a late
@@ -703,7 +703,7 @@ oc_obt_request_endpoints(oc_device_t *device)
 bool
 oc_obt_is_get_endpoints_handler(oc_response_handler_t handler)
 {
-  return handler == get_endpoints;
+  return handler == &get_endpoints;
 }
 
 void
@@ -2846,6 +2846,16 @@ oc_obt_free_creds(oc_sec_creds_t *creds)
   oc_memb_free(&oc_creds_m, creds);
 }
 
+/* Items of an array of objects that are not objects are ignored. */
+static oc_rep_t *
+obt_rep_skip_non_objects(oc_rep_t *rep)
+{
+  while (rep != NULL && rep->type != OC_REP_OBJECT) {
+    rep = rep->next;
+  }
+  return rep;
+}
+
 static bool
 decode_cred(oc_rep_t *rep, oc_sec_creds_t *creds)
 {
@@ -2864,13 +2874,10 @@ decode_cred(oc_rep_t *rep, oc_sec_creds_t *creds)
     case OC_REP_OBJECT_ARRAY: {
       if (len == 5 && (memcmp(oc_string(rep->name), "creds", 5) == 0 ||
                        memcmp(oc_string(rep->name), "roles", 5) == 0)) {
-        oc_rep_t *creds_array = rep->value.object_array;
+        oc_rep_t *creds_array =
+          obt_rep_skip_non_objects(rep->value.object_array);
         /* array of oic.sec.cred */
         while (creds_array != NULL) {
-          if (creds_array->type != OC_REP_OBJECT) {
-            creds_array = creds_array->next;
-            continue;
-          }
           oc_sec_cred_t *cr = (oc_sec_cred_t *)oc_memb_alloc(&oc_cred_m);
           if (!cr) {
             goto error_decode_cred;
@@ -3005,7 +3012,7 @@ decode_cred(oc_rep_t *rep, oc_sec_creds_t *creds)
             }
             cred = cred->next;
           }
-          creds_array = creds_array->next;
+          creds_array = obt_rep_skip_non_objects(creds_array->next);
         }
       }
     } break;
@@ -3228,13 +3235,9 @@ decode_acl(oc_rep_t *rep, oc_sec_acl_t *acl)
       if (len != 7 || memcmp(oc_string(rep->name), "aclist2", 7) != 0) {
         break;
       }
-      oc_rep_t *aclist2 = rep->value.object_array;
+      oc_rep_t *aclist2 = obt_rep_skip_non_objects(rep->value.object_array);
 
       while (aclist2 != NULL) {
-        if (aclist2->type != OC_REP_OBJECT) {
-          aclist2 = aclist2->next;
-          continue;
-        }
         oc_sec_ace_t *ac = (oc_sec_ace_t *)oc_memb_alloc(&oc_aces_m);
         if (!ac) {
           goto error_decode_acl;
@@ -3257,7 +3260,7 @@ decode_acl(oc_rep_t *rep, oc_sec_acl_t *acl)
             break;
           case OC_REP_OBJECT_ARRAY:
             if (len == 9 && memcmp(oc_string(ace->name), "resources", 9) == 0)
-              resources = ace->value.object_array;
+              resources = obt_rep_skip_non_objects(ace->value.object_array);
             break;
           case OC_REP_OBJECT: {
             if (len != 7 || memcmp(oc_string(ace->name), "subject", 7) != 0) {
@@ -3308,10 +3311,6 @@ decode_acl(oc_rep_t *rep, oc_sec_acl_t *acl)
         }
 
         while (resources != NULL) {
-          if (resources->type != OC_REP_OBJECT) {
-            resources = resources->next;
-            continue;
-          }
           oc_ace_res_t *res = (oc_ace_res_t *)oc_memb_alloc(&oc_res_m);
           if (!res) {
             goto error_decode_acl;
@@ -3345,9 +3344,9 @@ decode_acl(oc_rep_t *rep, oc_sec_acl_t *acl)
             }
             resource = resource->next;
           }
-          resources = resources->next;
+          resources = obt_rep_skip_non_objects(resources->next);
         }
-        aclist2 = aclist2->next;
+        aclist2 = obt_rep_skip_non_objects(aclist2->next);
       }
     } break;
     default:
