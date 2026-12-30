@@ -837,13 +837,17 @@ TEST_F(TestPlgdTimeWithServer, FetchTimeInsecureReleasesCustomVerifyData)
   freed = 0;
   oc_pki_user_data_t verify_data{};
   verify_data.data = &freed;
-  verify_data.free = [](void *data) { ++*static_cast<int *>(data); };
-
-  auto fetch_handler = [](oc_status_t code, oc_clock_time_t time, void *data) {
-    oc::TestDevice::Terminate();
-    EXPECT_EQ(OC_STATUS_OK, code);
-    *static_cast<oc_clock_time_t *>(data) = time;
+  verify_data.free = [](void *data) { // NOSONAR(cpp:S5008) the type of the API
+    ++*static_cast<int *>(data);
   };
+
+  auto fetch_handler =
+    [](oc_status_t code, oc_clock_time_t time,
+       void *data) { // NOSONAR(cpp:S5008) the type of the API
+      oc::TestDevice::Terminate();
+      EXPECT_EQ(OC_STATUS_OK, code);
+      *static_cast<oc_clock_time_t *>(data) = time;
+    };
   oc_clock_time_t time = 0;
   auto timeout = 5s;
   ASSERT_TRUE(plgd_time_fetch(
