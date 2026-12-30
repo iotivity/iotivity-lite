@@ -310,8 +310,8 @@ public:
     mbedtls_x509write_crt_set_md_alg(&crt, MBEDTLS_MD_SHA256);
     std::array<unsigned char, 8> serial{};
     EXPECT_EQ(0, mbedtls_ctr_drbg_random(&drbg, serial.data(), serial.size()));
-    serial[0] &= 0x7F;
-    serial[0] |= 0x01;
+    // a positive serial number without a leading zero
+    serial[0] = 0x01;
     EXPECT_EQ(0, mbedtls_x509write_crt_set_serial_raw(&crt, serial.data(),
                                                       serial.size()));
     EXPECT_EQ(0, mbedtls_x509write_crt_set_validity(&crt, not_before.c_str(),
@@ -347,7 +347,7 @@ public:
     return fp;
   }
 
-  void SetFingerprint(const std::vector<unsigned char> &pem)
+  void SetFingerprint(const std::vector<unsigned char> &pem) const
   {
     auto fp = Fingerprint(pem);
     ASSERT_TRUE(plgd_dps_set_certificate_fingerprint(

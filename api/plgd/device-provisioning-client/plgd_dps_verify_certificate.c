@@ -153,6 +153,108 @@ dps_verify_certificate_reject(dps_verify_certificate_data_t *vcd)
   return -1;
 }
 
+static void
+dps_verify_certificate_clear_flags(uint32_t *flags)
+{
+  if (flags != NULL) {
+    *flags = 0;
+  }
+}
+
+/* Calls the original verification of the peer, returns its result. */
+static int
+dps_verify_certificate_orig(oc_tls_peer_t *peer,
+                            const dps_verify_certificate_data_t *cb_data,
+                            const mbedtls_x509_crt *crt, int depth,
+                            uint32_t *flags)
+{
+  oc_tls_pki_verification_params_t dps_verify = {
+    .user_data = peer->user_data,
+    .verify_certificate = peer->verify_certificate,
+  };
+  // set original parameters on the peer
+  peer->verify_certificate = cb_data->orig_verify.verify_certificate;
+  peer->user_data = cb_data->orig_verify.user_data;
+  int ret = peer->verify_certificate(peer, crt, depth, flags);
+  // restore dps configuration
+  peer->verify_certificate = dps_verify.verify_certificate;
+  peer->user_data = dps_verify.user_data;
+  if (flags != NULL) {
+    *flags &= ~cb_data->ignored_flags;
+  }
+  return ret;
+}
+
+/* Remembers the error and the fingerprint match of a certificate of the
+ * chain. */
+static void
+dps_verify_certificate_update_chain(dps_verify_certificate_data_t *cb_data,
+                                    bool fingerprint_match, bool cert_error)
+{
+  // an error of any certificate in the chain is remembered until the
+  // end-entity certificate is verified
+  cb_data->chain_error = cb_data->chain_error || cert_error;
+  if (fingerprint_match) {
+    // the matching certificate is pinned, errors of this certificate and of
+    // the certificates above it in the chain are ignored
+    DPS_DBG("verifying certificate - fingerprint matches");
+    cb_data->fingerprint_verified = true;
+  } else if (cert_error) {
+    // a certificate below the matching certificate is not correctly signed
+    // by its parent or is otherwise invalid, the match is not counted
+    cb_data->fingerprint_verified = false;
+  }
+}
+
+/* Verification without a configured fingerprint. */
+static int
+dps_verify_certificate_without_fingerprint(
+  const plgd_dps_context_t *ctx, dps_verify_certificate_data_t *cb_data,
+  int depth, uint32_t *flags, int ret, bool cert_error)
+{
+  if (!cert_error) {
+    DPS_DBG("verifying certificate - orig_verify_certificate returned 0 and "
+            "flags is 0 - accept certificate");
+    if (depth == 0) {
+      dps_verify_certificate_data_reset(cb_data);
+    }
+    return 0;
+  }
+  if (ctx->skip_verify) {
+    DPS_DBG("verifying certificate - skip verify");
+    if (depth == 0) {
+      dps_verify_certificate_data_reset(cb_data);
+    }
+    dps_verify_certificate_clear_flags(flags);
+    return 0;
+  }
+  // the chain is rejected (by the caller if only the flags are set)
+  dps_verify_certificate_data_reset(cb_data);
+  return ret;
+}
+
+/* Decision for the end-entity certificate with a configured fingerprint. */
+static int
+dps_verify_certificate_end_entity(dps_verify_certificate_data_t *cb_data,
+                                  uint32_t *flags)
+{
+  bool chain_error = cb_data->chain_error;
+  bool fingerprint_verified = cb_data->fingerprint_verified;
+  dps_verify_certificate_data_reset(cb_data);
+  if (!chain_error) {
+    DPS_DBG("verifying certificate - chain is valid - accept connection");
+    return 0;
+  }
+  if (fingerprint_verified) {
+    DPS_DBG("verifying certificate - fingerprint valid - accept connection");
+    dps_verify_certificate_clear_flags(flags);
+    return 0;
+  }
+  DPS_ERR("verifying certificate - chain is not valid and fingerprint does not "
+          "match - reject connection");
+  return -1;
+}
+
 int
 dps_verify_certificate(oc_tls_peer_t *peer, const mbedtls_x509_crt *crt,
                        int depth, uint32_t *flags)
@@ -196,84 +298,19 @@ dps_verify_certificate(oc_tls_peer_t *peer, const mbedtls_x509_crt *crt,
     dps_is_equal_string_len(ctx->certificate_fingerprint.data,
                             (const char *)fingerprint, fingerprint_size);
 
-  oc_tls_pki_verification_params_t dps_verify = {
-    .user_data = peer->user_data,
-    .verify_certificate = peer->verify_certificate,
-  };
-  // set original parameters on the peer
-  peer->verify_certificate = cb_data->orig_verify.verify_certificate;
-  peer->user_data = cb_data->orig_verify.user_data;
-  int ret = peer->verify_certificate(peer, crt, depth, flags);
-  // restore dps configuration
-  peer->verify_certificate = dps_verify.verify_certificate;
-  peer->user_data = dps_verify.user_data;
-  if (flags != NULL) {
-    *flags &= ~cb_data->ignored_flags;
-  }
-
+  int ret = dps_verify_certificate_orig(peer, cb_data, crt, depth, flags);
   bool cert_error = ret != 0 || (flags != NULL && *flags != 0);
-  // an error of any certificate in the chain is remembered until the
-  // end-entity certificate is verified
-  cb_data->chain_error = cb_data->chain_error || cert_error;
-  if (fingerprint_match) {
-    // the matching certificate is pinned, errors of this certificate and of
-    // the certificates above it in the chain are ignored
-    DPS_DBG("verifying certificate - fingerprint matches");
-    cb_data->fingerprint_verified = true;
-  } else if (cert_error) {
-    // a certificate below the matching certificate is not correctly signed
-    // by its parent or is otherwise invalid, the match is not counted
-    cb_data->fingerprint_verified = false;
-  }
+  dps_verify_certificate_update_chain(cb_data, fingerprint_match, cert_error);
 
   if (ctx->certificate_fingerprint.md_type == MBEDTLS_MD_NONE) {
-    if (!cert_error) {
-      DPS_DBG("verifying certificate - orig_verify_certificate returned 0 and "
-              "flags is 0 - accept certificate");
-      if (depth == 0) {
-        dps_verify_certificate_data_reset(cb_data);
-      }
-      return 0;
-    }
-    if (ctx->skip_verify) {
-      DPS_DBG("verifying certificate - skip verify");
-      if (depth == 0) {
-        dps_verify_certificate_data_reset(cb_data);
-      }
-      if (flags != NULL) {
-        *flags = 0;
-      }
-      return 0;
-    }
-    // the chain is rejected (by the caller if only the flags are set)
-    dps_verify_certificate_data_reset(cb_data);
-    return ret;
+    return dps_verify_certificate_without_fingerprint(ctx, cb_data, depth,
+                                                      flags, ret, cert_error);
   }
-
   if (depth > 0) {
     // the decision is made when the end-entity certificate is verified
     DPS_DBG("verifying certificate - continue check");
-    if (flags != NULL) {
-      *flags = 0;
-    }
+    dps_verify_certificate_clear_flags(flags);
     return 0;
   }
-
-  bool chain_error = cb_data->chain_error;
-  bool fingerprint_verified = cb_data->fingerprint_verified;
-  dps_verify_certificate_data_reset(cb_data);
-  if (!chain_error) {
-    DPS_DBG("verifying certificate - chain is valid - accept connection");
-    return 0;
-  }
-  if (fingerprint_verified) {
-    DPS_DBG("verifying certificate - fingerprint valid - accept connection");
-    if (flags != NULL) {
-      *flags = 0;
-    }
-    return 0;
-  }
-  DPS_ERR("verifying certificate - chain is not valid and fingerprint does not "
-          "match - reject connection");
-  return -1;
+  return dps_verify_certificate_end_entity(cb_data, flags);
 }
