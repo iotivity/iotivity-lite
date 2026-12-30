@@ -89,7 +89,10 @@ jobs:
           - name: cloud-server-set-mbedtls-time-2000-01-01
             build_args: ""
             docker_args: -e FAKETIME="@2000-01-01 11:12:13"
-            args: --time $(date --iso-8601=seconds)
+            # the time is taken before the container starts and without the
+            # fraction of the second, so it is set a few seconds ahead: the
+            # certificates the hub test generates later are valid for the device
+            args: --time $(date -d '+5 seconds' --iso-8601=seconds)
           - name: cloud-server-set-system-time-2000-01-01
             build_args: ""
             docker_args: -e FAKETIME="@2000-01-01 11:12:13"
