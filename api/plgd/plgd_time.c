@@ -861,6 +861,22 @@ dev_time_has_session(const oc_endpoint_t *endpoint)
 
 #endif /* OC_SECURITY && OC_PKI */
 
+#if defined(OC_SECURITY) && defined(OC_PKI)
+
+/* The user data of a custom verification are owned by the peer only after it
+ * has been created, otherwise they are released here. */
+static void
+dev_time_free_custom_verify_data(
+  const plgd_time_fetch_verification_config_t *verify_config)
+{
+  if (verify_config->verify != NULL &&
+      verify_config->verify_data.free != NULL) {
+    verify_config->verify_data.free(verify_config->verify_data.data);
+  }
+}
+
+#endif /* OC_SECURITY && OC_PKI */
+
 bool
 plgd_time_fetch(plgd_time_fetch_config_t fetch, unsigned *flags)
 {
@@ -878,6 +894,9 @@ plgd_time_fetch(plgd_time_fetch_config_t fetch, unsigned *flags)
     (time_fetch_param_t *)oc_memb_alloc(&g_fetch_params_s);
   if (fetch_params == NULL) {
     OC_ERR("cannot allocate fetch plgd-time parameters");
+#if defined(OC_SECURITY) && defined(OC_PKI)
+    dev_time_free_custom_verify_data(&fetch.verification);
+#endif /* OC_SECURITY && OC_PKI */
     return false;
   }
 
@@ -908,9 +927,13 @@ plgd_time_fetch(plgd_time_fetch_config_t fetch, unsigned *flags)
     oc_tls_select_identity_cert_chain(fetch.selected_identity_credid);
 
     if (!dev_time_add_peer(fetch.endpoint, fetch.verification)) {
+      dev_time_free_custom_verify_data(&fetch.verification);
       oc_memb_free(&g_fetch_params_s, fetch_params);
       return false;
     }
+  } else {
+    // the existing session is used, the custom verification is not needed
+    dev_time_free_custom_verify_data(&fetch.verification);
   }
 #endif /* OC_SECURITY && OC_PKI */
 

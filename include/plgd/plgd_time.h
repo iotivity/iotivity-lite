@@ -197,7 +197,9 @@ typedef struct
             ///< it will be filled by a default function based on the value of
             ///< disable_time_verification
   oc_pki_user_data_t verify_data; ///< user data for the verify callback,
-                                  ///< ignored if verify callback is NULL
+                                  ///< ignored if verify callback is NULL;
+                                  ///< plgd_time_fetch takes the ownership and
+                                  ///< releases them by the free callback
   bool disable_time_verification; ///< ignore time validity checks when creating
                                   ///< a new TLS session for plgd-time fetch,
                                   ///< ignored if verify callback is not NULL

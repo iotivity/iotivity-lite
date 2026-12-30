@@ -823,6 +823,40 @@ TEST_F(TestPlgdTimeWithServer, FetchTimeConnectSkipVerification)
   resetSecureDevice(kDeviceID);
 }
 
+TEST_F(TestPlgdTimeWithServer, FetchTimeInsecureReleasesCustomVerifyData)
+{
+  // the custom verification is not used for an insecure endpoint, its user
+  // data must be released by plgd_time_fetch
+  auto epOpt = oc::TestDevice::GetEndpoint(kDeviceID, 0, SECURED | TCP);
+  ASSERT_TRUE(epOpt.has_value());
+  auto ep = std::move(*epOpt);
+
+  auto verify_connection = [](oc_tls_peer_t *, const mbedtls_x509_crt *, int,
+                              uint32_t *) { return 0; };
+  static int freed = 0;
+  freed = 0;
+  oc_pki_user_data_t verify_data{};
+  verify_data.data = &freed;
+  verify_data.free = [](void *data) { ++*static_cast<int *>(data); };
+
+  auto fetch_handler = [](oc_status_t code, oc_clock_time_t time, void *data) {
+    oc::TestDevice::Terminate();
+    EXPECT_EQ(OC_STATUS_OK, code);
+    *static_cast<oc_clock_time_t *>(data) = time;
+  };
+  oc_clock_time_t time = 0;
+  auto timeout = 5s;
+  ASSERT_TRUE(plgd_time_fetch(
+    plgd_time_fetch_config_with_custom_verification(
+      &ep, PLGD_TIME_URI, fetch_handler, &time, timeout.count(),
+      /*selected_identity_credid*/ -1, verify_connection, verify_data),
+    nullptr));
+  EXPECT_EQ(1, freed);
+  oc::TestDevice::PoolEventsMsV1(timeout, true);
+  EXPECT_NE(0, time);
+  EXPECT_EQ(1, freed);
+}
+
 TEST_F(TestPlgdTimeWithServer, FetchTimeAlreadyConnectedSecure)
 {
   // TODO: use already connected endpoint
