@@ -1024,6 +1024,8 @@ TEST_F(TestCloudWithServer, oc_cloud_deregister_on_reset_async_fail)
 
 #endif /* OC_SECURITY */
 
+#ifdef OC_TEST
+
 static void
 deregisterOnRefreshedTokenFail(oc_cloud_status_t status,
                                oc_cloud_status_t refreshStatus,
@@ -1090,6 +1092,8 @@ TEST_F(TestCloudWithServer,
     static_cast<oc_cloud_status_t>(OC_CLOUD_REGISTERED | OC_CLOUD_LOGGED_IN),
     OC_CLOUD_REFRESHED_TOKEN, /*longAccessToken*/ true);
 }
+
+#endif /* OC_TEST */
 
 // TODO: async deregister steps with mocked cloud
 
