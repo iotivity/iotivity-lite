@@ -16,7 +16,8 @@
  *
  ******************************************************************/
 
-#if defined(OC_SECURITY) && defined(OC_CLIENT) && defined(OC_TEST)
+#if defined(OC_SECURITY) && defined(OC_CLIENT) &&                              \
+  defined(OC_DYNAMIC_ALLOCATION) && defined(OC_TEST)
 
 #include "api/client/oc_client_cb_internal.h"
 #include "api/oc_discovery_internal.h"
@@ -337,4 +338,4 @@ TEST_F(TestObtDiscovery, ShutdownDetachesPendingRequest)
   EXPECT_EQ(ep, new_device->endpoint);
 }
 
-#endif /* OC_SECURITY && OC_CLIENT && OC_TEST */
+#endif /* OC_SECURITY && OC_CLIENT && OC_DYNAMIC_ALLOCATION && OC_TEST */
