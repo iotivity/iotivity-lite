@@ -224,11 +224,14 @@ function capitalize(s)
     return s[0].toUpperCase() + s.slice(1);
 }
 
-function formatUUID(s)
+/*Sets the UUID as text of the element, split to two lines*/
+function setFormattedUUID(element, s)
 {
-	var sarray = s.split("-");
-	var ret = sarray[0]+"-"+sarray[1]+"-"+sarray[2]+"<br>"+sarray[3]+"-"+sarray[4];
-	return ret;
+	var sarray = String(s).split("-");
+	element.textContent = "";
+	element.append(sarray.slice(0,3).join("-"));
+	element.append(document.createElement("br"));
+	element.append(sarray.slice(3).join("-"));
 }
 /*=============Format Helpers=====================*/
 
@@ -435,12 +438,11 @@ function credentials_check(element,uuid){
 		    	    var name_label = document.createElement("div");
 		    	    name_label.setAttribute('id','name_label_'+uuid);
 			    name_label.setAttribute('class','name-label');
-		    	    name_label.innerHTML = name;
+		    	    name_label.textContent = name;
 		    	    var uuid_label = document.createElement("div");
 		    	    uuid_label.setAttribute('id','uuid_label_'+uuid);
 			    uuid_label.setAttribute('class','uuid-label');
-		            var formatted_uuid = formatUUID(uuid);
-		    	    uuid_label.innerHTML = formatted_uuid;
+		    	    setFormattedUUID(uuid_label, uuid);
 		    	    if(name){
 				    label.append(name_label);
 			    	    uuid_label.setAttribute('style','font-size:8px');
@@ -465,7 +467,7 @@ function credentials_check(element,uuid){
 			    statusContainer.setAttribute('id','status_container_'+uuid);
 	      		    var button = document.createElement("div");
 				button.setAttribute('id','statusbutton_'+uuid);
-				button.setAttribute('onclick','onboardDevice("'+uuid+'")');
+				button.addEventListener('click', function(){onboardDevice(uuid);});
 				button.setAttribute('class','w3-button w3-green w3-round-large');
 				button.innerHTML = "+";
 				button.setAttribute('style','margin:2px;float:right;font-size:20px;opacity:1');
@@ -485,12 +487,11 @@ function credentials_check(element,uuid){
 		    	    var name_label = document.createElement("div");
 		    	    name_label.setAttribute('id','name_label_'+uuid);
 			    name_label.setAttribute('class','name-label');
-		    	    name_label.innerHTML = name;
+		    	    name_label.textContent = name;
 		    	    var uuid_label = document.createElement("div");
 		    	    uuid_label.setAttribute('id','uuid_label_'+uuid);
 			    uuid_label.setAttribute('class','uuid-label');
-		            var formatted_uuid = formatUUID(uuid);
-		    	    uuid_label.innerHTML = formatted_uuid;
+		    	    setFormattedUUID(uuid_label, uuid);
 		    	    if(name){
 				    label.append(name_label);
 			    	    uuid_label.setAttribute('style','font-size:8px');
@@ -506,7 +507,7 @@ function credentials_check(element,uuid){
 				    image.setAttribute('id','image_'+uuid);
 				    image.setAttribute('src',imagePath+'ocf.png');
 				    image.setAttribute('style','width:100%;margin:5px;');
-		      		    image.setAttribute('onclick','openDeviceDialog("'+uuid+'")');
+		      		    image.addEventListener('click', function(){openDeviceDialog(uuid);});
 	      		   imageContainer.append(image);
 
 		    var statusContainer = document.createElement("div");
@@ -520,7 +521,7 @@ function credentials_check(element,uuid){
 			    statusContainer.append(statusTxt);
 	      		    var button = document.createElement("div");
 				button.setAttribute('id','statusbutton_'+uuid);
-				button.setAttribute('onclick','offboardDevice("'+uuid+'")');
+				button.addEventListener('click', function(){offboardDevice(uuid);});
 				button.setAttribute('class','w3-button w3-red w3-round-large');
 				button.innerHTML = "X";
 				button.setAttribute('style','margin:2px;float:right;font-size:20px;opacity:1');
@@ -536,7 +537,7 @@ function credentials_check(element,uuid){
 		      {
 			device_title = uuid;
 		      }
-		      $('<div id="device_dialog_'+uuid+'"></div>').dialog({
+		      $('<div></div>').attr('id','device_dialog_'+uuid).dialog({
 				modal: true,
 				title: device_title,
 			      autoOpen: false,
@@ -629,7 +630,7 @@ function credentials_check(element,uuid){
 					      selectableHeader: "<div class='custom-header'>Available Devices</div>",
 					      selectionHeader: "<div class='custom-header'>Subject Devices</div>",
 				      });
-				      $('#access_control_device_selector_'+uuid).multiSelect('addOption', { value: obt_uuid, text: "OBT: "+obt_uuid });
+				      $('#access_control_device_selector_'+uuid).multiSelect('addOption', { value: escapeHtml(obt_uuid), text: escapeHtml("OBT: "+obt_uuid) });
 				      		/*Credential Button*/
 					    var cred_button_container = document.createElement("div");
 						cred_button_container.setAttribute('id','cred_button_container_'+uuid);
@@ -783,7 +784,7 @@ function credentials_check(element,uuid){
      socket.on('obt_uuid',function(obj){
 	     var obt = JSON.parse(obj);
 	     obt_uuid = obt['uuid'];
-	     $("#obt_uuid").html("OBT UUID: "+obt_uuid);
+	     $("#obt_uuid").text("OBT UUID: "+obt_uuid);
       })
 
 
@@ -845,6 +846,11 @@ function credentials_check(element,uuid){
 	console.log("Discovery: "+discovery);
 	for (var key in discovery) {
 	    if (discovery.hasOwnProperty(key)) {
+		/*The UUID is provided by the device, ignore non canonical values*/
+		if (!isValidUUID(discovery[key].uuid)){
+			console.log("Ignoring device with invalid UUID");
+			continue;
+		}
 		var name = discovery[key].name;
 		var uuid = discovery[key].uuid;
 		    /*Owned Devices*/
@@ -880,6 +886,9 @@ function credentials_check(element,uuid){
 		var rdp_return = JSON.parse(msg);
 		console.log("Random PIN Return\n", rdp_return);
 		var uuid = rdp_return.uuid;
+		if (!isValidUUID(uuid)){
+			return;
+		}
 		if (rdp_return.last_event == "random_pin_request"){
 			var pin_entry_container = document.createElement("div");
 			pin_entry_container.setAttribute('id',"pin_entry_container"+uuid);
@@ -912,16 +921,21 @@ function credentials_check(element,uuid){
 		var resources = JSON.parse(msg);
 		for (var uuid in resources){
 			console.log(uuid);
+			if (!isValidUUID(uuid)){
+				continue;
+			}
 			var device = devices.find(x => x.uuid === uuid);
-			var resource_html ="";
+			if (!device){
+				continue;
+			}
+			$("#resources_"+uuid).empty();
 			for (var i=0; i<resources[uuid].length;i++){
 				/*Add resources to device in devices array*/
 				device.resources=resources[uuid];
 				/*Fill Resource Selector in Access Control Tab*/
 				$("#access_control_resource_selector_"+uuid).append(new Option(resources[uuid][i].uri,resources[uuid][i].uri));
 				/*Fill Resources Tab*/
-			        resource_html = resource_html+"<p>"+resources[uuid][i].uri+"</p>";
-				$("#resources_"+uuid).html(resource_html);
+				$("#resources_"+uuid).append($("<p></p>").text(resources[uuid][i].uri));
 
 			}
 			/*Remove device, then add it back with new properties*/
@@ -1008,8 +1022,9 @@ function credentials_check(element,uuid){
 							continue;
 						}
 						console.log("Dev Name: ",device);
-					      $('#access_control_device_selector_'+current_uuid).multiSelect('addOption', { value: other_uuid, text: device[0].name+": "+other_uuid });
-					      $('#credential_device_selector_'+current_uuid).multiSelect('addOption', { value: other_uuid, text: device[0].name+": "+other_uuid });
+					      /*addOption inserts value and text as HTML*/
+					      $('#access_control_device_selector_'+current_uuid).multiSelect('addOption', { value: escapeHtml(other_uuid), text: escapeHtml(device[0].name+": "+other_uuid) });
+					      $('#credential_device_selector_'+current_uuid).multiSelect('addOption', { value: escapeHtml(other_uuid), text: escapeHtml(device[0].name+": "+other_uuid) });
 	    				}
 	    		       }
 	        	}
