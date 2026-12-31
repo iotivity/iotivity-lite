@@ -83,6 +83,14 @@ TEST(TestObtUUIDStr, Invalid)
 }
 
 static void
+encodeWildcardResource(CborEncoder &resources_array)
+{
+  oc_rep_object_array_start_item(resources);
+  oc_rep_set_text_string(resources, wc, "*");
+  oc_rep_object_array_end_item(resources);
+}
+
+static void
 encodeACL(bool withSecondResource)
 {
   oc_rep_start_root_object();
@@ -99,9 +107,7 @@ encodeACL(bool withSecondResource)
   oc_rep_set_text_string(resources, href, "/a");
   oc_rep_object_array_end_item(resources);
   if (withSecondResource) {
-    oc_rep_object_array_start_item(resources);
-    oc_rep_set_text_string(resources, wc, "*");
-    oc_rep_object_array_end_item(resources);
+    encodeWildcardResource(resources_array);
   }
   oc_rep_close_array(aclist2, resources);
   oc_rep_object_array_end_item(aclist2);
