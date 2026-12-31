@@ -311,7 +311,7 @@ static void
 encodePublicData(CborEncoder &creds_map)
 {
   oc_rep_set_object(creds, publicdata);
-  oc_rep_set_text_string(publicdata, encoding, OC_ENCODING_PEM_STR);
+  oc_rep_set_text_string(publicdata, encoding, OC_ENCODING_RAW_STR);
   oc_rep_set_text_string(publicdata, data, "first");
   const std::array<uint8_t, 3> value{ 0x01, 0x02, 0x03 };
   oc_rep_set_byte_string(publicdata, data, value.data(), value.size());
@@ -360,7 +360,7 @@ TEST(TestObtDecode, CredsDataAndRole)
   ASSERT_NE(nullptr, cred);
   EXPECT_EQ(2, oc_string_len(cred->privatedata.data));
 #ifdef OC_PKI
-  EXPECT_EQ(OC_ENCODING_PEM, cred->publicdata.encoding);
+  EXPECT_EQ(OC_ENCODING_RAW, cred->publicdata.encoding);
   EXPECT_EQ(3, oc_string_len(cred->publicdata.data));
 #endif /* OC_PKI */
   // the value that is not a string is skipped, the last string is used
