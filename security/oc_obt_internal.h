@@ -222,6 +222,16 @@ oc_device_t *oc_obt_get_cached_device_handle(const oc_uuid_t *uuid);
 oc_device_t *oc_obt_get_owned_device_handle(const oc_uuid_t *uuid);
 
 bool oc_obt_is_owned_device(const oc_uuid_t *uuid);
+
+/**
+ * @brief Check that the string is a UUID in the canonical text form
+ * (8-4-4-4-12 hexadecimal digits, both cases are accepted).
+ *
+ * @param str the string
+ * @param len the length of the string
+ * @return true if the string is a UUID
+ */
+bool oc_obt_is_uuid_str(const char *str, size_t len);
 oc_dostype_t oc_obt_parse_dos(oc_rep_t *rep);
 
 oc_otm_ctx_t *oc_obt_alloc_otm_ctx(void);
@@ -248,6 +258,36 @@ int oc_obt_general_post(const oc_uuid_t *uuid, const char *query,
 int oc_obt_general_delete(const oc_uuid_t *uuid, const char *query,
                           const char *url, oc_response_handler_t cb,
                           void *data);
+
+#ifdef OC_TEST
+
+/** @brief Add a device to the cache of unowned devices (for testing). */
+oc_device_t *oc_obt_cache_device(const oc_uuid_t *uuid,
+                                 const oc_endpoint_t *endpoint) OC_NONNULL();
+
+/** @brief Free a device of the cache or of the owned devices (for testing). */
+void oc_obt_free_device(oc_device_t *device) OC_NONNULL();
+
+/** @brief Send GET /oic/res to the device to update its endpoints (for
+ * testing). */
+bool oc_obt_request_endpoints(oc_device_t *device) OC_NONNULL();
+
+/** @brief Check if the handler is the handler of GET /oic/res responses (for
+ * testing). */
+bool oc_obt_is_get_endpoints_handler(oc_response_handler_t handler);
+
+/** @brief Handle a response to GET /oic/res (for testing). */
+void oc_obt_handle_get_endpoints(oc_client_response_t *data) OC_NONNULL();
+
+/** @brief Test hook: decode the payload of /oic/sec/acl2, NULL on failure. The
+ * result is released by oc_obt_free_acl. */
+oc_sec_acl_t *oc_obt_decode_acl(oc_rep_t *rep);
+
+/** @brief Test hook: decode the payload of /oic/sec/cred, NULL on failure. The
+ * result is released by oc_obt_free_creds. */
+oc_sec_creds_t *oc_obt_decode_creds(oc_rep_t *rep);
+
+#endif /* OC_TEST */
 
 #ifdef OC_PKI
 
@@ -336,6 +376,39 @@ typedef struct oc_obt_generate_role_cert_data_t
  */
 int oc_obt_generate_role_cert_pem(oc_obt_generate_role_cert_data_t cert_data,
                                   unsigned char *buffer, size_t buffer_size)
+  OC_NONNULL();
+
+typedef struct oc_obt_generate_cert_for_csr_data_t
+{
+  const unsigned char
+    *csr;                 ///< CSR in PEM format (including the nul-terminator)
+  size_t csr_size;        ///< size of the CSR
+  const oc_uuid_t *uuid;  ///< UUID of the device that sent the CSR
+  const oc_role_t *roles; ///< roles for a role certificate, NULL for an
+                          ///< identity certificate
+  const char *issuer_name;
+  const uint8_t *issuer_private_key;
+  size_t issuer_private_key_size;
+  mbedtls_md_type_t signature_md_alg;
+} oc_obt_generate_cert_for_csr_data_t;
+
+/**
+ * @brief Validate a CSR received from a device and generate an identity (or a
+ * role) certificate for it in PEM string format.
+ *
+ * The subject of the certificate is the UUID of the device (CN=uuid:<UUID>),
+ * the subject of the CSR is not copied. The CSR is rejected if the Common Name
+ * of its subject does not contain the UUID of the device.
+ *
+ * @param data the CSR, the device UUID and the issuer
+ * @param[out] buffer output buffer to store the PEM of the certificate
+ * (cannot be NULL)
+ * @param[in] buffer_size size of the output buffer
+ * @return 0 on success
+ * @return -1 on error
+ */
+int oc_obt_generate_cert_for_csr_pem(oc_obt_generate_cert_for_csr_data_t data,
+                                     unsigned char *buffer, size_t buffer_size)
   OC_NONNULL();
 
 #endif /* OC_PKI */

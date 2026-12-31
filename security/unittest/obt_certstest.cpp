@@ -24,6 +24,7 @@
 #include "port/oc_random.h"
 #include "security/oc_certs_internal.h"
 #include "security/oc_certs_validate_internal.h"
+#include "security/oc_entropy_internal.h"
 #include "security/oc_obt_internal.h"
 #include "security/oc_security_internal.h"
 #include "tests/gtest/Device.h"
@@ -32,9 +33,13 @@
 #include "tests/gtest/Role.h"
 
 #include "gtest/gtest.h"
+#include "mbedtls/ctr_drbg.h"
+#include "mbedtls/entropy.h"
 #include "mbedtls/x509.h"
+#include "mbedtls/x509_csr.h"
 
 #include <algorithm>
+#include <cctype>
 #include <array>
 #include <cstdint>
 #include <string>
@@ -611,6 +616,207 @@ TEST_F(TestObtCertsWithDevice, RoleCertificateCredential)
   EXPECT_STREQ(g_root_subject_name.c_str(), oc_string(cred->role.authority));
 
   oc_sec_remove_cred(cred, kDeviceID);
+}
+
+class TestObtCertsForCSR : public TestObtCerts {
+public:
+  void SetUp() override
+  {
+    TestObtCerts::SetUp();
+    oc_gen_uuid(&device_uuid_);
+    device_kp_ = oc::GetECPKeyPair(MBEDTLS_ECP_DP_SECP256R1);
+  }
+
+  static std::string subjectWithUUID(const oc_uuid_t &uuid)
+  {
+    std::array<char, 50> buf{};
+    EXPECT_TRUE(oc_certs_encode_CN_with_UUID(&uuid, buf.data(), buf.size()));
+    return buf.data();
+  }
+
+  static std::vector<unsigned char> generateCSR(const std::string &subject,
+                                                const oc::keypair_t &kp)
+  {
+    mbedtls_entropy_context entropy;
+    mbedtls_entropy_init(&entropy);
+    oc_entropy_add_source(&entropy);
+    mbedtls_ctr_drbg_context ctr_drbg;
+    mbedtls_ctr_drbg_init(&ctr_drbg);
+    mbedtls_pk_context pk;
+    mbedtls_pk_init(&pk);
+    mbedtls_x509write_csr request;
+    mbedtls_x509write_csr_init(&request);
+
+    std::vector<unsigned char> csr{};
+    if (mbedtls_ctr_drbg_seed(&ctr_drbg, mbedtls_entropy_func, &entropy,
+                              nullptr, 0) == 0 &&
+        mbedtls_pk_parse_key(&pk, kp.private_key.data(), kp.private_key_size,
+                             nullptr, 0, mbedtls_ctr_drbg_random,
+                             &ctr_drbg) == 0) {
+      mbedtls_x509write_csr_set_md_alg(&request, MBEDTLS_MD_SHA256);
+      mbedtls_x509write_csr_set_key(&request, &pk);
+      csr.resize(4096, '\0');
+      if (mbedtls_x509write_csr_set_subject_name(&request, subject.c_str()) !=
+            0 ||
+          mbedtls_x509write_csr_pem(&request, csr.data(), csr.size(),
+                                    mbedtls_ctr_drbg_random, &ctr_drbg) != 0) {
+        csr.clear();
+      } else {
+        csr.resize(
+          strnlen(reinterpret_cast<const char *>(csr.data()), csr.size() - 1) +
+          1);
+      }
+    }
+
+    mbedtls_x509write_csr_free(&request);
+    mbedtls_pk_free(&pk);
+    mbedtls_ctr_drbg_free(&ctr_drbg);
+    mbedtls_entropy_free(&entropy);
+    return csr;
+  }
+
+  int generateCertificate(const std::vector<unsigned char> &csr,
+                          const oc_role_t *roles,
+                          std::vector<unsigned char> &cert) const
+  {
+    oc_obt_generate_cert_for_csr_data_t data = {
+      /*.csr =*/csr.data(),
+      /*.csr_size =*/csr.size(),
+      /*.uuid =*/&device_uuid_,
+      /*.roles =*/roles,
+      /*.issuer_name =*/g_root_subject.c_str(),
+      /*.issuer_private_key =*/kp256_.private_key.data(),
+      /*.issuer_private_key_size =*/kp256_.private_key_size,
+      /*.signature_md_alg=*/MBEDTLS_MD_SHA256,
+    };
+    cert.resize(4096, '\0');
+    int ret = oc_obt_generate_cert_for_csr_pem(data, cert.data(), cert.size());
+    if (ret == 0) {
+      cert.resize(
+        strnlen(reinterpret_cast<const char *>(cert.data()), cert.size() - 1) +
+        1);
+    }
+    return ret;
+  }
+
+  void checkSubjectIsDeviceUUID(const std::vector<unsigned char> &cert) const
+  {
+    std::array<char, OC_UUID_LEN> uuid_cstr{};
+    ASSERT_TRUE(oc_certs_parse_CN_for_UUID(cert.data(), cert.size(),
+                                           uuid_cstr.data(), uuid_cstr.size()));
+    std::array<char, OC_UUID_LEN> expected{};
+    ASSERT_NE(
+      -1, oc_uuid_to_str_v1(&device_uuid_, expected.data(), expected.size()));
+    EXPECT_STREQ(expected.data(), uuid_cstr.data());
+
+    mbedtls_x509_crt crt;
+    mbedtls_x509_crt_init(&crt);
+    ASSERT_EQ(0, mbedtls_x509_crt_parse(&crt, cert.data(), cert.size()));
+    std::array<char, 256> subject{};
+    ASSERT_LT(
+      0, mbedtls_x509_dn_gets(subject.data(), subject.size(), &crt.subject));
+    // only the UUID of the device is in the subject
+    EXPECT_STREQ(subjectWithUUID(device_uuid_).c_str(), subject.data());
+    mbedtls_x509_crt_free(&crt);
+  }
+
+  oc_uuid_t device_uuid_{};
+  oc::keypair_t device_kp_{};
+};
+
+TEST_F(TestObtCertsForCSR, IdentityCertificate)
+{
+  auto csr = generateCSR(subjectWithUUID(device_uuid_), device_kp_);
+  ASSERT_FALSE(csr.empty());
+  std::vector<unsigned char> cert{};
+  ASSERT_EQ(0, generateCertificate(csr, nullptr, cert));
+  checkSubjectIsDeviceUUID(cert);
+}
+
+TEST_F(TestObtCertsForCSR, IdentityCertificateIgnoresOtherNames)
+{
+  auto csr =
+    generateCSR("C=US, O=Other, " + subjectWithUUID(device_uuid_), device_kp_);
+  ASSERT_FALSE(csr.empty());
+  std::vector<unsigned char> cert{};
+  ASSERT_EQ(0, generateCertificate(csr, nullptr, cert));
+  checkSubjectIsDeviceUUID(cert);
+}
+
+TEST_F(TestObtCertsForCSR, RoleCertificate)
+{
+  auto csr = generateCSR(subjectWithUUID(device_uuid_), device_kp_);
+  ASSERT_FALSE(csr.empty());
+  std::vector<unsigned char> cert{};
+  ASSERT_EQ(0, generateCertificate(csr, roles_.Head(), cert));
+  checkSubjectIsDeviceUUID(cert);
+}
+
+TEST_F(TestObtCertsForCSR, RejectForeignUUID)
+{
+  oc_uuid_t other{};
+  oc_gen_uuid(&other);
+  auto csr = generateCSR(subjectWithUUID(other), device_kp_);
+  ASSERT_FALSE(csr.empty());
+  std::vector<unsigned char> cert{};
+  EXPECT_GT(0, generateCertificate(csr, nullptr, cert));
+  EXPECT_GT(0, generateCertificate(csr, roles_.Head(), cert));
+}
+
+TEST_F(TestObtCertsForCSR, RejectAdditionalForeignUUID)
+{
+  oc_uuid_t other{};
+  oc_gen_uuid(&other);
+  auto csr = generateCSR(
+    subjectWithUUID(device_uuid_) + ", " + subjectWithUUID(other), device_kp_);
+  ASSERT_FALSE(csr.empty());
+  std::vector<unsigned char> cert{};
+  EXPECT_GT(0, generateCertificate(csr, nullptr, cert));
+  EXPECT_GT(0, generateCertificate(csr, roles_.Head(), cert));
+}
+
+TEST_F(TestObtCertsForCSR, RejectMissingUUID)
+{
+  auto csr = generateCSR("CN=IoTivity-Lite Device", device_kp_);
+  ASSERT_FALSE(csr.empty());
+  std::vector<unsigned char> cert{};
+  EXPECT_GT(0, generateCertificate(csr, nullptr, cert));
+  EXPECT_GT(0, generateCertificate(csr, roles_.Head(), cert));
+}
+
+TEST_F(TestObtCertsForCSR, IdentityCertificateUppercaseUUID)
+{
+  std::array<char, OC_UUID_LEN> uuid{};
+  ASSERT_NE(-1, oc_uuid_to_str_v1(&device_uuid_, uuid.data(), uuid.size()));
+  std::string upper(uuid.data());
+  std::transform(upper.begin(), upper.end(), upper.begin(),
+                 [](unsigned char c) { return std::toupper(c); });
+  auto csr = generateCSR("CN=uuid:" + upper, device_kp_);
+  ASSERT_FALSE(csr.empty());
+  std::vector<unsigned char> cert{};
+  ASSERT_EQ(0, generateCertificate(csr, nullptr, cert));
+  checkSubjectIsDeviceUUID(cert);
+}
+
+TEST_F(TestObtCertsForCSR, RejectInvalidUUIDText)
+{
+  std::array<char, OC_UUID_LEN> uuid{};
+  ASSERT_NE(-1, oc_uuid_to_str_v1(&device_uuid_, uuid.data(), uuid.size()));
+  // a character that is not a hexadecimal digit
+  std::string invalid(uuid.data());
+  invalid[0] = 'g';
+  auto csr = generateCSR("CN=uuid:" + invalid, device_kp_);
+  ASSERT_FALSE(csr.empty());
+  std::vector<unsigned char> cert{};
+  EXPECT_GT(0, generateCertificate(csr, nullptr, cert));
+  EXPECT_GT(0, generateCertificate(csr, roles_.Head(), cert));
+}
+
+TEST_F(TestObtCertsForCSR, RejectInvalidCSR)
+{
+  std::vector<unsigned char> csr{ 'a', 'b', 'c', '\0' };
+  std::vector<unsigned char> cert{};
+  EXPECT_GT(0, generateCertificate(csr, nullptr, cert));
 }
 
 #endif /* OC_SECURITY && OC_PKI && OC_DYNAMIC_ALLOCATION  */

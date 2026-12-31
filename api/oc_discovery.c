@@ -1344,10 +1344,8 @@ oc_is_discovery_resource_uri(oc_string_view_t uri)
 
 #ifdef OC_CLIENT
 
-/* Parse the device ID from the anchor "ocf://<di>". The device ID is zero if
- * the anchor is not a valid device ID. */
-static void
-discovery_anchor_to_di(const oc_string_t *anchor, oc_uuid_t *di)
+void
+oc_discovery_anchor_to_di(const oc_string_t *anchor, oc_uuid_t *di)
 {
   memset(di, 0, sizeof(*di));
   if (oc_string_len(*anchor) <= OC_SCHEME_OCF_LEN ||
@@ -1453,7 +1451,7 @@ oc_discovery_process_payload(const uint8_t *payload, size_t len,
         if (oc_string_len(link->name) == 6 &&
             memcmp(oc_string(link->name), "anchor", 6) == 0) {
           anchor = &link->value.string;
-          discovery_anchor_to_di(anchor, &di);
+          oc_discovery_anchor_to_di(anchor, &di);
         } else if (oc_string_len(link->name) == 4 &&
                    memcmp(oc_string(link->name), "href", 4) == 0) {
           uri = &link->value.string;
