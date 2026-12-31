@@ -584,7 +584,10 @@ static long
 tcp_send(OC_SOCKET_T sock, const uint8_t *data, size_t length)
 {
 #ifdef _WIN32
-  return send(sock, (const char *)data, (int)length, OC_TCP_SEND_FLAGS);
+  // send() of Windows takes the length as int, a longer message is sent in
+  // parts
+  int len = length > (size_t)INT_MAX ? INT_MAX : (int)length;
+  return send(sock, (const char *)data, len, OC_TCP_SEND_FLAGS);
 #else  /* !_WIN32 */
   return (long)send(sock, data, length, OC_TCP_SEND_FLAGS);
 #endif /* _WIN32 */
@@ -599,9 +602,11 @@ oc_tcp_socket_send(OC_SOCKET_T sock, const uint8_t *data, size_t length,
   size_t bytes_sent = 0;
   bool failed = false;
   while (bytes_sent < length) {
-    long send_len = tcp_send(sock, data + bytes_sent, length - bytes_sent);
+    size_t remaining = length - bytes_sent;
+    long send_len = tcp_send(sock, data + bytes_sent, remaining);
     if (send_len >= 0) {
-      bytes_sent += (size_t)send_len;
+      // send() never reports more bytes than requested
+      bytes_sent += (size_t)send_len < remaining ? (size_t)send_len : remaining;
       continue;
     }
     tcp_io_error_t err = tcp_io_error();

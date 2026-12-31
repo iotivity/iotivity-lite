@@ -86,7 +86,9 @@ static bool g_wake_pending = false;
 #define UUID_LEN 37
 
 static bool discover_vitual_devices = true;
-static bool display_ascii_ui = false;
+/* Read by the request handlers, which run in oc_main_poll with app_sync_lock
+ * held by the event thread, and toggled by the main thread. */
+static OC_ATOMIC_INT8_T display_ascii_ui = 0;
 
 typedef struct virtual_light_t
 {
@@ -379,7 +381,7 @@ post_binary_switch(oc_request_t *request, oc_interface_mask_t iface_mask,
     return;
   }
   light->on = value;
-  if (display_ascii_ui) {
+  if (OC_ATOMIC_LOAD8(display_ascii_ui) != 0) {
     print_ascii_lights_ui();
   }
   oc_send_response(request, OC_STATUS_CHANGED);
@@ -574,7 +576,7 @@ display_menu(void)
 {
   OC_PRINTF("\n");
   app_mutex_lock(app_sync_lock);
-  if (display_ascii_ui) {
+  if (OC_ATOMIC_LOAD8(display_ascii_ui) != 0) {
     print_ascii_lights_ui();
   }
   app_mutex_unlock(app_sync_lock);
@@ -950,9 +952,17 @@ main(void)
     printf(
       "Creating dummy_bridge_linux_creds directory for persistant storage.");
 #ifdef WIN32
-    CreateDirectory("dummy_bridge_linux_creds", NULL);
+    if (!CreateDirectory("dummy_bridge_linux_creds", NULL) &&
+        GetLastError() != ERROR_ALREADY_EXISTS) {
+      printf("ERROR: cannot create dummy_bridge_linux_creds directory\n");
+      return -1;
+    }
 #else
-    mkdir("dummy_bridge_linux_creds", 0755);
+    if (mkdir("dummy_bridge_linux_creds", 0755) != 0 && errno != EEXIST) {
+      printf("ERROR: cannot create dummy_bridge_linux_creds directory: %d\n",
+             errno);
+      return -1;
+    }
 #endif
   }
   oc_storage_config("./dummy_bridge_linux_creds/");
@@ -1013,7 +1023,8 @@ main(void)
       break;
     case 8:
       app_mutex_lock(app_sync_lock);
-      display_ascii_ui = !display_ascii_ui;
+      OC_ATOMIC_STORE8(display_ascii_ui,
+                       OC_ATOMIC_LOAD8(display_ascii_ui) != 0 ? 0 : 1);
       app_mutex_unlock(app_sync_lock);
       break;
 #ifdef OC_SECURITY
