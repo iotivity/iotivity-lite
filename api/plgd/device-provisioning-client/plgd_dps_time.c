@@ -193,6 +193,9 @@ dps_get_plgd_time(plgd_dps_context_t *ctx)
     if (vcd == NULL) {
       return false;
     }
+    // the time of the device is not known yet, the validity period of the
+    // certificates is not verified
+    vcd->ignored_flags = DPS_VERIFY_CERTIFICATE_TIME_IGNORED_FLAGS;
     oc_pki_user_data_t verify_data = {
       .data = vcd,
       .free = dps_verify_certificate_data_free,
