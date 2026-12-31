@@ -91,17 +91,8 @@ encodeWildcardResource(CborEncoder &resources_array)
 }
 
 static void
-encodeACL(bool withSecondResource)
+encodeResources(CborEncoder &aclist2_map, bool withSecondResource)
 {
-  oc_rep_start_root_object();
-  oc_rep_set_text_string(root, rowneruuid, kSubjectUUID);
-  oc_rep_set_array(root, aclist2);
-  oc_rep_object_array_start_item(aclist2);
-  oc_rep_set_int(aclist2, aceid, 1);
-  oc_rep_set_int(aclist2, permission, OC_PERM_RETRIEVE | OC_PERM_UPDATE);
-  oc_rep_set_object(aclist2, subject);
-  oc_rep_set_text_string(subject, uuid, kSubjectUUID);
-  oc_rep_close_object(aclist2, subject);
   oc_rep_set_array(aclist2, resources);
   oc_rep_object_array_start_item(resources);
   oc_rep_set_text_string(resources, href, "/a");
@@ -110,7 +101,28 @@ encodeACL(bool withSecondResource)
     encodeWildcardResource(resources_array);
   }
   oc_rep_close_array(aclist2, resources);
+}
+
+static void
+encodeACE(CborEncoder &aclist2_array, bool withSecondResource)
+{
+  oc_rep_object_array_start_item(aclist2);
+  oc_rep_set_int(aclist2, aceid, 1);
+  oc_rep_set_int(aclist2, permission, OC_PERM_RETRIEVE | OC_PERM_UPDATE);
+  oc_rep_set_object(aclist2, subject);
+  oc_rep_set_text_string(subject, uuid, kSubjectUUID);
+  oc_rep_close_object(aclist2, subject);
+  encodeResources(aclist2_map, withSecondResource);
   oc_rep_object_array_end_item(aclist2);
+}
+
+static void
+encodeACL(bool withSecondResource)
+{
+  oc_rep_start_root_object();
+  oc_rep_set_text_string(root, rowneruuid, kSubjectUUID);
+  oc_rep_set_array(root, aclist2);
+  encodeACE(aclist2_array, withSecondResource);
   oc_rep_close_array(root, aclist2);
   oc_rep_end_root_object();
   ASSERT_EQ(CborNoError, oc_rep_get_cbor_errno());
