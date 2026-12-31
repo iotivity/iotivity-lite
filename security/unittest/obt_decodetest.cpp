@@ -29,6 +29,8 @@
 
 #include "gtest/gtest.h"
 
+#include <array>
+#include <cstdint>
 #include <cstring>
 #include <string>
 
@@ -250,6 +252,20 @@ TEST(TestObtDecode, ACLSubjectConnection)
   oc_obt_free_acl(acl);
 }
 
+TEST(TestObtDecode, ACLSubjectSkipsNonString)
+{
+  oc_sec_acl_t *acl = decodeSubject([](CborEncoder &subject_map) {
+    oc_rep_set_text_string(subject, conntype, "auth-crypt");
+    oc_rep_set_int(subject, uuid, 42);
+  });
+  ASSERT_NE(nullptr, acl);
+  auto *ace = static_cast<oc_sec_ace_t *>(oc_list_head(acl->subjects));
+  ASSERT_NE(nullptr, ace);
+  EXPECT_EQ(OC_SUBJECT_CONN, ace->subject_type);
+  EXPECT_EQ(OC_CONN_AUTH_CRYPT, ace->subject.conn);
+  oc_obt_free_acl(acl);
+}
+
 static void
 encodeCreds()
 {
@@ -288,6 +304,68 @@ TEST(TestObtDecode, CredsSkipsItemsThatAreNotObjects)
   EXPECT_EQ(7, cred->credid);
   EXPECT_EQ(OC_CREDTYPE_PSK, cred->credtype);
   EXPECT_STREQ("second", oc_string(cred->privatedata.data));
+  oc_obt_free_creds(creds);
+}
+
+static void
+encodePublicData(CborEncoder &creds_map)
+{
+  oc_rep_set_object(creds, publicdata);
+  oc_rep_set_text_string(publicdata, encoding, OC_ENCODING_PEM_STR);
+  oc_rep_set_text_string(publicdata, data, "first");
+  const std::array<uint8_t, 3> value{ 0x01, 0x02, 0x03 };
+  oc_rep_set_byte_string(publicdata, data, value.data(), value.size());
+  oc_rep_close_object(creds, publicdata);
+}
+
+static void
+encodePrivateBytes(CborEncoder &creds_map)
+{
+  oc_rep_set_object(creds, privatedata);
+  const std::array<uint8_t, 2> key{ 0x01, 0x02 };
+  oc_rep_set_byte_string(privatedata, data, key.data(), key.size());
+  oc_rep_close_object(creds, privatedata);
+}
+
+static void
+encodeRoleID(CborEncoder &creds_map)
+{
+  oc_rep_set_object(creds, roleid);
+  oc_rep_set_int(roleid, role, 42);
+  oc_rep_set_text_string(roleid, role, "first");
+  oc_rep_set_text_string(roleid, role, "second");
+  oc_rep_set_text_string(roleid, authority, "authority");
+  oc_rep_close_object(creds, roleid);
+}
+
+TEST(TestObtDecode, CredsDataAndRole)
+{
+  oc::RepPool pool{};
+  oc_rep_start_root_object();
+  oc_rep_set_array(root, creds);
+  oc_rep_object_array_start_item(creds);
+  encodePublicData(creds_map);
+  encodePrivateBytes(creds_map);
+  encodeRoleID(creds_map);
+  oc_rep_object_array_end_item(creds);
+  oc_rep_close_array(root, creds);
+  oc_rep_end_root_object();
+  ASSERT_EQ(CborNoError, oc_rep_get_cbor_errno());
+  auto rep = pool.ParsePayload();
+  ASSERT_NE(nullptr, rep.get());
+
+  oc_sec_creds_t *creds = oc_obt_decode_creds(rep.get());
+  ASSERT_NE(nullptr, creds);
+  auto *cred = static_cast<oc_sec_cred_t *>(oc_list_head(creds->creds));
+  ASSERT_NE(nullptr, cred);
+  EXPECT_EQ(2, oc_string_len(cred->privatedata.data));
+#ifdef OC_PKI
+  EXPECT_EQ(OC_ENCODING_PEM, cred->publicdata.encoding);
+  EXPECT_EQ(3, oc_string_len(cred->publicdata.data));
+#endif /* OC_PKI */
+  // the value that is not a string is skipped, the last string is used
+  EXPECT_STREQ("second", oc_string(cred->role.role));
+  EXPECT_STREQ("authority", oc_string(cred->role.authority));
   oc_obt_free_creds(creds);
 }
 

@@ -88,10 +88,11 @@ public:
     oc_rep_object_array_end_item(eps);
   }
 
-  void handleResponse(oc_rep_t *payload, oc_device_t *device)
+  void handleResponse(oc_rep_t *payload, oc_device_t *device,
+                      bool multicast = false)
   {
     oc_client_cb_t ccb{};
-    ccb.multicast = false;
+    ccb.multicast = multicast;
     oc_client_response_t data{};
     data.payload = payload;
     data.endpoint = &endpoint_;
@@ -227,6 +228,25 @@ TEST_F(TestObtDiscovery, ResponseForOtherDeviceIsIgnored)
   handleResponse(rep.get(), device1);
   EXPECT_EQ(ep1, device1->endpoint);
   EXPECT_EQ(ep2, device2->endpoint);
+}
+
+TEST_F(TestObtDiscovery, MulticastResponseOfNotOwnedDeviceIsIgnored)
+{
+  oc_uuid_t uuid{};
+  oc_gen_uuid(&uuid);
+  oc_device_t *device = oc_obt_cache_device(&uuid, &endpoint_);
+  ASSERT_NE(nullptr, device);
+  const oc_endpoint_t *ep = device->endpoint;
+
+  oc::RepPool pool{};
+  encodeLink(anchorForUUID(uuid), [](CborEncoder &eps_array) {
+    encodeStringEp(eps_array, newEndpointAddress());
+  });
+  auto rep = pool.ParsePayload();
+  ASSERT_NE(nullptr, rep.get());
+  handleResponse(rep.get(), nullptr, /*multicast*/ true);
+  EXPECT_EQ(ep, device->endpoint);
+  EXPECT_EQ(nullptr, oc_obt_get_owned_device_handle(&uuid));
 }
 
 TEST_F(TestObtDiscovery, ResponseForFreedDeviceIsIgnored)
