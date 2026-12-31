@@ -171,6 +171,85 @@ TEST(TestObtDecode, ACLSkipsItemsThatAreNotObjects)
   oc_obt_free_acl(acl);
 }
 
+template<typename EncodeSubject>
+static oc_sec_acl_t *
+decodeSubject(const EncodeSubject &encodeSubject)
+{
+  oc::RepPool pool{};
+  oc_rep_start_root_object();
+  oc_rep_set_array(root, aclist2);
+  oc_rep_object_array_start_item(aclist2);
+  oc_rep_set_object(aclist2, subject);
+  encodeSubject(subject_map);
+  oc_rep_close_object(aclist2, subject);
+  oc_rep_object_array_end_item(aclist2);
+  oc_rep_close_array(root, aclist2);
+  oc_rep_end_root_object();
+  EXPECT_EQ(CborNoError, oc_rep_get_cbor_errno());
+  auto rep = pool.ParsePayload();
+  return rep ? oc_obt_decode_acl(rep.get()) : nullptr;
+}
+
+TEST(TestObtDecode, ACLSubjectUUIDReplacedByRole)
+{
+  oc_sec_acl_t *acl = decodeSubject([](CborEncoder &subject_map) {
+    oc_rep_set_text_string(subject, uuid, kSubjectUUID);
+    oc_rep_set_text_string(subject, authority, "authority");
+  });
+  ASSERT_NE(nullptr, acl);
+  auto *ace = static_cast<oc_sec_ace_t *>(oc_list_head(acl->subjects));
+  ASSERT_NE(nullptr, ace);
+  EXPECT_EQ(OC_SUBJECT_ROLE, ace->subject_type);
+  EXPECT_EQ(nullptr, oc_string(ace->subject.role.role));
+  EXPECT_STREQ("authority", oc_string(ace->subject.role.authority));
+  oc_obt_free_acl(acl);
+}
+
+TEST(TestObtDecode, ACLSubjectRoleReplacedByUUID)
+{
+  oc_sec_acl_t *acl = decodeSubject([](CborEncoder &subject_map) {
+    oc_rep_set_text_string(subject, role, "role");
+    oc_rep_set_text_string(subject, authority, "authority");
+    oc_rep_set_text_string(subject, uuid, kSubjectUUID);
+  });
+  ASSERT_NE(nullptr, acl);
+  auto *ace = static_cast<oc_sec_ace_t *>(oc_list_head(acl->subjects));
+  ASSERT_NE(nullptr, ace);
+  EXPECT_EQ(OC_SUBJECT_UUID, ace->subject_type);
+  oc_uuid_t uuid{};
+  oc_str_to_uuid(kSubjectUUID, &uuid);
+  EXPECT_TRUE(oc_uuid_is_equal(uuid, ace->subject.uuid));
+  oc_obt_free_acl(acl);
+}
+
+TEST(TestObtDecode, ACLSubjectRepeatedRole)
+{
+  oc_sec_acl_t *acl = decodeSubject([](CborEncoder &subject_map) {
+    oc_rep_set_text_string(subject, role, "first");
+    oc_rep_set_text_string(subject, role, "second");
+  });
+  ASSERT_NE(nullptr, acl);
+  auto *ace = static_cast<oc_sec_ace_t *>(oc_list_head(acl->subjects));
+  ASSERT_NE(nullptr, ace);
+  EXPECT_EQ(OC_SUBJECT_ROLE, ace->subject_type);
+  EXPECT_STREQ("second", oc_string(ace->subject.role.role));
+  oc_obt_free_acl(acl);
+}
+
+TEST(TestObtDecode, ACLSubjectConnection)
+{
+  oc_sec_acl_t *acl = decodeSubject([](CborEncoder &subject_map) {
+    oc_rep_set_text_string(subject, role, "role");
+    oc_rep_set_text_string(subject, conntype, "anon-clear");
+  });
+  ASSERT_NE(nullptr, acl);
+  auto *ace = static_cast<oc_sec_ace_t *>(oc_list_head(acl->subjects));
+  ASSERT_NE(nullptr, ace);
+  EXPECT_EQ(OC_SUBJECT_CONN, ace->subject_type);
+  EXPECT_EQ(OC_CONN_ANON_CLEAR, ace->subject.conn);
+  oc_obt_free_acl(acl);
+}
+
 static void
 encodeCreds()
 {
@@ -183,6 +262,9 @@ encodeCreds()
   oc_rep_set_text_string(creds, subjectuuid, kSubjectUUID);
   oc_rep_set_object(creds, privatedata);
   oc_rep_set_text_string(privatedata, encoding, OC_ENCODING_RAW_STR);
+  // the last one of repeated items is used
+  oc_rep_set_text_string(privatedata, data, "first");
+  oc_rep_set_text_string(privatedata, data, "second");
   oc_rep_close_object(creds, privatedata);
   oc_rep_object_array_end_item(creds);
   oc_rep_close_array(root, creds);
@@ -205,6 +287,7 @@ TEST(TestObtDecode, CredsSkipsItemsThatAreNotObjects)
   EXPECT_EQ(nullptr, cred->next);
   EXPECT_EQ(7, cred->credid);
   EXPECT_EQ(OC_CREDTYPE_PSK, cred->credtype);
+  EXPECT_STREQ("second", oc_string(cred->privatedata.data));
   oc_obt_free_creds(creds);
 }
 

@@ -667,6 +667,21 @@ get_endpoints(oc_client_response_t *data)
     return;
   }
 
+  // check the device before the endpoints are parsed, because the parsing of an
+  // endpoint with a host name may resolve the name
+  const oc_client_cb_t *ccb = (oc_client_cb_t *)data->client_cb;
+  oc_device_t *device = NULL;
+  if (ccb->multicast) {
+    if (!oc_obt_is_owned_device(&di)) {
+      return;
+    }
+  } else {
+    device = get_endpoints_find_device(data->user_data, &di);
+    if (device == NULL) {
+      return;
+    }
+  }
+
   // the response is parsed before the device is changed, the current
   // endpoints of the device are kept when it has no usable endpoints
   oc_endpoint_t *eps = NULL;
@@ -680,23 +695,15 @@ get_endpoints(oc_client_response_t *data)
   }
 
   oc_discovery_cb_t *cb = NULL;
-  oc_device_t *device = NULL;
-  const oc_client_cb_t *ccb = (oc_client_cb_t *)data->client_cb;
   if (ccb->multicast) {
     cb = (oc_discovery_cb_t *)data->user_data;
-    if (oc_obt_is_owned_device(&di)) {
-      device = cache_new_device(oc_devices, &di, data->endpoint);
+    device = cache_new_device(oc_devices, &di, data->endpoint);
+    if (device == NULL) {
+      oc_free_server_endpoints(eps);
+      return;
     }
   } else {
-    device = get_endpoints_find_device(data->user_data, &di);
-    if (device != NULL) {
-      cb = (oc_discovery_cb_t *)device->ctx;
-    }
-  }
-
-  if (device == NULL) {
-    oc_free_server_endpoints(eps);
-    return;
+    cb = (oc_discovery_cb_t *)device->ctx;
   }
   oc_free_server_endpoints(device->endpoint);
   device->endpoint = eps;
@@ -2980,13 +2987,13 @@ decode_cred(oc_rep_t *rep, oc_sec_creds_t *creds)
                         goto next_item;
                       }
                       if (len == 11) {
-                        oc_new_string(&cr->privatedata.data,
+                        oc_set_string(&cr->privatedata.data,
                                       oc_string(data->value.string),
                                       oc_string_len(data->value.string));
                       }
 #ifdef OC_PKI
                       else {
-                        oc_new_string(&cr->publicdata.data,
+                        oc_set_string(&cr->publicdata.data,
                                       oc_string(data->value.string),
                                       oc_string_len(data->value.string));
                       }
@@ -3000,13 +3007,13 @@ decode_cred(oc_rep_t *rep, oc_sec_creds_t *creds)
                         goto next_item;
                       }
                       if (len == 11) {
-                        oc_new_string(&cr->privatedata.data,
+                        oc_set_string(&cr->privatedata.data,
                                       oc_string(data->value.string),
                                       oc_string_len(data->value.string));
                       }
 #ifdef OC_PKI
                       else {
-                        oc_new_string(&cr->publicdata.data,
+                        oc_set_string(&cr->publicdata.data,
                                       oc_string(data->value.string),
                                       oc_string_len(data->value.string));
                       }
@@ -3029,11 +3036,11 @@ decode_cred(oc_rep_t *rep, oc_sec_creds_t *creds)
                   }
                   if (len == 4 &&
                       memcmp(oc_string(data->name), "role", 4) == 0) {
-                    oc_new_string(&cr->role.role, oc_string(data->value.string),
+                    oc_set_string(&cr->role.role, oc_string(data->value.string),
                                   oc_string_len(data->value.string));
                   } else if (len == 9 && memcmp(oc_string(data->name),
                                                 "authority", 9) == 0) {
-                    oc_new_string(&cr->role.authority,
+                    oc_set_string(&cr->role.authority,
                                   oc_string(data->value.string),
                                   oc_string_len(data->value.string));
                   }
@@ -3258,6 +3265,58 @@ oc_obt_delete_cred_by_credid(const oc_uuid_t *uuid, int credid,
 
 /* Retrieve ACL */
 
+/* Set the type of the subject of an ACE. The values of the types share memory,
+ * so the current value is released when the type changes. */
+static void
+obt_ace_set_subject_type(oc_sec_ace_t *ace, oc_ace_subject_type_t type)
+{
+  if (ace->subject_type == type) {
+    return;
+  }
+  if (ace->subject_type == OC_SUBJECT_ROLE) {
+    oc_free_string(&ace->subject.role.role);
+    oc_free_string(&ace->subject.role.authority);
+  }
+  memset(&ace->subject, 0, sizeof(ace->subject));
+  ace->subject_type = type;
+}
+
+static void
+decode_acl_subject(const oc_rep_t *sub, oc_sec_ace_t *ace)
+{
+  for (; sub != NULL; sub = sub->next) {
+    if (sub->type != OC_REP_STRING) {
+      continue;
+    }
+    const oc_string_t *value = &sub->value.string;
+    if (oc_string_is_cstr_equal(&sub->name, "uuid",
+                                OC_CHAR_ARRAY_LEN("uuid"))) {
+      obt_ace_set_subject_type(ace, OC_SUBJECT_UUID);
+      oc_str_to_uuid(oc_string(*value), &ace->subject.uuid);
+    } else if (oc_string_is_cstr_equal(&sub->name, "role",
+                                       OC_CHAR_ARRAY_LEN("role"))) {
+      obt_ace_set_subject_type(ace, OC_SUBJECT_ROLE);
+      oc_set_string(&ace->subject.role.role, oc_string(*value),
+                    oc_string_len(*value));
+    } else if (oc_string_is_cstr_equal(&sub->name, "authority",
+                                       OC_CHAR_ARRAY_LEN("authority"))) {
+      obt_ace_set_subject_type(ace, OC_SUBJECT_ROLE);
+      oc_set_string(&ace->subject.role.authority, oc_string(*value),
+                    oc_string_len(*value));
+    } else if (oc_string_is_cstr_equal(&sub->name, "conntype",
+                                       OC_CHAR_ARRAY_LEN("conntype"))) {
+      obt_ace_set_subject_type(ace, OC_SUBJECT_CONN);
+      if (oc_string_is_cstr_equal(value, "auth-crypt",
+                                  OC_CHAR_ARRAY_LEN("auth-crypt"))) {
+        ace->subject.conn = OC_CONN_AUTH_CRYPT;
+      } else if (oc_string_is_cstr_equal(value, "anon-clear",
+                                         OC_CHAR_ARRAY_LEN("anon-clear"))) {
+        ace->subject.conn = OC_CONN_ANON_CLEAR;
+      }
+    }
+  }
+}
+
 static bool
 decode_acl(oc_rep_t *rep, oc_sec_acl_t *acl)
 {
@@ -3306,43 +3365,7 @@ decode_acl(oc_rep_t *rep, oc_sec_acl_t *acl)
             if (len != 7 || memcmp(oc_string(ace->name), "subject", 7) != 0) {
               break;
             }
-            oc_rep_t *sub = ace->value.object;
-            while (sub != NULL) {
-              if (sub->type != OC_REP_STRING) {
-                sub = sub->next;
-                continue;
-              }
-              len = oc_string_len(sub->name);
-              if (len == 4 && memcmp(oc_string(sub->name), "uuid", 4) == 0) {
-                oc_str_to_uuid(oc_string(sub->value.string), &ac->subject.uuid);
-                ac->subject_type = OC_SUBJECT_UUID;
-              } else if (len == 4 &&
-                         memcmp(oc_string(sub->name), "role", 4) == 0) {
-                oc_new_string(&ac->subject.role.role,
-                              oc_string(sub->value.string),
-                              oc_string_len(sub->value.string));
-                ac->subject_type = OC_SUBJECT_ROLE;
-              } else if (len == 9 &&
-                         memcmp(oc_string(sub->name), "authority", 9) == 0) {
-                oc_new_string(&ac->subject.role.authority,
-                              oc_string(sub->value.string),
-                              oc_string_len(sub->value.string));
-                ac->subject_type = OC_SUBJECT_ROLE;
-              } else if (len == 8 &&
-                         memcmp(oc_string(sub->name), "conntype", 8) == 0) {
-                if (oc_string_len(sub->value.string) == 10 &&
-                    memcmp(oc_string(sub->value.string), "auth-crypt", 10) ==
-                      0) {
-                  ac->subject.conn = OC_CONN_AUTH_CRYPT;
-                } else if (oc_string_len(sub->value.string) == 10 &&
-                           memcmp(oc_string(sub->value.string), "anon-clear",
-                                  10) == 0) {
-                  ac->subject.conn = OC_CONN_ANON_CLEAR;
-                }
-                ac->subject_type = OC_SUBJECT_CONN;
-              }
-              sub = sub->next;
-            }
+            decode_acl_subject(ace->value.object, ac);
           } break;
           default:
             break;
@@ -3364,7 +3387,7 @@ decode_acl(oc_rep_t *rep, oc_sec_acl_t *acl)
             case OC_REP_STRING:
               if (oc_string_len(resource->name) == 4 &&
                   memcmp(oc_string(resource->name), "href", 4) == 0) {
-                oc_new_string(&res->href, oc_string(resource->value.string),
+                oc_set_string(&res->href, oc_string(resource->value.string),
                               oc_string_len(resource->value.string));
               } else if (oc_string_len(resource->name) == 2 &&
                          memcmp(oc_string(resource->name), "wc", 2) == 0) {
