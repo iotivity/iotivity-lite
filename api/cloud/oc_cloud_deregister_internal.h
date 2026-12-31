@@ -75,6 +75,21 @@ int oc_cloud_do_deregister(oc_cloud_context_t *ctx, bool sync, uint16_t timeout,
 bool oc_cloud_deregister_on_reset(oc_cloud_context_t *ctx, bool sync,
                                   uint16_t timeout) OC_NONNULL();
 
+#ifdef OC_TEST
+/**
+ * @brief Test hook: invoke the handler of the token refresh response of the
+ * deregistration.
+ *
+ * @param ctx device context (cannot be NULL)
+ * @param status cloud status of the token refresh
+ * @param data cloud API parameter allocated by oc_cloud_api_new_param, the
+ * ownership is transferred to the function
+ */
+void oc_cloud_deregister_on_refreshed_token(oc_cloud_context_t *ctx,
+                                            oc_cloud_status_t status,
+                                            void *data) OC_NONNULL();
+#endif /* OC_TEST */
+
 /**
  * @brief Clean-up all events by deregister.
  *
